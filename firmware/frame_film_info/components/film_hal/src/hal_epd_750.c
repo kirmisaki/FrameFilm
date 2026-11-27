@@ -179,7 +179,7 @@ static void spi_init(void)
         .sclk_io_num = EPD_SCK_PIN,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = EPD_V1_LINE_BYTES
+        .max_transfer_sz = 4096
     };
 
     ret = spi_bus_initialize(EPD_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO);
@@ -224,13 +224,28 @@ static void EPD_W21_WriteDATA(unsigned char datas)
 
 static void EPD_W21_WriteDATA_Bulk(const unsigned char *data, uint32_t len)
 {
+    /* SPI 主机单次传输有上限；分块并拷贝到 DRAM，避免 PSRAM/DMA 与 12KB 大传输问题 */
+    static uint8_t chunk[4092];
+
     EPD_W21_CS_0;
     EPD_W21_DC_1;
-    spi_transaction_t t;
-    memset(&t, 0, sizeof(t));
-    t.length = len * 8;
-    t.tx_buffer = data;
-    spi_device_transmit(m_spi_device, &t);
+
+    while (len > 0)
+    {
+        uint32_t n = (len > sizeof(chunk)) ? sizeof(chunk) : len;
+        spi_transaction_t t;
+
+        memcpy(chunk, data, n);
+
+        memset(&t, 0, sizeof(t));
+        t.length = n * 8;
+        t.tx_buffer = chunk;
+        spi_device_transmit(m_spi_device, &t);
+
+        data += n;
+        len -= n;
+    }
+
     EPD_W21_CS_1;
 }
 
