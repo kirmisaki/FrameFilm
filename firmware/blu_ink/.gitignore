@@ -1,0 +1,5 @@
+/sdkconfig.old
+/build/
+*managed_components
+.trae/
+.vscode/

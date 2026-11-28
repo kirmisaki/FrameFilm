@@ -1,0 +1,8 @@
+## IDF Component Manager Manifest File
+dependencies:
+  idf:
+    version: '>=5.0.0'
+  # 单键驱动（经典固件的三键实现也基于同一库）
+  espressif/button: ^3.5.0
+  # 经典 hal_led.h 引用 led_strip.h；本板无 LED，只用于头文件类型
+  espressif/led_strip: ^3.0.1
