@@ -422,6 +422,9 @@ async function onDeviceConnected(deviceName) {
     var upperName = (deviceName || '').toUpperCase();
     if (upperName.indexOf('FRAMEFILMC3') === 0) {
         setDeviceType('FRAMEFILMC3');
+    } else if (upperName.indexOf('FRAMEFILMBLUINK') === 0) {
+        // blu-ink：独立固件，720×480 六色；与 Pro 同屏但引脚/存储不同，必须按名字区分
+        setDeviceType('FRAMEFILMBLUINK');
     } else if (upperName.indexOf('FRAMEFILMARK') === 0) {
         // 通行证版（FRAMEFILMARK）：单机型，屏固定 720×480；与 PRO 同屏但功能集不同
         setDeviceType('FRAMEFILMARK');

@@ -312,6 +312,11 @@ function fwSyncOnlineDevice() {
     const family = document.getElementById('fw-online-family');
     const type = window.currentDeviceType;
     if (!family || !type) return;
+    if (type === 'FRAMEFILMBLUINK') {
+        // 暂无 blu-ink 在线固件；经典/Ark 镜像的引脚定义不同，禁止误刷
+        fwOnlineStatus('blu-ink 暂无在线固件，请勿刷入经典或 Ark 镜像');
+        return;
+    }
     if (type === 'FRAMEFILMARK') {
         family.value = 'ark';
     } else if (/^FRAMEFILM(?:STD|PRO|MAX)?$/.test(type)) {

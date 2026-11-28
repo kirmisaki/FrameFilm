@@ -31,6 +31,14 @@ var DEVICE_CONFIGS = {
         displayName: 'FrameFilm Ark',
         pixelLayout: 'rotated-180' // 与同屏的 PRO 一致
     },
+    // blu-ink（ESP32-S3FH4R2 第三方板）：独立固件，屏同为 E6 3.70" 720×480；
+    // 引脚、电池分压、W25Q64 存储与经典/Ark 都不同，只共用 BLE 协议与 4bpp .film。
+    FRAMEFILMBLUINK: {
+        screenWidth: 720,
+        screenHeight: 480,
+        displayName: 'FrameFilm Blu-Ink',
+        pixelLayout: 'rotated-180'
+    },
     FRAMEFILMDOCK: {
         screenWidth: 760,
         screenHeight: 568,
@@ -177,9 +185,11 @@ function applyScreenParams(panelId, width, height) {
         return false;
     }
     currentPanelId = panelId;
-    // 面板 ID 不足以区分机型：0x02（3.70" 720×480）在 Pro 与通行证版（ARK）上是同一块屏。
-    // 名字已判定为 ARK 时以名字为准，只更新尺寸/排布，不覆盖机型。
-    if (currentDeviceType !== 'FRAMEFILMARK' && currentDeviceType !== 'FRAMEFILMC3') {
+    // 面板 ID 不足以区分机型：0x02（3.70" 720×480）在 Pro、通行证版（ARK）与 blu-ink 上是同一块屏。
+    // 名字已判定为这些机型时以名字为准，只更新尺寸/排布，不覆盖机型。
+    if (currentDeviceType !== 'FRAMEFILMARK' &&
+        currentDeviceType !== 'FRAMEFILMC3' &&
+        currentDeviceType !== 'FRAMEFILMBLUINK') {
         setDeviceType(panel.deviceType);
     }
     var cfg = getDeviceConfig();
