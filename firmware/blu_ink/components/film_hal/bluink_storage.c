@@ -22,6 +22,9 @@
 #include <stdint.h>
 #include <inttypes.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
 #include "driver/spi_master.h"
 #include "esp_err.h"
 #include "esp_flash.h"
@@ -215,8 +218,13 @@ int hal_sd_get_space(uint64_t *total, uint64_t *free_bytes)
 
 /* ------------------------------ 内部实现 ------------------------------ */
 
-/* 以 1MHz 直接发 0x9F 读 3 字节 JEDEC ID，不依赖 esp_flash 驱动：
-   返回 FF FF FF / 00 00 00 说明硬件侧完全没有回数据。 */
+/* 以 1MHz 直接读 3 字节 JEDEC ID，不依赖 esp_flash 驱动：
+   返回 FF FF FF / 00 00 00 说明硬件侧完全没有回数据。
+
+   先发 0xAB（Release Power-down / Read ID）：
+   上一版固件如果用过 0xB9 让 Flash 进入 deep power-down，复位或重新烧录
+   并不会给 Flash 断电，它会一直不应答 RDID；0xAB 是单线命令，能把这种
+   状态直接救回来，正常待机时发送也无副作用。 */
 static void storage_log_raw_id(void)
 {
     spi_device_interface_config_t dev_cfg = {
@@ -232,6 +240,14 @@ static void storage_log_raw_id(void)
         sys_loge(STORAGE_TAG, "raw RDID probe: add device failed: %s", esp_err_to_name(ret));
         return;
     }
+
+    uint8_t rdpd[4] = {0xAB, 0x00, 0x00, 0x00};
+    spi_transaction_t wake = {
+        .length = sizeof(rdpd) * 8,
+        .tx_buffer = rdpd,
+    };
+    (void)spi_device_transmit(dev, &wake);
+    vTaskDelay(pdMS_TO_TICKS(2));   /* tRES1，给 Flash 退出掉电的时间 */
 
     uint8_t tx[4] = {0x9F, 0x00, 0x00, 0x00};
     uint8_t rx[4] = {0};

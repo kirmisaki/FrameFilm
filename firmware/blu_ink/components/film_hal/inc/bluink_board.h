@@ -26,7 +26,7 @@
 #define SYS_MODEL_NUMBER              "BLU-INK"
 #define SYS_SERIAL_NUMBER             "BLUINK000001"
 #define SYS_HAREWARE_VERSION          "H1.0"
-#define SYS_FIRMWARE_VERSION          "0.1.1"
+#define SYS_FIRMWARE_VERSION          "0.1.2"
 #define SYS_SYSTEM_ID                 "FrameFilmBluInk"
 #define SYS_BLE_DEFAULT_KEY           "FRAMEFILM_KEY"
 #define SYS_M_NVS_NAMESPACE           "FRAMEFILM_NVS"
