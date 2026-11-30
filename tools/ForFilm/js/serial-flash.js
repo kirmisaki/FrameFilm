@@ -265,10 +265,11 @@ function resetOnlineFlash() {
     fwOnlineStatus('');
 }
 
-/** 当前选择的设备家族：Ark 通行证版 / FrameFilm 经典 Pro */
+/** 当前选择的设备家族：Ark 通行证版 / FrameFilm 经典 Pro / blu-ink */
 function fwOnlineFamily() {
     const el = document.getElementById('fw-online-family');
-    return el && el.value === 'classic' ? 'classic' : 'ark';
+    const value = el ? el.value : 'ark';
+    return value === 'classic' || value === 'bluink' ? value : 'ark';
 }
 
 /** 按设备家族重建硬件规格下拉；经典固件再显示屏幕面板 */
@@ -277,9 +278,14 @@ function fwSyncOnlineOptions() {
     const target = document.getElementById('fw-online-target');
     if (!target) return;
     const previous = target.value;
-    const options = family === 'classic'
-        ? ClassicFirmware.variants.map(item => ({ value: item.variant, label: item.label }))
-        : ArkFirmware.targets.map(item => ({ value: item.targetId, label: item.label }));
+    let options;
+    if (family === 'classic') {
+        options = ClassicFirmware.variants.map(item => ({ value: item.variant, label: item.label }));
+    } else if (family === 'bluink') {
+        options = BluInkFirmware.targets.map(item => ({ value: item.targetId, label: item.label }));
+    } else {
+        options = ArkFirmware.targets.map(item => ({ value: item.targetId, label: item.label }));
+    }
     target.innerHTML = '';
     options.forEach(function (item) {
         const option = document.createElement('option');
@@ -313,11 +319,8 @@ function fwSyncOnlineDevice() {
     const type = window.currentDeviceType;
     if (!family || !type) return;
     if (type === 'FRAMEFILMBLUINK') {
-        // 暂无 blu-ink 在线固件；经典/Ark 镜像的引脚定义不同，禁止误刷
-        fwOnlineStatus('blu-ink 暂无在线固件，请勿刷入经典或 Ark 镜像');
-        return;
-    }
-    if (type === 'FRAMEFILMARK') {
+        family.value = 'bluink';
+    } else if (type === 'FRAMEFILMARK') {
         family.value = 'ark';
     } else if (/^FRAMEFILM(?:STD|PRO|MAX)?$/.test(type)) {
         family.value = 'classic';
@@ -332,6 +335,7 @@ function fwSyncOnlineDevice() {
 
 async function fwVerifyOnline(bytes, item) {
     if (item.family === 'classic') await ClassicFirmware.verifyFlash(bytes, item);
+    else if (item.family === 'bluink') await BluInkFirmware.verifyFlash(bytes, item);
     else await ArkFirmware.verifyFlash(bytes, item);
 }
 
@@ -347,13 +351,14 @@ async function fwStageOnline(bytes, item) {
     fwOnlineStatus(item.tag + ' · 完整镜像已校验，写入地址 0x0。');
 }
 
-async function fwFetchOnline(hardware, classic, channel) {
-    const firmware = classic ? ClassicFirmware : ArkFirmware;
+async function fwFetchOnline(hardware, family, channel) {
+    const firmware = family === 'classic' ? ClassicFirmware
+        : family === 'bluink' ? BluInkFirmware : ArkFirmware;
     fwSetStatus('正在查找 ' + hardware.label + ' 的完整镜像…');
-    const release = classic ? await firmware.latest() : await firmware.latestFor(channel);
-    const item = classic
-        ? firmware.selectFlash(release, await firmware.readManifest(release), hardware)
-        : firmware.selectFlash(release, hardware);
+    const release = family === 'ark' ? await firmware.latestFor(channel) : await firmware.latest();
+    const item = family === 'ark'
+        ? firmware.selectFlash(release, hardware)
+        : firmware.selectFlash(release, await firmware.readManifest(release), hardware);
     fwOnlineCandidate = item;
     fwSetStatus('正在下载 ' + item.tag + ' · ' + item.name + '…');
     let bytes;
@@ -728,14 +733,17 @@ async function startSerialFlash() {
     }
 
     const eraseAll = document.getElementById('fw-erase-all').checked;
-    const classic = fwOnlineFamily() === 'classic';
+    const family = fwOnlineFamily();
+    const classic = family === 'classic';
     const channel = document.getElementById('fw-online-channel').value;
     const targetId = document.getElementById('fw-online-target').value;
     let hardware;
     if (online) {
-        hardware = classic
+        hardware = family === 'classic'
             ? ClassicFirmware.target(targetId, document.getElementById('fw-online-screen').value)
-            : ArkFirmware.target(targetId);
+            : family === 'bluink'
+                ? BluInkFirmware.target(targetId)
+                : ArkFirmware.target(targetId);
         if (!hardware) {
             showMessage('请按设备实物选择硬件规格' + (classic ? '与屏幕面板' : ''), 'warning');
             return;
@@ -767,7 +775,7 @@ async function startSerialFlash() {
     try {
         const port = await fwChoosePort();
         if (online) setStage('准备在线固件');
-        const files = online ? [await fwFetchOnline(hardware, classic, channel)] : fwFiles;
+        const files = online ? [await fwFetchOnline(hardware, family, channel)] : fwFiles;
         if (online && !fwConfirmWrite(files, eraseAll)) {
             fwSetStatus('已取消烧录');
             return;
