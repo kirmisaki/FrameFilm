@@ -1,0 +1,4 @@
+## IDF Component Manager Manifest File
+dependencies:
+  idf: ">=5.1"
+  espressif/arduino-esp32: "^3.3.8"
