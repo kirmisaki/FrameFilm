@@ -88,6 +88,85 @@ jobs:
             firmware/blu_ink/ci-logs/
             firmware/blu_ink/build/log/
 
+  ci_release:
+    name: Publish blu-ink CI prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Download OTA app image
+        uses: actions/download-artifact@v8
+        with:
+          name: blu-ink-ota
+          path: ci-input/ota
+      - name: Download complete serial image
+        uses: actions/download-artifact@v8
+        with:
+          name: blu-ink-flash
+          path: ci-input/flash
+      - name: Generate CI manifest
+        run: |
+          set -euo pipefail
+          python3 tools/ci/bluink_firmware_manifest.py \
+            --app ci-input/ota/blu_ink.bin \
+            --flash ci-input/flash/blu_ink-flash.bin \
+            --output ci-firmware --version "0.0.0.${GITHUB_RUN_NUMBER}"
+      - name: Publish rolling CI prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: bluink-ci-latest
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo 'blu-ink CI build (development only; rebuilt on every main push).'
+            echo
+            echo "Source commit: $SHA"
+            echo "Built at: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            echo
+            echo '<!-- framefilm-bluink-firmware:v1'
+            cat ci-firmware/framefilm-bluink-firmware.json
+            echo '-->'
+          } > ci-notes.md
+          assets=(ci-firmware/blu_ink-ota.bin ci-firmware/blu_ink-flash.bin
+                  ci-firmware/framefilm-bluink-firmware.json)
+          for asset in "${assets[@]}"; do
+            test -s "$asset" || { echo "::error::Missing $asset"; exit 1; }
+          done
+          status=$(curl -sS -o "$RUNNER_TEMP/release.json" -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GH_REPO/releases/tags/$TAG")
+          case "$status" in
+            200)
+              gh release upload "$TAG" "${assets[@]}" --repo "$GH_REPO" --clobber
+              gh release edit "$TAG" --repo "$GH_REPO" \
+                --title 'blu-ink CI latest' --notes-file ci-notes.md
+              ;;
+            404)
+              existing="$(git ls-remote --tags --refs origin "refs/tags/$TAG" | cut -f1)"
+              if [ -n "$existing" ]; then
+                gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
+                  --prerelease --latest=false \
+                  --title 'blu-ink CI latest' --notes-file ci-notes.md
+              else
+                gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
+                  --target "$SHA" --prerelease --latest=false \
+                  --title 'blu-ink CI latest' --notes-file ci-notes.md
+              fi
+              ;;
+            *)
+              echo "::error::GitHub release lookup failed: HTTP $status"
+              exit 1
+              ;;
+          esac
+
   release:
     name: Publish blu-ink release
     if: >-
