@@ -3,7 +3,7 @@
 # 三个经典机型宏在本工程里全部为 0，机型配置由 components/film_hal/inc/bluink_board.h 提供。
 cmake_minimum_required(VERSION 3.16)
 
-set(PROJECT_VER "0.1.0-bluink")
+set(PROJECT_VER "0.1.0")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(blu_ink)

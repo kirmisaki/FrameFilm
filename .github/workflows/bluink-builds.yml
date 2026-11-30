@@ -1,0 +1,200 @@
+name: blu-ink firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ['blu-ink-v*']
+    paths:
+      - 'firmware/blu_ink/**'
+      - 'tools/ci/bluink_firmware_manifest.py'
+      - 'tools/ci/test_bluink_firmware_manifest.py'
+      - '.github/workflows/bluink-builds.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'firmware/blu_ink/**'
+      - 'tools/ci/bluink_firmware_manifest.py'
+      - 'tools/ci/test_bluink_firmware_manifest.py'
+      - '.github/workflows/bluink-builds.yml'
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: '正式发布版本（如 2026.11.30.1）；留空只构建'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bluink-builds-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: blu-ink n4r2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    container: espressif/idf:v5.5.4
+    defaults:
+      run:
+        shell: bash
+        working-directory: firmware/blu_ink
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build blu-ink firmware
+        run: |
+          set -euo pipefail
+          . "$IDF_PATH/export.sh"
+          mkdir -p ci-logs
+          idf.py --version 2>&1 | tee ci-logs/idf-version.log
+          idf.py build 2>&1 | tee ci-logs/build.log
+          idf.py size 2>&1 | tee ci-logs/size.log
+          idf.py merge-bin -f raw -o blu_ink-flash.bin 2>&1 | tee ci-logs/merge.log
+      - name: Upload blu-ink OTA image
+        uses: actions/upload-artifact@v7
+        with:
+          name: blu-ink-ota
+          if-no-files-found: error
+          path: firmware/blu_ink/build/blu_ink.bin
+      - name: Upload blu-ink complete serial image
+        uses: actions/upload-artifact@v7
+        with:
+          name: blu-ink-flash
+          if-no-files-found: error
+          path: firmware/blu_ink/build/blu_ink-flash.bin
+      - name: Upload blu-ink debug files
+        uses: actions/upload-artifact@v7
+        with:
+          name: blu-ink-debug
+          if-no-files-found: error
+          path: |
+            firmware/blu_ink/build/bootloader/bootloader.bin
+            firmware/blu_ink/build/partition_table/partition-table.bin
+            firmware/blu_ink/build/ota_data_initial.bin
+            firmware/blu_ink/build/flasher_args.json
+            firmware/blu_ink/build/flash_args
+            firmware/blu_ink/build/blu_ink.elf
+            firmware/blu_ink/build/blu_ink.map
+            firmware/blu_ink/sdkconfig
+      - name: Upload blu-ink build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: blu-ink-build-logs
+          if-no-files-found: ignore
+          path: |
+            firmware/blu_ink/ci-logs/
+            firmware/blu_ink/build/log/
+
+  release:
+    name: Publish blu-ink release
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/blu-ink-v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Download OTA app image
+        uses: actions/download-artifact@v8
+        with:
+          name: blu-ink-ota
+          path: release-input/ota
+      - name: Download complete serial image
+        uses: actions/download-artifact@v8
+        with:
+          name: blu-ink-flash
+          path: release-input/flash
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = 'push' ]; then
+            version="${REF_NAME#blu-ink-v}"
+          else
+            version="$INPUT_VERSION"
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Invalid release version: $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=blu-ink-v$version" >> "$GITHUB_OUTPUT"
+      - name: Check blu-ink firmware manifest contracts
+        run: python3 -m unittest discover -s tools/ci -p test_bluink_firmware_manifest.py -v
+      - name: Generate release assets and manifest
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/bluink_firmware_manifest.py \
+            --app release-input/ota/blu_ink.bin \
+            --flash release-input/flash/blu_ink-flash.bin \
+            --output release-firmware --version "$VERSION"
+      - name: Write release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "FrameFilm Blu-Ink 固件 · $VERSION"
+            echo
+            echo "Source commit: $(git rev-parse HEAD)"
+            echo
+            echo "串口整片烧录：\`blu_ink-flash.bin\` 从 0x0 写入（ESP32-S3FH4R2 / 4MB Flash / 2MB PSRAM）。"
+            echo "BLE OTA：使用 \`blu_ink-ota.bin\` 应用镜像。"
+            echo
+            echo '<!-- framefilm-bluink-firmware:v1'
+            cat release-firmware/framefilm-bluink-firmware.json
+            echo '-->'
+          } > release-notes.md
+      - name: Publish blu-ink release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets=(release-firmware/*.bin release-firmware/*.json)
+          for asset in "${assets[@]}"; do
+            test -s "$asset" || { echo "::error::Missing $asset"; exit 1; }
+          done
+          status=$(curl -sS -o "$RUNNER_TEMP/release.json" -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GH_REPO/releases/tags/$TAG")
+          case "$status" in
+            200)
+              gh release upload "$TAG" "${assets[@]}" --repo "$GH_REPO" --clobber
+              gh release edit "$TAG" --repo "$GH_REPO" \
+                --title "FrameFilm Blu-Ink $VERSION" --notes-file release-notes.md
+              ;;
+            404)
+              if [ "$EVENT" = 'push' ]; then
+                gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
+                  --title "FrameFilm Blu-Ink $VERSION" --notes-file release-notes.md --latest=false
+              else
+                gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
+                  --target "$GITHUB_SHA" \
+                  --title "FrameFilm Blu-Ink $VERSION" --notes-file release-notes.md --latest=false
+              fi
+              ;;
+            *)
+              echo "::error::GitHub release lookup failed: HTTP $status"
+              exit 1
+              ;;
+          esac

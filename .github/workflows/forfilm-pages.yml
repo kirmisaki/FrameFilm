@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   workflow_run:
-    workflows: [Ark builds, FrameFilm classic firmware]
+    workflows: [Ark builds, FrameFilm classic firmware, blu-ink firmware]
     types: [completed]
   release:
     types: [published]

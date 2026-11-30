@@ -27,17 +27,20 @@ class FirmwareMirrorTest(unittest.TestCase):
         ota = flash.replace('-flash.bin', '-ota.bin')
         classic = release('frame-film-v2026.11.07.1', '2026-11-07T00:00:00Z',
                           {mirror.CLASSIC_MANIFEST, flash, ota})
+        bluink = release('blu-ink-v0.1.0', '2026-11-30T00:00:00Z',
+                         {mirror.BLUINK_MANIFEST, mirror.BLUINK_FLASH, mirror.BLUINK_OTA})
         with TemporaryDirectory() as temporary, \
-                patch.object(mirror, 'get_release_json', side_effect=[[ci, classic, ark], ci]), \
+                patch.object(mirror, 'get_release_json', side_effect=[[ci, classic, ark, bluink], ci]), \
                 patch.object(mirror, 'download_asset', side_effect=lambda tag, asset: asset['name'].encode()):
             output = Path(temporary)
             mirror.build_mirror(output)
             catalog = json.loads((output / 'catalog.json').read_text(encoding='utf-8'))
-            for key, expected in [('arkFormal', ark), ('arkCi', ci), ('classicFormal', classic)]:
+            for key, expected in [('arkFormal', ark), ('arkCi', ci),
+                                  ('classicFormal', classic), ('bluinkFormal', bluink)]:
                 self.assertEqual(catalog[key]['tag_name'], expected['tag_name'])
                 for asset in catalog[key]['assets']:
                     file = output / expected['tag_name'] / asset['name']
-                    if key == 'classicFormal' and asset['name'] == ota:
+                    if key in ('classicFormal', 'bluinkFormal') and asset['name'].endswith('-ota.bin'):
                         self.assertFalse(file.exists())
                     else:
                         self.assertEqual(file.read_bytes(), asset['name'].encode())

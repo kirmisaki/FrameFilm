@@ -23,6 +23,9 @@ ARK_FILES = {
 }
 CLASSIC_MANIFEST = 'framefilm-classic-firmware.json'
 CLASSIC_IMAGE = re.compile(r'frame_film_pro_[a-z0-9_.-]+-(?:ota|flash)\.bin')
+BLUINK_MANIFEST = 'framefilm-bluink-firmware.json'
+BLUINK_OTA = 'blu_ink-ota.bin'
+BLUINK_FLASH = 'blu_ink-flash.bin'
 TAG_NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._-]*')
 SHA_DIGEST = re.compile(r'sha256:[0-9a-fA-F]{64}')
 
@@ -47,10 +50,21 @@ def get_ci_release():
 
 
 def latest_formal(releases, classic):
+    prefix = 'frame-film-' if classic else 'ark-'
     published = (
         release for release in releases
         if not release['draft'] and not release['prerelease']
-        and release['tag_name'].startswith('frame-film-') == classic
+        and release['tag_name'].startswith(prefix)
+        and release['published_at']
+    )
+    return max(published, key=lambda release: release['published_at'], default=None)
+
+
+def latest_bluink(releases):
+    published = (
+        release for release in releases
+        if not release['draft'] and not release['prerelease']
+        and release['tag_name'].startswith('blu-ink-')
         and release['published_at']
     )
     return max(published, key=lambda release: release['published_at'], default=None)
@@ -63,7 +77,7 @@ def download_asset(tag, asset):
         return response.read(asset['size'] + 1)
 
 
-def mirror_release(output, release, classic=False):
+def mirror_release(output, release, kind='ark'):
     if release is None:
         return None
 
@@ -73,8 +87,10 @@ def mirror_release(output, release, classic=False):
     assets = {}
     for entry in release['assets']:
         name = entry['name']
-        if classic:
+        if kind == 'classic':
             relevant = name == CLASSIC_MANIFEST or CLASSIC_IMAGE.fullmatch(name)
+        elif kind == 'bluink':
+            relevant = name in (BLUINK_MANIFEST, BLUINK_OTA, BLUINK_FLASH)
         else:
             relevant = name in ARK_FILES
         if not relevant:
@@ -83,15 +99,23 @@ def mirror_release(output, release, classic=False):
             raise ValueError(f'{tag} has duplicate asset {name}')
         assets[name] = {key: entry[key] for key in ('id', 'name', 'size', 'digest')}
 
-    required = {CLASSIC_MANIFEST} if classic else ARK_FILES
-    if required - assets.keys() or (classic and not any(name.endswith('-flash.bin') for name in assets)):
+    if kind == 'classic':
+        required = {CLASSIC_MANIFEST}
+        missing_flash = not any(name.endswith('-flash.bin') for name in assets)
+    elif kind == 'bluink':
+        required = {BLUINK_MANIFEST, BLUINK_OTA, BLUINK_FLASH}
+        missing_flash = False
+    else:
+        required = ARK_FILES
+        missing_flash = False
+    if required - assets.keys() or missing_flash:
         raise ValueError(f'{tag} does not have a complete firmware release')
 
     directory = output / tag
     directory.mkdir(parents=True, exist_ok=True)
     for asset in assets.values():
-        if classic and asset['name'].endswith('-ota.bin'):
-            continue  # The Classic manifest refers to OTA assets, but ForFilm only writes complete images.
+        if kind in ('classic', 'bluink') and asset['name'].endswith('-ota.bin'):
+            continue  # The manifest refers to OTA assets, but ForFilm only writes complete images.
         digest = asset['digest']
         if not digest or not SHA_DIGEST.fullmatch(digest) or not 0 < asset['size'] <= 16 * 1024 * 1024:
             raise ValueError(f'{tag}/{asset["name"]} lacks a valid size or digest')
@@ -112,7 +136,8 @@ def build_mirror(output):
     catalog = {
         'arkFormal': mirror_release(output, latest_formal(releases, classic=False)),
         'arkCi': mirror_release(output, get_ci_release()),
-        'classicFormal': mirror_release(output, latest_formal(releases, classic=True), classic=True),
+        'classicFormal': mirror_release(output, latest_formal(releases, classic=True), kind='classic'),
+        'bluinkFormal': mirror_release(output, latest_bluink(releases), kind='bluink'),
     }
     output.mkdir(parents=True, exist_ok=True)
     (output / 'catalog.json').write_text(json.dumps(catalog, ensure_ascii=False) + '\n', encoding='utf-8')
