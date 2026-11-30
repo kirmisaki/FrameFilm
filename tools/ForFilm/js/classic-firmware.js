@@ -80,9 +80,18 @@
             .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))[0] || null;
     }
 
-    async function latest() {
-        const mirrored = await root.FirmwareMirror?.release('classicFormal');
+    async function latest(channel) {
+        const ci = channel === 'ci';
+        const mirrored = await root.FirmwareMirror?.release(ci ? 'classicCi' : 'classicFormal');
         if (mirrored) return mirrored;
+        if (ci) {
+            const response = await fetch(api + '/tags/frame-film-ci-latest', { signal: AbortSignal.timeout(20000) });
+            if (response.status === 404) throw new Error('暂无 FrameFilm Pro CI 构建');
+            if (!response.ok) throw new Error('GitHub 发布查询失败（HTTP ' + response.status + '）');
+            const release = await response.json();
+            if (!release || release.draft === true) throw new Error('暂无 FrameFilm Pro CI 构建');
+            return release;
+        }
         const response = await fetch(api + '?per_page=100', { signal: AbortSignal.timeout(20000) });
         if (!response.ok) throw new Error('GitHub 发布查询失败（HTTP ' + response.status + '）');
         const release = latestFormal(await response.json());

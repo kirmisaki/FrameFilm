@@ -308,7 +308,7 @@ function fwSyncOnlineOptions() {
     const wrap = document.getElementById('fw-online-screen-wrap');
     if (wrap) wrap.hidden = family !== 'classic';
     const channelWrap = document.getElementById('fw-online-channel-wrap');
-    if (channelWrap) channelWrap.hidden = family === 'classic';
+    if (channelWrap) channelWrap.hidden = false;
     resetOnlineFlash();
 }
 
@@ -355,9 +355,9 @@ async function fwFetchOnline(hardware, family, channel) {
     const firmware = family === 'classic' ? ClassicFirmware
         : family === 'bluink' ? BluInkFirmware : ArkFirmware;
     fwSetStatus('正在查找 ' + hardware.label + ' 的完整镜像…');
-    const release = family === 'classic' ? await firmware.latest()
-        : family === 'bluink' ? await firmware.latest(channel)
-        : await firmware.latestFor(channel);
+    const release = family === 'ark'
+        ? await firmware.latestFor(channel)
+        : await firmware.latest(channel);
     const item = family === 'ark'
         ? firmware.selectFlash(release, hardware)
         : firmware.selectFlash(release, await firmware.readManifest(release), hardware);
