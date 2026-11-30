@@ -73,7 +73,6 @@ static uint8_t s_mounted;
  */
 static esp_err_t storage_bus_start(void);
 static esp_err_t storage_mount(bool format_if_mount_failed);
-static bool storage_partition_is_blank(void);
 static void storage_log_raw_id(void);
 static esp_err_t storage_probe_flash(void);
 
@@ -130,15 +129,22 @@ void hal_sd_init(void)
 
     if (!s_mounted)
     {
-        /* 全新/刚擦除的 Flash 没有 FAT 文件系统：只在分区为空白时允许格式化一次。
-           已有数据但损坏的分区不自动重建，避免误清用户图片。 */
-        bool blank = storage_partition_is_blank();
-        if (blank)
+        esp_err_t ret = storage_mount(false);
+        if (ret != ESP_OK)
         {
-            sys_logi(STORAGE_TAG, "blank external flash, format on first mount");
+            /* 新 Flash 或上次格式化中断会留下“非空白但没有文件系统”的状态，
+               此时不再依赖空白判断，直接格式化一次并重试挂载。
+               已有图片的用户如果要避免被重建，请先备份，或改用 BLE 0x2B 手动格式化。 */
+            sys_logw(STORAGE_TAG, "mount failed (%s), format and retry", esp_err_to_name(ret));
+            if (esp_vfs_fat_spiflash_format_rw_wl(MOUNT_POINT, STORAGE_PART_LABEL) == ESP_OK)
+            {
+                ret = storage_mount(true);
+            }
+            else
+            {
+                ret = ESP_FAIL;
+            }
         }
-
-        esp_err_t ret = storage_mount(blank);
         if (ret != ESP_OK)
         {
             sys_loge(STORAGE_TAG, "mount failed: %s", esp_err_to_name(ret));
@@ -316,30 +322,6 @@ static esp_err_t storage_probe_flash(void)
     }
 
     return ESP_FAIL;
-}
-
-/* 判断分区是否为空白（全 0xFF/0x00）：区分“新 Flash”和“有数据但损坏” */
-static bool storage_partition_is_blank(void)
-{
-    if (s_part == NULL)
-    {
-        return false;
-    }
-
-    uint8_t buf[512];
-    if (esp_partition_read(s_part, 0, buf, sizeof(buf)) != ESP_OK)
-    {
-        return false;
-    }
-
-    for (size_t i = 0; i < sizeof(buf); i++)
-    {
-        if (buf[i] != 0xFF && buf[i] != 0x00)
-        {
-            return false;
-        }
-    }
-    return true;
 }
 
 static esp_err_t storage_bus_start(void)
