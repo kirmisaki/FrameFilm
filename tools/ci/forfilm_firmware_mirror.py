@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 REPOSITORY = 'kirmisaki/FrameFilm'
 RELEASES_API = f'https://api.github.com/repos/{REPOSITORY}/releases'
 ARK_CI_TAG = 'ark-ci-latest'
+CLASSIC_CI_TAG = 'frame-film-ci-latest'
 BLUINK_CI_TAG = 'bluink-ci-latest'
 ARK_FILES = {
     'framefilm-ark-firmware.json',
@@ -142,6 +143,7 @@ def build_mirror(output):
         'arkFormal': mirror_release(output, latest_formal(releases, classic=False)),
         'arkCi': mirror_release(output, get_ci_release()),
         'classicFormal': mirror_release(output, latest_formal(releases, classic=True), kind='classic'),
+        'classicCi': mirror_release(output, get_release_by_tag(CLASSIC_CI_TAG), kind='classic'),
         'bluinkFormal': mirror_release(output, latest_bluink(releases), kind='bluink'),
         'bluinkCi': mirror_release(output, get_release_by_tag(BLUINK_CI_TAG), kind='bluink'),
     }

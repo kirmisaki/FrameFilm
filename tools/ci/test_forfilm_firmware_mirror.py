@@ -29,23 +29,25 @@ class FirmwareMirrorTest(unittest.TestCase):
                           {mirror.CLASSIC_MANIFEST, flash, ota})
         bluink = release('blu-ink-v0.1.0', '2026-11-30T00:00:00Z',
                          {mirror.BLUINK_MANIFEST, mirror.BLUINK_FLASH, mirror.BLUINK_OTA})
+        classic_ci = release(mirror.CLASSIC_CI_TAG, '2026-12-01T00:00:00Z',
+                             {mirror.CLASSIC_MANIFEST, flash, ota}, prerelease=True)
         bluink_ci = release(mirror.BLUINK_CI_TAG, '2026-12-01T00:00:00Z',
                             {mirror.BLUINK_MANIFEST, mirror.BLUINK_FLASH, mirror.BLUINK_OTA},
                             prerelease=True)
         with TemporaryDirectory() as temporary, \
                 patch.object(mirror, 'get_release_json',
-                             side_effect=[[ci, classic, ark, bluink], ci, bluink_ci]), \
+                             side_effect=[[ci, classic, ark, bluink], ci, classic_ci, bluink_ci]), \
                 patch.object(mirror, 'download_asset', side_effect=lambda tag, asset: asset['name'].encode()):
             output = Path(temporary)
             mirror.build_mirror(output)
             catalog = json.loads((output / 'catalog.json').read_text(encoding='utf-8'))
             for key, expected in [('arkFormal', ark), ('arkCi', ci),
-                                  ('classicFormal', classic), ('bluinkFormal', bluink),
-                                  ('bluinkCi', bluink_ci)]:
+                                  ('classicFormal', classic), ('classicCi', classic_ci),
+                                  ('bluinkFormal', bluink), ('bluinkCi', bluink_ci)]:
                 self.assertEqual(catalog[key]['tag_name'], expected['tag_name'])
                 for asset in catalog[key]['assets']:
                     file = output / expected['tag_name'] / asset['name']
-                    if key in ('classicFormal', 'bluinkFormal', 'bluinkCi') and asset['name'].endswith('-ota.bin'):
+                    if key in ('classicFormal', 'classicCi', 'bluinkFormal', 'bluinkCi') and asset['name'].endswith('-ota.bin'):
                         self.assertFalse(file.exists())
                     else:
                         self.assertEqual(file.read_bytes(), asset['name'].encode())

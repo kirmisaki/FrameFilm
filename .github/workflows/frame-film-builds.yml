@@ -139,6 +139,78 @@ jobs:
             firmware/frame_film/ci-logs/
             firmware/frame_film/build/log/
 
+  ci_release:
+    name: Publish FrameFilm Pro CI prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: pro
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Download Pro build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: frame-film-pro-*
+          path: ci-input
+      - name: Generate CI manifest
+        run: |
+          set -euo pipefail
+          python3 tools/ci/classic_firmware_manifest.py \
+            --input ci-input --output ci-firmware \
+            --version "0.0.0.${GITHUB_RUN_NUMBER}" --model pro
+      - name: Publish rolling CI prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: frame-film-ci-latest
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo 'FrameFilm Pro CI build (development only; rebuilt on every main push).'
+            echo
+            echo "Source commit: $SHA"
+            echo "Built at: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            echo
+            echo '<!-- framefilm-classic-firmware:v1'
+            cat ci-firmware/framefilm-classic-firmware.json
+            echo '-->'
+          } > ci-notes.md
+          assets=(ci-firmware/*.bin ci-firmware/*.json)
+          for asset in "${assets[@]}"; do
+            test -s "$asset" || { echo "::error::Missing $asset"; exit 1; }
+          done
+          status=$(curl -sS -o "$RUNNER_TEMP/release.json" -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GH_REPO/releases/tags/$TAG")
+          case "$status" in
+            200)
+              gh release upload "$TAG" "${assets[@]}" --repo "$GH_REPO" --clobber
+              gh release edit "$TAG" --repo "$GH_REPO" \
+                --title 'FrameFilm Pro CI latest' --notes-file ci-notes.md
+              ;;
+            404)
+              existing="$(git ls-remote --tags --refs origin "refs/tags/$TAG" | cut -f1)"
+              if [ -n "$existing" ]; then
+                gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
+                  --prerelease --latest=false \
+                  --title 'FrameFilm Pro CI latest' --notes-file ci-notes.md
+              else
+                gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
+                  --target "$SHA" --prerelease --latest=false \
+                  --title 'FrameFilm Pro CI latest' --notes-file ci-notes.md
+              fi
+              ;;
+            *)
+              echo "::error::GitHub release lookup failed: HTTP $status"
+              exit 1
+              ;;
+          esac
+
   release:
     name: Publish FrameFilm Pro release
     if: >-
