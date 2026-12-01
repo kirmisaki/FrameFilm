@@ -720,10 +720,16 @@ function cancelTransfer() {
 /* iOS 的 CoreBluetooth 队列更保守，窗口小一些；Android 可以更大 */
 const DATA_WINDOW = IS_APPLE ? 4 : 8;
 const DATA_BARRIER = 16;
+/* 微信默认写模式是「iOS 用 write（带响应）、Android 用 writeNoResponse」，
+   带响应写在 15ms 连接间隔下每包都要等一个 ATT 回执，200KB 约 40s。
+   特征本身带 WRITE_NR 属性，这里显式指定无响应写；老基础库会忽略该参数，
+   特征不支持时（errCode 10007）自动退回带响应写。 */
+let dataWriteMode = 'writeNoResponse';
 let barrierProbeActive = false;
 
 function writeDataWindow(makePacket, total, onProgress) {
   return new Promise(function (resolve, reject) {
+    log.push('数据写入模式 ' + dataWriteMode + '，' + total + ' 包', 'info');
     let next = 0;
     let inflight = 0;
     let completed = 0;
@@ -744,16 +750,31 @@ function writeDataWindow(makePacket, total, onProgress) {
       onProgress(pct);
     };
 
-    const writeRaw = function (packet, onSuccess, onFail) {
+    const writeRaw = function (packet, onSuccess, onFail, forceWrite, retried) {
       const s = store.get();
-      wx.writeBLECharacteristicValue({
+      const opts = {
         deviceId: s.deviceId,
         serviceId: s.serviceId,
         characteristicId: s.characteristicId,
         value: toArrayBuffer(packet),
         success: onSuccess,
-        fail: onFail
-      });
+        fail: function (err) {
+          /* 特征不支持无响应写时退回带响应写，整条传输只降级一次 */
+          if (!forceWrite && dataWriteMode === 'writeNoResponse' && err && err.errCode === 10007) {
+            dataWriteMode = 'write';
+            writeRaw(packet, onSuccess, onFail, true, retried);
+            return;
+          }
+          /* 无响应写并发发送偶发系统错误，退避后重发一次 */
+          if (!forceWrite && !retried) {
+            setTimeout(function () { writeRaw(packet, onSuccess, onFail, forceWrite, true); }, 20);
+            return;
+          }
+          if (onFail) onFail(err);
+        }
+      };
+      if (!forceWrite) opts.writeType = dataWriteMode;
+      wx.writeBLECharacteristicValue(opts);
     };
 
     /* 0x42 屏障：数据包发到第 N 包时先停发，等设备回包再继续，保证进度条不虚跑 */
@@ -784,8 +805,9 @@ function writeDataWindow(makePacket, total, onProgress) {
         }
       });
       const timer = setTimeout(function () { finish(new Error('设备处理超时')); }, 10000);
+      /* 屏障本身用带响应写，保证这条命令一定送达（回包仍以 0x42 通知为准） */
       writeRaw(packet, function () { /* 屏障以 0x42 回包为准，不看写回执 */ },
-        function (err) { finish(new Error((err && err.errMsg) || '屏障写入失败')); });
+        function (err) { finish(new Error((err && err.errMsg) || '屏障写入失败')); }, true);
     };
 
     const pump = function () {

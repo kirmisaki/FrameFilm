@@ -149,7 +149,7 @@ film_service → film_hal → film_sys → ESP-IDF
 ### 关键常量
 
 - 数据包大小：小程序优先用实际协商 MTU（数据包 = MTU-7，上限 244）；Web 无法读 MTU，按平台 Apple 178B / 其他 240B；协议 LEN 为 1 字节，单包数据上限 251B
-- Web 传图在特征支持 `writeWithoutResponse` 时走无响应写，每 16 包发一次 0x42 当 ACK 屏障；小程序数据包窗口化发送（iOS 4 / Android 8 在途），并每 16 包用一次 0x42 屏障对齐“设备已处理”，最后屏障完成才置 100%
+- Web 传图在特征支持 `writeWithoutResponse` 时走无响应写，每 16 包发一次 0x42 当 ACK 屏障；小程序数据包**显式传 `writeType: 'writeNoResponse'`**（微信默认值是「iOS 用带响应写、Android 用无响应写」，不显式指定 iPhone 传图会掉回 40s 级），窗口化发送 + 每 16 包一次 0x42 屏障对齐“设备已处理”，最后屏障完成才置 100%；特征不支持（10007）自动退回带响应写
 - `BLE_CMD_HEAD = 0x55`（帧头）
 - v1 单帧 film 文件大小 = **32B 头 + (宽×高/2) 像素**（标准版 600×400 为 120032 字节）；v2 与多帧按 `Format` / `FrameCount` 计算，见 `docs/film/film.md`
 - 6 色编码：黑 0x00 | 白 0x11 | 绿 0x66 | 蓝 0x55 | 红 0x33 | 黄 0x22
