@@ -140,7 +140,7 @@
     <view class="card__title">创作默认算法</view>
   </view>
   <ff-select label="默认转换算法" value="{{algoValue}}" options="{{algoOptions}}" bindchange="onAlgoChange" />
-  <view class="field__hint">用于批量、日历等一键出图入口；Film 编辑器里仍可单独选择。</view>
+  <view class="field__hint">用于拾光、定影、一言、批量等一键出图入口；Film 编辑器里仍可单独选择。</view>
 </view>
 
 <view class="card rise">

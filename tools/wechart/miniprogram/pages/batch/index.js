@@ -1,11 +1,10 @@
 const filmUtils = require('../../utils/film-utils');
 const filmPipeline = require('../../utils/film-pipeline');
+const createDefaults = require('../../utils/create-defaults');
 const ble = require('../../platform/ble');
 const store = require('../../platform/store');
 const media = require('../../platform/media');
 const toast = require('../../platform/toast');
-
-const SAFE_ALGOS = ['adaptive', 'floydSteinberg', 'atkinson', 'stucki', 'jarvis'];
 
 function baseOf(path, fallback) {
   let name = String(path || '').split('/').pop() || fallback;
@@ -63,11 +62,7 @@ Page({
   },
 
   _algo: function () {
-    let saved = 'adaptive';
-    try {
-      saved = wx.getStorageSync('ff_create_dither_type') || saved;
-    } catch (e) {}
-    return SAFE_ALGOS.indexOf(saved) >= 0 ? saved : 'adaptive';
+    return createDefaults.getType();
   },
 
   onSelect: function () {

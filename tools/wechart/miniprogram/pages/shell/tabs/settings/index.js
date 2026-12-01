@@ -4,17 +4,9 @@ const media = require('../../../../platform/media');
 const toast = require('../../../../platform/toast');
 const U = require('../../../../utils/ble-utils');
 const debugLog = require('../../../../platform/log');
+const createDefaults = require('../../../../utils/create-defaults');
 
-const DITHER_KEY = 'ff_create_dither_type';
 const VERSION = '1.1.0';
-
-const SAFE_ALGOS = [
-  { label: '自适应', value: 'adaptive' },
-  { label: 'Floyd-Steinberg', value: 'floydSteinberg' },
-  { label: 'Atkinson', value: 'atkinson' },
-  { label: 'Stucki', value: 'stucki' },
-  { label: 'Jarvis-Judice-Ninke', value: 'jarvis' }
-];
 
 Component({
   options: {
@@ -42,8 +34,8 @@ Component({
     debugOpen: false,
     logs: [],
 
-    algoValue: 'adaptive',
-    algoOptions: SAFE_ALGOS,
+    algoValue: createDefaults.DEFAULT_TYPE,
+    algoOptions: createDefaults.options(),
     version: VERSION
   },
 
@@ -54,14 +46,7 @@ Component({
       this._unsubLog = debugLog.subscribe(this._onLog.bind(this));
       this._sync(store.get());
 
-      let saved = 'adaptive';
-      try {
-        saved = wx.getStorageSync(DITHER_KEY) || saved;
-      } catch (e) {}
-      const valid = SAFE_ALGOS.some(function (item) {
-        return item.value === saved;
-      });
-      this.setData({ algoValue: valid ? saved : 'adaptive' });
+      this.setData({ algoValue: createDefaults.getType() });
     },
     detached: function () {
       if (this._unsub) this._unsub();
@@ -366,10 +351,8 @@ Component({
 
     onAlgoChange: function (e) {
       const value = e.detail.value;
+      if (!createDefaults.setType(value)) return;
       this.setData({ algoValue: value });
-      try {
-        wx.setStorageSync(DITHER_KEY, value);
-      } catch (err) {}
     }
   }
 });

@@ -1,5 +1,6 @@
 const filmUtils = require('../../utils/film-utils');
 const filmPipeline = require('../../utils/film-pipeline');
+const createDefaults = require('../../utils/create-defaults');
 const ble = require('../../platform/ble');
 const store = require('../../platform/store');
 const media = require('../../platform/media');
@@ -95,7 +96,7 @@ Page({
   _build: function () {
     if (!this._work || !this.ctx) return;
     const result = filmPipeline.buildFromCanvas(this._work, {
-      ditherType: 'adaptive',
+      ditherType: createDefaults.getType(),
       ditherEnabled: this.data.ditherEnabled,
       contrast: 1,
       saturation: 1

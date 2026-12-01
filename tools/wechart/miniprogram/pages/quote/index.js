@@ -1,5 +1,6 @@
 const filmUtils = require('../../utils/film-utils');
 const filmPipeline = require('../../utils/film-pipeline');
+const createDefaults = require('../../utils/create-defaults');
 const ble = require('../../platform/ble');
 const media = require('../../platform/media');
 const store = require('../../platform/store');
@@ -186,7 +187,7 @@ Page({
   _renderFilm: function () {
     const imageData = filmUtils.extractLandscapeData(this.canvas);
     const result = filmPipeline.buildFromImageData(imageData, {
-      ditherType: 'adaptive',
+      ditherType: createDefaults.getType(),
       ditherEnabled: this.data.ditherEnabled,
       contrast: 1,
       saturation: 1
