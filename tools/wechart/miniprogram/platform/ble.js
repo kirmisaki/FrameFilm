@@ -546,9 +546,12 @@ function handleResponse(resp) {
       break;
 
     case U.BLE_FILM_TRANS_CH_CTRL_SCREEN_RESOLUTION_GET:
-      applyScreen(len === 5 ? data[3] : 0,
-        len === 5 ? ((data[4] << 8) | data[5]) : ((data[3] << 8) | data[4]),
-        len === 5 ? ((data[6] << 8) | data[7]) : ((data[5] << 8) | data[6]));
+      /* 传输屏障的 0x42 只用于放行，不重复刷新机型/屏幕参数 */
+      if (!barrierProbeActive) {
+        applyScreen(len === 5 ? data[3] : 0,
+          len === 5 ? ((data[4] << 8) | data[5]) : ((data[3] << 8) | data[4]),
+          len === 5 ? ((data[6] << 8) | data[7]) : ((data[5] << 8) | data[6]));
+      }
       break;
 
     case U.BLE_FILM_TRANS_CH_FILE_LIST:
@@ -716,11 +719,16 @@ function cancelTransfer() {
    控制命令仍走 enqueue 串行；数据包直接写，顺序由 BLE 栈保证。 */
 /* iOS 的 CoreBluetooth 队列更保守，窗口小一些；Android 可以更大 */
 const DATA_WINDOW = IS_APPLE ? 4 : 8;
+const DATA_BARRIER = 16;
+let barrierProbeActive = false;
+
 function writeDataWindow(makePacket, total, onProgress) {
   return new Promise(function (resolve, reject) {
     let next = 0;
     let inflight = 0;
     let completed = 0;
+    let sinceBarrier = 0;
+    let barrierWaiting = false;
     let settled = false;
     let lastPct = -1;
 
@@ -730,11 +738,61 @@ function writeDataWindow(makePacket, total, onProgress) {
       reject(err);
     };
 
+    const reportProgress = function (pct) {
+      if (!onProgress || pct === lastPct) return;
+      lastPct = pct;
+      onProgress(pct);
+    };
+
+    const writeRaw = function (packet, onSuccess, onFail) {
+      const s = store.get();
+      wx.writeBLECharacteristicValue({
+        deviceId: s.deviceId,
+        serviceId: s.serviceId,
+        characteristicId: s.characteristicId,
+        value: toArrayBuffer(packet),
+        success: onSuccess,
+        fail: onFail
+      });
+    };
+
+    /* 0x42 屏障：数据包发到第 N 包时先停发，等设备回包再继续，保证进度条不虚跑 */
+    const sendBarrier = function (finalBarrier) {
+      barrierWaiting = true;
+      barrierProbeActive = true;
+      const packet = U.buildCmdPacket(U.BLE_FILM_TRANS_CH_CTRL_SCREEN_RESOLUTION_GET);
+      let done = false;
+      const finish = function (err) {
+        if (done) return;
+        done = true;
+        off();
+        clearTimeout(timer);
+        barrierWaiting = false;
+        barrierProbeActive = false;
+        if (err) { fail(err); return; }
+        sinceBarrier = 0;
+        if (finalBarrier) {
+          reportProgress(100);
+          if (!settled) { settled = true; resolve(); }
+          return;
+        }
+        pump();
+      };
+      const off = onResponse(function (resp) {
+        if (resp && resp.cmdType === U.BLE_FILM_TRANS_CH_CTRL_SCREEN_RESOLUTION_GET) {
+          finish(null);
+        }
+      });
+      const timer = setTimeout(function () { finish(new Error('设备处理超时')); }, 10000);
+      writeRaw(packet, function () { /* 屏障以 0x42 回包为准，不看写回执 */ },
+        function (err) { finish(new Error((err && err.errMsg) || '屏障写入失败')); });
+    };
+
     const pump = function () {
-      if (settled) return;
-      if (completed >= total) {
-        settled = true;
-        resolve();
+      if (settled || barrierWaiting) return;
+      if (next >= total && inflight === 0) {
+        if (sinceBarrier > 0) { sendBarrier(true); }
+        else if (!settled) { settled = true; resolve(); }
         return;
       }
       if (abortFlag) {
@@ -742,30 +800,21 @@ function writeDataWindow(makePacket, total, onProgress) {
         return;
       }
       while (inflight < DATA_WINDOW && next < total) {
+        if (sinceBarrier >= DATA_BARRIER) {
+          sendBarrier(false);
+          return;
+        }
         const index = next++;
-        const packet = makePacket(index);
-        const s = store.get();
+        sinceBarrier += 1;
         inflight += 1;
-        wx.writeBLECharacteristicValue({
-          deviceId: s.deviceId,
-          serviceId: s.serviceId,
-          characteristicId: s.characteristicId,
-          value: toArrayBuffer(packet),
-          success: function () {
-            inflight -= 1;
-            completed += 1;
-            if (onProgress) {
-              const pct = Math.round(completed / total * 100);
-              if (pct !== lastPct) {
-                lastPct = pct;
-                onProgress(pct);
-              }
-            }
-            pump();
-          },
-          fail: function (err) {
-            fail(new Error((err && err.errMsg) || '写入失败'));
-          }
+        writeRaw(makePacket(index), function () {
+          inflight -= 1;
+          completed += 1;
+          /* 最后还有屏障，先不报 100%，避免进度满了设备还在收 */
+          reportProgress(Math.min(99, Math.round(completed / total * 100)));
+          pump();
+        }, function (err) {
+          fail(new Error((err && err.errMsg) || '写入失败'));
         });
       }
     };
