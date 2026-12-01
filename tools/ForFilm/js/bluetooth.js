@@ -65,6 +65,7 @@ function bindArkDevice() {
             ? characteristic.writeValueWithoutResponse(bytes).catch(() => characteristic.writeValue(bytes))
             : characteristic.writeValue(bytes),
         canWriteBulk: arkBulkWriteSupported,
+        bulkChunk: BLE_CHUNK_SIZE,
         disconnect: () => { if (device && device.gatt && device.gatt.connected) device.gatt.disconnect(); },
         reconnect: reconnectAuthorizedArk
     });

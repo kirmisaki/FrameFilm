@@ -43,7 +43,7 @@
     }
     function frame(channel, payload) {
         payload = asBytes(payload);
-        if (!Number.isInteger(channel) || channel < 0 || channel > 255 || payload.length > 192)
+        if (!Number.isInteger(channel) || channel < 0 || channel > 255 || payload.length > 244)
             throw new Error('BLE 命令参数无效');
         var bytes = new Uint8Array(payload.length + 4);
         bytes[0] = 0x55; bytes[1] = channel; bytes[2] = payload.length;
@@ -136,12 +136,14 @@
            避免突发量超过设备的 BLE 消息队列 */
         var bulk = bulkReady();
         var burst = bulk ? 16 : 32;
-        for (var offset = 0; offset < bytes.length; offset += 192) {
-            await send(task, 0x02, bytes.slice(offset, offset + 192));
+        /* 包大小跟随蓝牙传输层（Apple 178B / 其它 240B），没有则按旧协议上限 192B */
+        var chunk = (transport && transport.bulkChunk) || 192;
+        for (var offset = 0; offset < bytes.length; offset += chunk) {
+            await send(task, 0x02, bytes.slice(offset, offset + chunk));
             if (!bulk) await delay(4);
             chunks++;
             if (chunks % burst === 0) await fileBarrier(task);
-            if (onProgress) onProgress(Math.min(offset + 192, bytes.length), bytes.length);
+            if (onProgress) onProgress(Math.min(offset + chunk, bytes.length), bytes.length);
         }
         await send(task, 0x04);
         await delay(50);
