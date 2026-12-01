@@ -14,3 +14,6 @@ idf_component_register(SRCS ${srcs}
 
 target_compile_options(${COMPONENT_LIB} PRIVATE
     -include "${BLUINK_ROOT}/components/film_hal/inc/bluink_board.h")
+
+# 本板默认不自动休眠
+target_compile_definitions(${COMPONENT_LIB} PRIVATE SYS_DEFAULT_SLEEP_MODE=0)

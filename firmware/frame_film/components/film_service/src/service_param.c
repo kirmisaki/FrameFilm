@@ -40,6 +40,11 @@
 #include "sys_log.h"
 #include "service_param.h"
 
+/* 休眠模式默认值：经典固件保持开启，板级工程可覆盖（blu_ink 默认关闭） */
+#ifndef SYS_DEFAULT_SLEEP_MODE
+#define SYS_DEFAULT_SLEEP_MODE 1
+#endif
+
 /*********************************************************************
  * MACROS
  */
@@ -141,7 +146,7 @@ static void service_param_set_default(void)
     g_service_param.film.play_mode = 0;
     g_service_param.film.current_file_id = 0;
 
-    g_service_param.sleep.sleep_mode = 1;  // 休眠模式默认开启
+    g_service_param.sleep.sleep_mode = SYS_DEFAULT_SLEEP_MODE;  // 休眠模式默认值
     g_service_param.sleep.sleep_auto = 0;  // 自动唤醒默认关闭
     g_service_param.sleep.sleep_time = 10; // 默认10分钟
 
