@@ -712,6 +712,72 @@ function cancelTransfer() {
   abortFlag = true;
 }
 
+/* 数据包窗口化发送：不逐包等回调，保持若干包在途，避免每个连接事件都被 JS 回调间隔拖慢。
+   控制命令仍走 enqueue 串行；数据包直接写，顺序由 BLE 栈保证。 */
+/* iOS 的 CoreBluetooth 队列更保守，窗口小一些；Android 可以更大 */
+const DATA_WINDOW = IS_APPLE ? 4 : 8;
+function writeDataWindow(makePacket, total, onProgress) {
+  return new Promise(function (resolve, reject) {
+    let next = 0;
+    let inflight = 0;
+    let completed = 0;
+    let settled = false;
+    let lastPct = -1;
+
+    const fail = function (err) {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    const pump = function () {
+      if (settled) return;
+      if (completed >= total) {
+        settled = true;
+        resolve();
+        return;
+      }
+      if (abortFlag) {
+        fail(new Error('已取消'));
+        return;
+      }
+      while (inflight < DATA_WINDOW && next < total) {
+        const index = next++;
+        const packet = makePacket(index);
+        const s = store.get();
+        inflight += 1;
+        wx.writeBLECharacteristicValue({
+          deviceId: s.deviceId,
+          serviceId: s.serviceId,
+          characteristicId: s.characteristicId,
+          value: toArrayBuffer(packet),
+          success: function () {
+            inflight -= 1;
+            completed += 1;
+            if (onProgress) {
+              const pct = Math.round(completed / total * 100);
+              if (pct !== lastPct) {
+                lastPct = pct;
+                onProgress(pct);
+              }
+            }
+            pump();
+          },
+          fail: function (err) {
+            fail(new Error((err && err.errMsg) || '写入失败'));
+          }
+        });
+      }
+    };
+
+    if (total <= 0) {
+      resolve();
+      return;
+    }
+    pump();
+  });
+}
+
 function uploadFilm(fileData, fileName, onProgress) {
   abortFlag = false;
   const name = normalizeFileName(fileName);
@@ -723,27 +789,15 @@ function uploadFilm(fileData, fileName, onProgress) {
       return sendPacket(U.buildFileLenPacket(fileData.length), U.BLE_CTRL_DELAY);
     })
     .then(function () {
-      const total = Math.ceil(fileData.length / chunkSize());
-      let index = 0;
-      let lastPct = -1;
-      const next = function () {
-        if (abortFlag) throw new Error('已取消');
-        if (index >= total) return Promise.resolve();
-        const start = index * chunkSize();
-        const end = Math.min(start + chunkSize(), fileData.length);
+      const CHUNK = chunkSize();
+      const total = Math.ceil(fileData.length / CHUNK);
+      const make = function (index) {
+        const start = index * CHUNK;
+        const end = Math.min(start + CHUNK, fileData.length);
         const chunk = fileData.subarray ? fileData.subarray(start, end) : fileData.slice(start, end);
-        const packet = U.buildFileDataPacket(chunk);
-        index += 1;
-        return sendPacket(packet, U.BLE_DATA_DELAY).then(function () {
-          const pct = Math.round(index / total * 100);
-          if (onProgress && pct !== lastPct) {
-            lastPct = pct;
-            onProgress(pct);
-          }
-          return next();
-        });
+        return U.buildFileDataPacket(chunk);
       };
-      return next();
+      return writeDataWindow(make, total, onProgress);
     })
     .then(function () {
       return send(U.BLE_FILM_TRANS_CH_FILE_STOP);
@@ -767,14 +821,11 @@ function uploadOta(fileData, onProgress) {
 
   // OTA_LEN 会同步擦除分区，必须等设备就绪
   return sendPacket(lenPacket, 5000).then(function () {
-    const total = Math.ceil(fileData.length / chunkSize());
-    let index = 0;
-    let lastPct = -1;
-    const next = function () {
-      if (abortFlag) throw new Error('已取消');
-      if (index >= total) return Promise.resolve();
-      const start = index * chunkSize();
-      const end = Math.min(start + chunkSize(), fileData.length);
+    const CHUNK = chunkSize();
+    const total = Math.ceil(fileData.length / CHUNK);
+    const make = function (index) {
+      const start = index * CHUNK;
+      const end = Math.min(start + CHUNK, fileData.length);
       const chunk = fileData.subarray ? fileData.subarray(start, end) : fileData.slice(start, end);
       const packet = new Uint8Array(4 + chunk.length);
       packet[0] = U.BLE_CMD_HEAD;
@@ -782,17 +833,9 @@ function uploadOta(fileData, onProgress) {
       packet[2] = chunk.length;
       packet.set(chunk, 3);
       packet[packet.length - 1] = U.calculateChecksum(packet, packet.length - 1);
-      index += 1;
-      return sendPacket(packet, U.BLE_DATA_DELAY).then(function () {
-        const pct = Math.round(index / total * 100);
-        if (onProgress && pct !== lastPct) {
-          lastPct = pct;
-          onProgress(pct);
-        }
-        return next();
-      });
+      return packet;
     };
-    return next();
+    return writeDataWindow(make, total, onProgress);
   }).then(function () {
     return send(U.BLE_FILM_TRANS_CH_OTA_STOP);
   });
