@@ -31,7 +31,11 @@
 #define SYS_BLE_DEFAULT_KEY           "FRAMEFILM_KEY"
 #define SYS_M_NVS_NAMESPACE           "FRAMEFILM_NVS"
 #define SYS_M_NVS_KEY_NAME            "FILMKEY"
+#define SYS_M_NVS_KEY_EXTRA           "FILMEXTRA"     // 附加设置（LED 模式 / 蓝牙名后缀）
 #define BACE_PATH                     "/spiffs"
+
+/* 硬件识别（0x5D）的目标标识：本板为 4MB Flash + 2MB Quad PSRAM */
+#define SYS_HW_BOARD_TARGET           "blu-ink-n4r2"
 
 #include "hal_epd_bluink.h"
 

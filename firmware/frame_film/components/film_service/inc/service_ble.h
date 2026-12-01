@@ -82,6 +82,10 @@ extern "C"{
 #define BLE_FILM_TRANS_CH_DEVICE_NAME_GET                  (0x54)
 #define BLE_FILM_TRANS_CH_DEVICE_NAME_SET                  (0x55)
 
+/* 构建信息：空请求，回 状态(1) + OTA 槽上限(4, 大端) + app ELF SHA256(32) +
+   版本字符串 + NUL + 工程名 + NUL。与 Ark 的 0x56 报文格式一致。 */
+#define BLE_FILM_TRANS_CH_BUILD_INFO_GET                   (0x56)
+
 /* 能力协商：空请求，回 version(1) + flags(4，大端)。
    flags 位定义与 Ark 保持一致，便于客户端统一解析：
      bit0=8bpp 彩色  bit1=WiFi 文件传输  bit2=目录清单  bit3=原子打开

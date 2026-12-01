@@ -4,7 +4,7 @@ get_filename_component(CLASSIC_ROOT "${BLUINK_ROOT}/../frame_film" ABSOLUTE)
 set(CLASSIC_SERVICE "${CLASSIC_ROOT}/components/film_service")
 
 set(srcs)
-foreach(name init ble ble_gatts ota param monitor file film wifi)
+foreach(name init ble ble_gatts log ota param monitor file film wifi)
     list(APPEND srcs "${CLASSIC_SERVICE}/src/service_${name}.c")
 endforeach()
 

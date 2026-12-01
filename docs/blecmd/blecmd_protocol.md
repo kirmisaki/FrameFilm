@@ -301,7 +301,7 @@ Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前�
 
 ### 3.14 Ark WiFi OTA 通道（0x56~0x58）
 
-仅 `frame_film_ark` 支持，完整状态和提交语义见 [§4.14](#414-ark-wifi-ota0x560x58)。
+0x56 由 `frame_film_ark` 与经典固件 `frame_film` 共同实现（经典固件仅返回构建信息，用于版本检查）；0x57 / 0x58 仅 Ark 支持。完整状态和提交语义见 [§4.14](#414-ark-wifi-ota0x560x58)。
 
 | 通道 | 名称 | 请求 | 响应 |
 |---|---|---|---|
@@ -1553,7 +1553,7 @@ SUM  = (0x55 + 0x4E + 0x01 + 0x02) & 0xFF = 0xA6
 
 ### 4.14 Ark WiFi OTA（0x56~0x58）
 
-仅 Ark 支持；保留 film 0x50/0x51/0x52 与旧 BLE OTA 0x10~0x13。BLE 控制、手机 WiFi Direct GO HTTP 提供原始 app `.bin`、设备流式拉取到 inactive OTA partition，不需要 SD。当前未启用 boot rollback，不承诺启动失败后自动回滚。
+仅 Ark 支持 0x57/0x58；经典固件 `frame_film` 也实现 0x56 BUILD_INFO_GET（只读构建信息，供客户端比对版本 / ELF 指纹），其 OTA 仍走旧 BLE 通道 0x10~0x13。Arc 之外保留 film 0x50/0x51/0x52 与旧 BLE OTA 0x10~0x13。BLE 控制、手机 WiFi Direct GO HTTP 提供原始 app `.bin`、设备流式拉取到 inactive OTA partition，不需要 SD。当前未启用 boot rollback，不承诺启动失败后自动回滚。
 
 | CH | 请求 DATA | 响应 DATA |
 |---|---|---|
@@ -1966,6 +1966,7 @@ int parse_response(uint8_t* in_buf, int in_len, uint8_t* out_ch, uint8_t* out_da
 |------|------|------|
 | 1.22 | 2026-11-12 | Ark 截图手势由双击上键改为双击返回键（仅 n16r8），上键恢复普通单击；关闭截图开关时返回键不认双击 |
 | 1.21 | 2026-11-12 | Ark 截图开关关闭时同时关闭上键双击识别并恢复 50ms 单击结算窗口，上键不再为双击延迟 |
+| 1.22 | 2026-12-01 | 经典固件 `frame_film` 新增 0x56 BUILD_INFO_GET（OTA 槽上限 / ELF SHA256 / version / project），供 ForFilm 在线检查更新；blu_ink 同步复用 |
 | 1.21 | 2026-12-01 | 经典固件 `frame_film` 移植：新增 LED 模式 0x2C/0x2D；支持设备名 0x54/0x55、能力查询 0x59（仅 bit1/bit6）、硬件识别 0x5D、实时日志 0x5E/0x5F |
 | 1.20 | 2026-11-12 | Ark 新增 0x4F 动图按名播放、0x60 按目录/文件名删除、0x61 分块读取；0x5B 目录扩展 3（截图）；0x59 新增 bit8（文件管理）/ bit9（上键双击截图）；截图保存到 `/sdcard/screenshot` |
 | 1.19 | 2026-11-07 | NFC 卡包通道由 0x5C~0x62 迁移到 0x63~0x69；0x5C/0x5D 恢复为 SoftAP 准备/硬件身份单一语义，不再按 payload 长度判别；Web 客户端同步 |

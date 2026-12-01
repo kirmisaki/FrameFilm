@@ -38,6 +38,7 @@
 #include "esp_err.h"
 #include "esp_system.h"
 #include "esp_mac.h"
+#include "esp_app_desc.h"
 
 #include "sys_log.h"
 #include "sys_hw.h"
@@ -58,12 +59,18 @@
  */
 #define BLE_RESP_DATA_MAX          (192)
 
-/* 设备名固定前缀（机型识别用，用户只能改后缀） */
+/* 设备名固定前缀（机型识别用，用户只能改后缀）。
+   完整名受广播名上限 29B 约束：不同机型前缀长度不同（blu_ink 的
+   FRAMEFILMBLUINK- 已占 16B），后缀上限按前缀就地推算。 */
 #define BLE_NAME_PREFIX            SYS_DEVICE_NAME "-"
 #define BLE_NAME_PREFIX_LEN        (sizeof(BLE_NAME_PREFIX) - 1)
+/* 后缀同时受两件事约束：广播名总长，以及参数缓冲（SERVICE_BLE_NAME_SUFFIX_MAX） */
+#define BLE_NAME_SUFFIX_LIMIT      (BLE_DEVICE_NAME_MAX_BYTES - BLE_NAME_PREFIX_LEN)
+#define BLE_NAME_SUFFIX_MAX        ((size_t)SERVICE_BLE_NAME_SUFFIX_MAX < (size_t)BLE_NAME_SUFFIX_LIMIT ? \
+                                    (size_t)SERVICE_BLE_NAME_SUFFIX_MAX : (size_t)BLE_NAME_SUFFIX_LIMIT)
 
-_Static_assert(BLE_NAME_PREFIX_LEN + SERVICE_BLE_NAME_SUFFIX_MAX <= BLE_DEVICE_NAME_MAX_BYTES,
-               "BLE name prefix/suffix size mismatch");
+_Static_assert(BLE_NAME_PREFIX_LEN < BLE_DEVICE_NAME_MAX_BYTES,
+               "BLE name prefix too long");
 
 
 /*********************************************************************
@@ -331,7 +338,7 @@ static void ble_task_handle(void *pvParameters)
  * 且任何 BLE 中心设备都能写 0x55，不能信客户端。 */
 static bool ble_name_suffix_valid(const uint8_t *bytes, size_t len)
 {
-    if(bytes == NULL || len <= 1 || len > SERVICE_BLE_NAME_SUFFIX_MAX + 1 || bytes[len - 1] != 0)
+    if(bytes == NULL || len <= 1 || len > BLE_NAME_SUFFIX_MAX + 1 || bytes[len - 1] != 0)
         return false;
 
     /* Validate UTF-8 scalar values and reject C0/C1 control characters. */
@@ -382,10 +389,26 @@ static const char *ble_name_suffix_or_default(void)
     return suffix;
 }
 
+/* 按前缀 + 后缀拼完整名。显式截断，避免不同机型前缀长度触发
+   -Wformat-truncation（blu_ink 的 FRAMEFILMBLUINK- 已占 16B）。 */
+static void ble_device_name_build(const char *suffix)
+{
+    size_t prefix_len = BLE_NAME_PREFIX_LEN;
+    size_t suffix_len = strnlen(suffix, BLE_NAME_SUFFIX_MAX);
+
+    if(prefix_len + suffix_len > BLE_DEVICE_NAME_MAX_BYTES)
+    {
+        suffix_len = BLE_DEVICE_NAME_MAX_BYTES - prefix_len;
+    }
+
+    memcpy(m_ble_device_name, BLE_NAME_PREFIX, prefix_len);
+    memcpy(m_ble_device_name + prefix_len, suffix, suffix_len);
+    m_ble_device_name[prefix_len + suffix_len] = '\0';
+}
+
 void service_ble_device_name_init(void)
 {
-    snprintf(m_ble_device_name, sizeof(m_ble_device_name), "%s%s",
-             BLE_NAME_PREFIX, ble_name_suffix_or_default());
+    ble_device_name_build(ble_name_suffix_or_default());
 }
 
 const char *service_ble_device_name_get(void)
@@ -401,8 +424,7 @@ uint8_t service_ble_device_name_set(const uint8_t *suffix, size_t payload_len)
     g_service_param_extra.ble_name[payload_len - 1] = '\0'; /* 校验已保证末字节为 NUL */
     service_param_extra_save();
 
-    snprintf(m_ble_device_name, sizeof(m_ble_device_name), "%s%s",
-             BLE_NAME_PREFIX, g_service_param_extra.ble_name);
+    ble_device_name_build(g_service_param_extra.ble_name);
     return 0;
 }
 
@@ -1054,6 +1076,27 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             resp_buf[8] = ble_checksum(resp_buf, 8);
             service_ble_msg_gatts_data_send(resp_buf, sizeof(resp_buf), MSG_BLE_CH1_OUT_DATA);
             sys_logi(BEL_SERVICE_TAG, "Screen info: panel_id=0x%02x, %d x %d", EPD_PANEL_ID, EPD_WIDTH, EPD_HEIGHT);
+            break;
+        }
+        case BLE_FILM_TRANS_CH_BUILD_INFO_GET : // 构建信息（版本 / ELF 指纹 / OTA 槽）
+        {
+            if(cmd->len != 0)
+            {
+                break;
+            }
+            const esp_app_desc_t *desc = esp_app_get_description();
+            uint32_t ota_max = service_ota_get_max_size();
+            uint8_t data[37 + sizeof(desc->version) + sizeof(desc->project_name)] = {1};
+            for(unsigned i = 0; i < 4; ++i)
+            {
+                data[1 + i] = (uint8_t)(ota_max >> (24 - i * 8));
+            }
+            memcpy(data + 5, desc->app_elf_sha256, 32);
+            size_t version_len = strnlen(desc->version, sizeof(desc->version) - 1);
+            size_t project_len = strnlen(desc->project_name, sizeof(desc->project_name) - 1);
+            memcpy(data + 37, desc->version, version_len);
+            memcpy(data + 38 + version_len, desc->project_name, project_len);
+            service_ble_send_resp(cmd->ch, data, (uint8_t)(39 + version_len + project_len));
             break;
         }
         case BLE_FILM_TRANS_CH_CTRL_LED_MODE : // LED模式设置

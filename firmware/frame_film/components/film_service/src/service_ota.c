@@ -261,3 +261,9 @@ void service_ota_stop(void)
 
     sys_reboot();
 }
+
+uint32_t service_ota_get_max_size(void)
+{
+    const esp_partition_t *p = esp_ota_get_next_update_partition(NULL);
+    return p ? p->size : 0;
+}

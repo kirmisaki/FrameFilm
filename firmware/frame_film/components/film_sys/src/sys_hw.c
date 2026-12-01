@@ -91,4 +91,9 @@ void sys_hw_get_info(SysHwInfo_t *info)
         info->target_id = "max-n16r8";
     }
 #endif
+
+#if defined(SYS_HW_BOARD_TARGET)
+    /* 板级工程（如 blu_ink）复用本文件时由 board 头给出目标标识 */
+    info->target_id = SYS_HW_BOARD_TARGET;
+#endif
 }

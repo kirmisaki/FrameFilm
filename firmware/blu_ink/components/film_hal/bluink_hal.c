@@ -348,6 +348,20 @@ void hal_led_deinit(void)
     m_led_brightness = 0;
 }
 
+/* 本板无 LED：呼吸效果空实现，只保留接口语义 */
+void hal_led_breath_start(uint32_t color, uint32_t min_brightness,
+                          uint32_t max_brightness, uint32_t period_ms)
+{
+    (void)min_brightness;
+    (void)period_ms;
+    m_led_color = color;
+    m_led_brightness = max_brightness;
+}
+
+void hal_led_breath_stop(void)
+{
+}
+
 /* ------------------------------ 单键 ------------------------------ */
 
 void hal_input_init(void)

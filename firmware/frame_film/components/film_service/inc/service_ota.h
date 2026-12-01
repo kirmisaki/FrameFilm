@@ -59,6 +59,13 @@ extern void service_set_length(uint32_t len);
 extern void service_ota_write(uint8_t *data, uint16_t len);
 extern void service_ota_stop(void);
 
+/**
+ * @brief 当前 OTA 更新分区的最大字节数（供 0x56 BUILD_INFO 上报）
+ *
+ * @return 分区大小；没有可用更新分区时返回 0
+ */
+extern uint32_t service_ota_get_max_size(void);
+
 #ifdef __cplusplus
 }
 #endif
