@@ -18,8 +18,10 @@ extern "C"{
 #define GATTS_CH3_NOTIFY_ENABLE_BIT       (uint8_t)(0x01<<2)
 
 #define BLE_DAFAULT_LATENCY               (0)
-#define BLE_DEFAULT_MAX_INT               (0x20)   // max_int = 0x20*1.25ms = 40ms
-#define BLE_DEFAULT_MIN_INT               (0x10)
+/* 连接间隔：0x06=7.5ms / 0x0C=15ms。iOS 最低接受 15ms，Android/Windows 可到 7.5ms。
+   传图吞吐对间隔非常敏感，与 frame_film 保持一致，不要再回到 20–40ms。 */
+#define BLE_DEFAULT_MAX_INT               (0x0C)   // max_int = 0x0C*1.25ms = 15ms
+#define BLE_DEFAULT_MIN_INT               (0x06)   // min_int = 0x06*1.25ms = 7.5ms
 #define BLE_DEFAULT_TIMEOUT               (400)    // timeout = 400*10ms = 4000ms
 #define BLE_ADV_MIN_INT                   (0x200)  //最小广播间隔
 #define BLE_ADV_MAX_INT                   (0x400)  //最大广播间隔
@@ -37,7 +39,8 @@ extern "C"{
 /* 单条通知的字节上限（GATT 特征值长度上限，也是本地 MTU 请求值）。
    超过它的 notify 会被 GATT 层直接丢弃（见 service_ble_gatts.c 的发送分支），
    因此按"一帧一条通知"拼包的地方（如 0x06 文件列表）都要按它设长度上限。 */
-#define BLE_GATTS_CHAR_VAL_LEN_MAX        (200)
+/* 251 对应 ATT 负载上限 248，可容纳 244B 数据 + 4B 帧头；iOS 仍会协商到 185（负载 182）。 */
+#define BLE_GATTS_CHAR_VAL_LEN_MAX        (251)
 
 
 /*********************************************************************

@@ -689,8 +689,8 @@ static void gatts_profile_a_event_handler(esp_gatts_cb_event_t event, esp_gatt_i
             memcpy(conn_params.bda, param->connect.remote_bda, sizeof(esp_bd_addr_t));
             /* For the IOS system, please reference the apple official documents about the ble connection parameters restrictions. */
             conn_params.latency = BLE_DAFAULT_LATENCY;
-            conn_params.max_int = BLE_DEFAULT_MAX_INT;    // max_int = 0x20*1.25ms = 40ms
-            conn_params.min_int = BLE_DEFAULT_MIN_INT;    // min_int = 0x10*1.25ms = 20ms
+            conn_params.max_int = BLE_DEFAULT_MAX_INT;    // max_int = 15ms
+            conn_params.min_int = BLE_DEFAULT_MIN_INT;    // min_int = 7.5ms（iOS 取 15ms）
             conn_params.timeout = BLE_DEFAULT_TIMEOUT;    // timeout = 400*10ms = 4000ms
             sys_logi(GATTS_TAG, "ESP_GATTS_CONNECT_EVT, conn_id %d, remote %02x:%02x:%02x:%02x:%02x:%02x:",
                      param->connect.conn_id,
