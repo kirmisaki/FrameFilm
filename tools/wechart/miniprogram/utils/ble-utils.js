@@ -53,7 +53,8 @@ const BLE_FILM_TRANS_CH_CTRL_SCREEN_RESOLUTION_GET = 0x42;
 
 const BLE_CHUNK_SIZE = 192;
 const BLE_CTRL_DELAY = 50;
-const BLE_DATA_DELAY = 2;
+/* 带响应写已被 GATT 响应限速，不再额外等待（原 2ms × 上千包） */
+const BLE_DATA_DELAY = 0;
 
 function calculateChecksum(data, len) {
   let sum = 0;

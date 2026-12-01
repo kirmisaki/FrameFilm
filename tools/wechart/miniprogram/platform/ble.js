@@ -7,6 +7,25 @@ const log = require('./log');
 const TARGET_SERVICE = U.BLE_SERVICE_UUID;
 const TARGET_CHAR = U.BLE_CHARACTERISTIC_UUID;
 
+/* 数据包大小按平台适配：iOS(MTU 185) 用 178 避免长写；Android 可协商 247，用 240。 */
+const IS_APPLE = (function () {
+  try {
+    const info = wx.getSystemInfoSync();
+    return /ios/i.test(info.platform || info.system || '');
+  } catch (e) {
+    return true;
+  }
+})();
+/* 连接后优先用手机实际协商到的 MTU：数据包 = MTU - 3(ATT) - 4(帧头)。
+   拿不到 MTU 时退回平台默认：iOS 178 / 其他 240。 */
+let currentMtu = 0;
+function chunkSize() {
+  if (currentMtu > 7) {
+    return Math.max(20, Math.min(244, currentMtu - 7));
+  }
+  return IS_APPLE ? 178 : 240;
+}
+
 let inited = false;
 let queue = [];
 let pumping = false;
@@ -198,6 +217,7 @@ function connect(device, onStatus) {
     if (onStatus) onStatus(text);
   };
   stopScan();
+  currentMtu = 0;
   store.patch({ connecting: true });
 
   return new Promise(function (resolve, reject) {
@@ -207,25 +227,42 @@ function connect(device, onStatus) {
       success: function () {
         status('已连接，正在协商 MTU');
         const afterMtu = function () {
-          status('正在发现服务');
-          setTimeout(function () {
-            discoverServices(device, status).then(function () {
-              status('正在读取设备信息');
-              store.patch({ connecting: false });
-              resolve();
-              setTimeout(function () {
-                sendInitQueries();
-              }, 200);
-            }).catch(function (err) {
-              store.patch({ connecting: false });
-              reject(err);
+          const discover = function () {
+            status('正在发现服务');
+            setTimeout(function () {
+              discoverServices(device, status).then(function () {
+                status('正在读取设备信息');
+                store.patch({ connecting: false });
+                resolve();
+                setTimeout(function () {
+                  sendInitQueries();
+                }, 200);
+              }).catch(function (err) {
+                store.patch({ connecting: false });
+                reject(err);
+              });
+            }, 300);
+          };
+          /* iOS 微信也可能实际协商到更大 MTU（如 251），优先读真实值再定包大小 */
+          if (typeof wx.getBLEMTU === 'function') {
+            wx.getBLEMTU({
+              deviceId: device.deviceId,
+              writeType: 'write',
+              success: function (res) {
+                currentMtu = (res && res.mtu) || 0;
+                log.push('MTU ' + currentMtu, 'info');
+                discover();
+              },
+              fail: discover
             });
-          }, 300);
+          } else {
+            discover();
+          }
         };
         if (typeof wx.setBLEMTU === 'function') {
           wx.setBLEMTU({
             deviceId: device.deviceId,
-            mtu: 200,
+            mtu: 247,
             complete: afterMtu
           });
         } else {
@@ -450,7 +487,9 @@ function sendPacket(packet, delay) {
         characteristicId: s.characteristicId,
         value: toArrayBuffer(packet),
         success: function () {
-          setTimeout(resolve, delay === undefined ? U.BLE_CTRL_DELAY : delay);
+          const wait = delay === undefined ? U.BLE_CTRL_DELAY : delay;
+          if (!(wait > 0)) { resolve(); return; }
+          setTimeout(resolve, wait);
         },
         fail: reject
       });
@@ -684,14 +723,14 @@ function uploadFilm(fileData, fileName, onProgress) {
       return sendPacket(U.buildFileLenPacket(fileData.length), U.BLE_CTRL_DELAY);
     })
     .then(function () {
-      const total = Math.ceil(fileData.length / U.BLE_CHUNK_SIZE);
+      const total = Math.ceil(fileData.length / chunkSize());
       let index = 0;
       let lastPct = -1;
       const next = function () {
         if (abortFlag) throw new Error('已取消');
         if (index >= total) return Promise.resolve();
-        const start = index * U.BLE_CHUNK_SIZE;
-        const end = Math.min(start + U.BLE_CHUNK_SIZE, fileData.length);
+        const start = index * chunkSize();
+        const end = Math.min(start + chunkSize(), fileData.length);
         const chunk = fileData.subarray ? fileData.subarray(start, end) : fileData.slice(start, end);
         const packet = U.buildFileDataPacket(chunk);
         index += 1;
@@ -728,14 +767,14 @@ function uploadOta(fileData, onProgress) {
 
   // OTA_LEN 会同步擦除分区，必须等设备就绪
   return sendPacket(lenPacket, 5000).then(function () {
-    const total = Math.ceil(fileData.length / U.BLE_CHUNK_SIZE);
+    const total = Math.ceil(fileData.length / chunkSize());
     let index = 0;
     let lastPct = -1;
     const next = function () {
       if (abortFlag) throw new Error('已取消');
       if (index >= total) return Promise.resolve();
-      const start = index * U.BLE_CHUNK_SIZE;
-      const end = Math.min(start + U.BLE_CHUNK_SIZE, fileData.length);
+      const start = index * chunkSize();
+      const end = Math.min(start + chunkSize(), fileData.length);
       const chunk = fileData.subarray ? fileData.subarray(start, end) : fileData.slice(start, end);
       const packet = new Uint8Array(4 + chunk.length);
       packet[0] = U.BLE_CMD_HEAD;

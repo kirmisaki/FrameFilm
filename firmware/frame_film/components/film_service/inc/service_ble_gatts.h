@@ -18,8 +18,10 @@ extern "C"{
 #define GATTS_CH3_NOTIFY_ENABLE_BIT       (uint8_t)(0x01<<2)
 
 #define BLE_DAFAULT_LATENCY               (0)
-#define BLE_DEFAULT_MAX_INT               (0x20)   // max_int = 0x20*1.25ms = 40ms
-#define BLE_DEFAULT_MIN_INT               (0x10)
+/* 连接间隔：0x06=7.5ms / 0x0C=15ms。iOS 最低接受 15ms，Android/Windows 可到 7.5ms。
+   传图吞吐对间隔非常敏感，不要再回到 20–40ms。 */
+#define BLE_DEFAULT_MAX_INT               (0x0C)   // max_int = 0x0C*1.25ms = 15ms
+#define BLE_DEFAULT_MIN_INT               (0x06)   // min_int = 0x06*1.25ms = 7.5ms
 #define BLE_DEFAULT_TIMEOUT               (400)    // timeout = 400*10ms = 4000ms
 #define BLE_ADV_MIN_INT                   (0x200)  //最小广播间隔
 #define BLE_ADV_MAX_INT                   (0x400)  //最大广播间隔

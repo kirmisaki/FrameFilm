@@ -383,9 +383,14 @@ const BLE_OTA_TRANS_STATE_RECV_LEN = 2;
 const BLE_OTA_TRANS_STATE_RECV_DATA = 3;
 const BLE_OTA_TRANS_STATE_STOPPED = 4;
 
-const BLE_CHUNK_SIZE = 192;
+/* 数据包大小按平台适配：Apple(MTU 185) 用 178 避免 Long Write；
+   Windows 一般可协商到 247+，用 240 提高单包吞吐。协议 LEN 是 1 字节，上限 251。 */
+const BLE_IS_APPLE = /Mac|iPhone|iPad|iPod/.test(
+    (typeof navigator !== 'undefined' && (navigator.platform || navigator.userAgent)) || '');
+const BLE_CHUNK_SIZE = BLE_IS_APPLE ? 178 : 240;
 const BLE_CTRL_DELAY = 50;
-const BLE_DATA_DELAY = 2;
+/* 带响应写本身已被 GATT 响应限速，不再额外等待（原 2ms × 上千包） */
+const BLE_DATA_DELAY = 0;
 
 let filmTransState = BLE_FILM_TRANS_STATE_IDLE;
 let filmTransFileName = '';
@@ -895,6 +900,7 @@ function updateTransferStatus(message, progress) {
 }
 
 function delay(ms) {
+    if (!(ms > 0)) return Promise.resolve();
     return new Promise(resolve => setTimeout(resolve, ms));
 }
 
