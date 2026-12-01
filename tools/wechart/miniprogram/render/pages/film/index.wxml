@@ -62,17 +62,16 @@
       <view class="card__title">预览</view>
     </view>
     <view class="polaroid">
-      <view class="canvas-wrap">
+      <view class="canvas-wrap"
+        catchtouchstart="onTouchStart"
+        catchtouchmove="onTouchMove"
+        catchtouchend="onTouchEnd"
+        catchtouchcancel="onTouchEnd">
         <canvas
           type="2d"
           id="film-canvas"
           class="film-canvas"
           style="width: {{boxW}}px; height: {{boxH}}px"
-          bindtouchstart="onTouchStart"
-          bindtouchmove="onTouchMove"
-          bindtouchend="onTouchEnd"
-          bindtouchcancel="onTouchEnd"
-          catchtouchmove="onTouchMove"
         ></canvas>
         <view class="canvas-empty" wx:if="{{!hasImage}}">
           <view class="canvas-empty__title">选择一张图片开始</view>

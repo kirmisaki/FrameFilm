@@ -10,6 +10,7 @@
   justify-content: center;
   background: #FFF8E7;
   overflow: hidden;
+  touch-action: none;
 }
 
 .film-canvas {
@@ -17,6 +18,10 @@
   background: #FFFFFF;
   border: 2px solid #12100E;
   border-radius: 10px;
+  /* 双指缩放/拖动时不让页面跟随滚动 */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .canvas-empty {
