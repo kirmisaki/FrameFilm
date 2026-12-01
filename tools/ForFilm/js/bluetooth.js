@@ -47,12 +47,24 @@ async function loadArkNameWhenIdle(epoch, connectedCharacteristic) {
         device && device.gatt && device.gatt.connected) await loadArkDeviceName();
 }
 
+function arkBulkWriteSupported() {
+    return !!(characteristic && characteristic.properties &&
+        characteristic.properties.writeWithoutResponse &&
+        typeof characteristic.writeValueWithoutResponse === 'function');
+}
+
 function bindArkDevice() {
     if (!window.ArkDevice) return;
     window.ArkDevice.bind({
         connected: () => currentDeviceType === 'FRAMEFILMARK' && !!device && !!device.gatt && device.gatt.connected && !!characteristic,
         canRun: () => !legacyFilmTransferActive,
         write: bytes => characteristic.writeValue(bytes),
+        /* 批量数据（文件 0x02 / OTA 0x11）优先无响应写，失败退回带响应写；
+           控制命令仍走 write（带响应），顺序由 ArkDevice 的写队列保证 */
+        writeBulk: bytes => arkBulkWriteSupported()
+            ? characteristic.writeValueWithoutResponse(bytes).catch(() => characteristic.writeValue(bytes))
+            : characteristic.writeValue(bytes),
+        canWriteBulk: arkBulkWriteSupported,
         disconnect: () => { if (device && device.gatt && device.gatt.connected) device.gatt.disconnect(); },
         reconnect: reconnectAuthorizedArk
     });
@@ -1080,18 +1092,20 @@ async function uploadOtaFileViaBle(fileData) {
                 const ready = await ctx.request(BLE_FILM_TRANS_CH_CTRL_SCREEN_RESOLUTION_GET, new Uint8Array(), 15000);
                 if (ready.length !== 5) throw new Error('OTA 初始化后未收到有效的设备响应');
                 let chunks = 0;
+                const bulk = arkBulkWriteSupported();
+                const burst = bulk ? 16 : 32;
                 for (let offset = 0; offset < bytes.length; offset += BLE_CHUNK_SIZE) {
                     await ctx.send(BLE_FILM_TRANS_CH_OTA_DATA, bytes.slice(offset, offset + BLE_CHUNK_SIZE));
-                    await delay(4);
+                    if (!bulk) await delay(4);
                     chunks++;
-                    if (chunks % 32 === 0) {
+                    if (chunks % burst === 0) {
                         const processed = await ctx.request(BLE_FILM_TRANS_CH_CTRL_SCREEN_RESOLUTION_GET, new Uint8Array(), 15000);
                         if (processed.length !== 5) throw new Error('OTA 数据处理屏障响应无效');
                     }
                     const sent = Math.min(offset + BLE_CHUNK_SIZE, bytes.length);
                     updateOtaTransferStatus(`已发送 ${sent}/${bytes.length} 字节`, Math.round(sent * 100 / bytes.length));
                 }
-                if (chunks % 32 !== 0) {
+                if (chunks % burst !== 0) {
                     const processed = await ctx.request(BLE_FILM_TRANS_CH_CTRL_SCREEN_RESOLUTION_GET, new Uint8Array(), 15000);
                     if (processed.length !== 5) throw new Error('OTA 末尾处理屏障响应无效');
                 }

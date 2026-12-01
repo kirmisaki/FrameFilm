@@ -71,10 +71,16 @@
         if (task.controller.signal.aborted) throw new Error('操作已取消');
         if (!connected()) throw new Error('Ark 未连接');
     }
+    /* 只有大块数据走无响应写；控制命令仍用带响应写，保证可靠与顺序 */
+    function bulkChannel(channel) { return channel === 0x02 || channel === 0x11; }
+    function bulkReady() {
+        return !!(transport && transport.writeBulk && transport.canWriteBulk && transport.canWriteBulk());
+    }
     function serialWrite(task, channel, payload) {
         var bytes = frame(channel, payload || new Uint8Array());
         var work = writeTail.catch(function () {}).then(function () {
             check(task);
+            if (bulkChannel(channel) && bulkReady()) return transport.writeBulk(bytes);
             return transport.write(bytes);
         });
         writeTail = work.catch(function () {});
@@ -126,11 +132,15 @@
         await send(task, 0x01, u32(bytes.length));
         await delay(50);
         var chunks = 0;
+        /* 无响应写不需要逐包等回执，也就不必用 4ms 延时压速；屏障间隔同时收紧到 16 包，
+           避免突发量超过设备的 BLE 消息队列 */
+        var bulk = bulkReady();
+        var burst = bulk ? 16 : 32;
         for (var offset = 0; offset < bytes.length; offset += 192) {
             await send(task, 0x02, bytes.slice(offset, offset + 192));
-            await delay(4);
+            if (!bulk) await delay(4);
             chunks++;
-            if (chunks % 32 === 0) await fileBarrier(task);
+            if (chunks % burst === 0) await fileBarrier(task);
             if (onProgress) onProgress(Math.min(offset + 192, bytes.length), bytes.length);
         }
         await send(task, 0x04);
