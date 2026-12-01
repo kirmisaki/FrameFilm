@@ -178,11 +178,15 @@ function rgbToHsl(r, g, b) {
   return { h: h * 360, s: s, l: l };
 }
 
+/* sRGB(0~255) → 线性值查表：原来每像素 3 次 Math.pow，是 iOS 处理慢的主因之一 */
+var _srgbLinear = new Float64Array(256);
+for (var _si = 0; _si < 256; _si++) {
+  var _sv = _si / 255;
+  _srgbLinear[_si] = _sv > 0.04045 ? Math.pow((_sv + 0.055) / 1.055, 2.4) : _sv / 12.92;
+}
+
 function rgbToLab(r, g, b) {
-  r = r / 255; g = g / 255; b = b / 255;
-  r = r > 0.04045 ? Math.pow((r + 0.055) / 1.055, 2.4) : r / 12.92;
-  g = g > 0.04045 ? Math.pow((g + 0.055) / 1.055, 2.4) : g / 12.92;
-  b = b > 0.04045 ? Math.pow((b + 0.055) / 1.055, 2.4) : b / 12.92;
+  r = _srgbLinear[r & 255]; g = _srgbLinear[g & 255]; b = _srgbLinear[b & 255];
   r *= 100; g *= 100; b *= 100;
   let x = r * 0.4124 + g * 0.3576 + b * 0.1805;
   let y = r * 0.2126 + g * 0.7152 + b * 0.0722;
@@ -200,7 +204,17 @@ function labDistance(lab1, lab2) {
 }
 
 const paletteHsl = rgbPalette.map(function (c) {
-  return { color: c, hsl: rgbToHsl(c.r, c.g, c.b) };
+  return { color: c, hsl: rgbToHsl(c.r, c.g, c.b), lab: rgbToLab(c.r, c.g, c.b) };
+});
+/* 预计算常量：原来每个像素都要 rgbToLab(0,0,0)/(255,255,255)，
+   每次含 6 次 Math.pow，是 iOS 上整图处理慢的主因。 */
+const LAB_BLACK = rgbToLab(0, 0, 0);
+const LAB_WHITE = rgbToLab(255, 255, 255);
+const codeToColor = [];
+const paletteCodeByRgb = {};
+rgbPalette.forEach(function (c) {
+  codeToColor[c.code] = c;
+  paletteCodeByRgb[(c.r << 16) | (c.g << 8) | c.b] = c.code;
 });
 
 function findClosestColor(r, g, b) {
@@ -211,6 +225,7 @@ function findClosestColor(r, g, b) {
   }
   let minDist = Infinity;
   let closestColor = rgbPalette[0];
+  let labChosen = LAB_BLACK;
   for (let i = 2; i < paletteHsl.length; i++) {
     const p = paletteHsl[i];
     let hueDiff = Math.abs(input.h - p.hsl.h);
@@ -221,16 +236,14 @@ function findClosestColor(r, g, b) {
     if (dist < minDist) {
       minDist = dist;
       closestColor = p.color;
+      labChosen = p.lab;
     }
   }
   const labInput = rgbToLab(r, g, b);
-  const labBlack = rgbToLab(0, 0, 0);
-  const labWhite = rgbToLab(255, 255, 255);
-  const distBlack = labDistance(labInput, labBlack);
-  const distWhite = labDistance(labInput, labWhite);
+  const distBlack = labDistance(labInput, LAB_BLACK);
+  const distWhite = labDistance(labInput, LAB_WHITE);
   const distNeutral = Math.min(distBlack, distWhite);
   const neutralColor = distBlack < distWhite ? rgbPalette[0] : rgbPalette[1];
-  const labChosen = rgbToLab(closestColor.r, closestColor.g, closestColor.b);
   const distChosen = labDistance(labInput, labChosen);
   if (distNeutral < distChosen * 0.45) {
     return neutralColor;
@@ -687,8 +700,12 @@ function processImageData(imageData) {
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const index = (y * width + x) * 4;
-      const closest = findClosestColor(data[index], data[index + 1], data[index + 2]);
-      const code = closest.code;
+      /* 抖动后的像素已是调色板原色，直接查表，跳过昂贵的 Lab 计算 */
+      const key = (data[index] << 16) | (data[index + 1] << 8) | data[index + 2];
+      var code = paletteCodeByRgb[key];
+      if (code === undefined) {
+        code = findClosestColor(data[index], data[index + 1], data[index + 2]).code;
+      }
       var newIndex = layoutIndex(cfg.pixelLayout, x, y, width, height);
       const byteIndex = Math.floor(newIndex / 2);
       if (newIndex % 2 === 0) {
@@ -710,7 +727,7 @@ function decodeProcessedData(processedData, width, height) {
       const byteIndex = Math.floor(newIndex / 2);
       const byte = processedData[byteIndex];
       const code = (newIndex % 2 === 0) ? (byte >> 4) & 0x0F : byte & 0x0F;
-      const color = rgbPalette.find(c => c.code === code) || rgbPalette[1];
+      const color = codeToColor[code] || rgbPalette[1];
       const index = (y * width + x) * 4;
       pixels[index] = color.r;
       pixels[index + 1] = color.g;

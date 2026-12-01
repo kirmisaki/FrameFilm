@@ -1,4 +1,53 @@
 // 小程序侧媒体与文件辅助
+/* 统一转成可被 canvas 解码的 JPEG。
+   iPhone 相册默认给 HEIC，canvas.createImage() 解码会失败（表现为画布空白），
+   所以这里先要求 compressed，再兜底 compressImage。 */
+function normalizeImage(file) {
+  return new Promise(function (resolve) {
+    const item = {
+      path: file.tempFilePath,
+      size: file.size,
+      name: file.name || ''
+    };
+
+    const compress = function () {
+      if (typeof wx.compressImage !== 'function') {
+        resolve(item);
+        return;
+      }
+      wx.compressImage({
+        src: item.path,
+        quality: 90,
+        success: function (res) {
+          item.path = res.tempFilePath || item.path;
+          resolve(item);
+        },
+        fail: function () {
+          resolve(item);
+        }
+      });
+    };
+
+    if (typeof wx.getImageInfo !== 'function') {
+      compress();
+      return;
+    }
+    /* 先探测格式：HEIC/HEIF 才转 JPEG，普通 JPG/PNG 保持原样，避免二次压缩 */
+    wx.getImageInfo({
+      src: item.path,
+      success: function (info) {
+        if (info && info.type && /heic|heif/i.test(String(info.type))) {
+          compress();
+          return;
+        }
+        if (info && info.path) item.path = info.path;
+        resolve(item);
+      },
+      fail: compress
+    });
+  });
+}
+
 function chooseImages(opts) {
   const options = opts || {};
   return new Promise(function (resolve, reject) {
@@ -6,15 +55,11 @@ function chooseImages(opts) {
       count: options.count || 1,
       mediaType: ['image'],
       sourceType: options.sourceType || ['album'],
-      sizeType: ['original', 'compressed'],
+      /* 只要压缩图：避免 iPhone 返回 HEIC 原图导致 canvas 无法解码 */
+      sizeType: ['compressed'],
       success: function (res) {
-        resolve((res.tempFiles || []).map(function (f) {
-          return {
-            path: f.tempFilePath,
-            size: f.size,
-            name: f.name || ''
-          };
-        }));
+        const files = res.tempFiles || [];
+        Promise.all(files.map(normalizeImage)).then(resolve);
       },
       fail: reject
     });

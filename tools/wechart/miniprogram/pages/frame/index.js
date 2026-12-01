@@ -18,6 +18,9 @@ Page({
     connected: false,
     hasImage: false,
     toolTitle: '拾光',
+    toolSub: '快速转换并发送',
+    pickLabel: '选择照片',
+    emptyHint: '选择一张照片开始',
     fileName: 'frame.film',
     ditherEnabled: true,
     transferring: false,
@@ -38,12 +41,17 @@ Page({
     this._rawName = state.pendingName || '';
     if (this._src) store.patch({ pendingImage: '', pendingName: '' });
 
+    const isCamera = tool === 'camera';
+    this._pickSource = isCamera ? 'camera' : 'album';
     this.setData({
       statusBarHeight: info.statusBarHeight || 24,
       boxW: boxW,
       boxH: Math.round(boxW * ch / cw),
-      toolTitle: tool === 'camera' ? '定影' : '拾光',
-      fileName: deriveName(this._rawName || (tool === 'camera' ? 'camera' : 'frame'))
+      toolTitle: isCamera ? '定影' : '拾光',
+      toolSub: isCamera ? '拍一张直接上屏' : '快速转换并发送',
+      pickLabel: isCamera ? '拍一张' : '选择照片',
+      emptyHint: isCamera ? '拍一张照片开始' : '选择一张照片开始',
+      fileName: deriveName(this._rawName || (isCamera ? 'camera' : 'frame'))
     });
 
     const sync = function (s) {
@@ -79,8 +87,8 @@ Page({
     filmPipeline.loadImageToCanvas(path, this._work, 'cover').then(function () {
       this.setData({ hasImage: true });
       this._build();
-    }.bind(this)).catch(function () {
-      toast.show('图片加载失败', 'error');
+    }.bind(this)).catch(function (err) {
+      toast.show('图片加载失败' + (err && err.message ? '：' + err.message : ''), 'error');
     });
   },
 
@@ -106,7 +114,7 @@ Page({
   },
 
   onPick: function () {
-    media.chooseImages({ sourceType: ['album'], count: 1 }).then(function (files) {
+    media.chooseImages({ sourceType: [this._pickSource || 'album'], count: 1 }).then(function (files) {
       if (!files.length) return;
       this._src = files[0].path;
       this._rawName = files[0].name || '';

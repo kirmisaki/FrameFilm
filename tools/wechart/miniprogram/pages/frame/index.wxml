@@ -3,7 +3,7 @@
     <view class="topbar__back" bindtap="onBack">‹</view>
     <view class="topbar__main">
       <view class="topbar__title">{{toolTitle}}</view>
-      <view class="topbar__sub">快速转换并发送</view>
+      <view class="topbar__sub">{{toolSub}}</view>
     </view>
     <view class="spacer"></view>
     <view class="chip {{connected ? 'chip--mint' : ''}}">{{connected ? '在线' : '离线'}}</view>
@@ -14,14 +14,14 @@
       <view class="ic-wrap ic-wrap--sun"><image src="/images/icons/film.png"></image></view>
       <view class="card__title">预览</view>
     </view>
-    <button class="btn btn--primary btn--block" bindtap="onPick" style="margin-bottom: 12px">选择照片</button>
+    <button class="btn btn--primary btn--block" bindtap="onPick" style="margin-bottom: 12px">{{pickLabel}}</button>
     <view class="polaroid">
       <view class="canvas-wrap">
         <canvas type="2d" id="frame-canvas" class="frame-canvas"
           style="width: {{boxW}}px; height: {{boxH}}px"></canvas>
         <view class="canvas-empty" wx:if="{{!hasImage}}">
-          <view class="small">选择一张照片开始</view>
-          <button class="btn btn--primary btn--sm" bindtap="onPick">选择照片</button>
+          <view class="small">{{emptyHint}}</view>
+          <button class="btn btn--primary btn--sm" bindtap="onPick">{{pickLabel}}</button>
         </view>
       </view>
     </view>

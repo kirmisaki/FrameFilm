@@ -182,11 +182,17 @@ function render(ctx, W, H, data, scheme) {
   ctx.fillStyle = s.text;
   ctx.font = 'bold ' + Math.round(W * 0.1) + 'px serif';
   ctx.textAlign = 'left';
-  ctx.fillText(data.month + '月', margin, Math.round(H * 0.055));
+  var titleY = Math.round(H * 0.055);
+  var monthTitle = data.month + '月';
+  ctx.fillText(monthTitle, margin, titleY);
+  /* 必须用大标题字体量宽度，再切小字体画英文 */
+  var titleWidth = ctx.measureText(monthTitle).width;
 
+  /* 英文月份跟在大标题后面：按实际宽度排版，避免 12 月（两位数）与 DEC 重叠 */
   ctx.font = Math.round(W * 0.038) + 'px sans-serif';
   ctx.fillStyle = s.sub;
-  ctx.fillText(MONTH_EN[data.month - 1] + ' · ' + data.year, margin + Math.round(W * 0.16), Math.round(H * 0.055));
+  ctx.fillText(MONTH_EN[data.month - 1] + ' · ' + data.year,
+    margin + titleWidth + Math.round(W * 0.03), titleY);
 
   ctx.fillStyle = s.accent;
   ctx.font = 'bold ' + Math.round(W * 0.032) + 'px sans-serif';

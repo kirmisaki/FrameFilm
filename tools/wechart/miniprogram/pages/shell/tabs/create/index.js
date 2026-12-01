@@ -1,14 +1,11 @@
 const store = require('../../../../platform/store');
-const media = require('../../../../platform/media');
-const toast = require('../../../../platform/toast');
 
 Component({
   options: {
     styleIsolation: 'apply-shared'
   },
   data: {
-    connected: false,
-    busy: false
+    connected: false
   },
 
   lifetimes: {
@@ -24,47 +21,17 @@ Component({
   },
 
   methods: {
-    _pick: function (sourceType, count) {
-      if (this.data.busy) return;
-      this.setData({ busy: true });
-      media.chooseImages({ sourceType: sourceType, count: count }).then(function (files) {
-        this.setData({ busy: false });
-        if (!files.length) return;
-
-        if (count > 1) {
-          store.patch({
-            batchPaths: files.map(function (f) {
-              return f.path;
-            })
-          });
-          wx.navigateTo({ url: '/pages/batch/index' });
-          return;
-        }
-
-        store.patch({
-          pendingImage: files[0].path,
-          pendingName: files[0].name || ''
-        });
-        wx.navigateTo({
-          url: '/pages/frame/index?tool=' + (sourceType[0] === 'camera' ? 'camera' : 'album')
-        });
-      }.bind(this)).catch(function (err) {
-        this.setData({ busy: false });
-        if (err && err.errMsg && err.errMsg.indexOf('cancel') !== -1) return;
-        toast.show('选择图片失败', 'error');
-      }.bind(this));
-    },
-
+    /* 先进入功能页，由功能页自己决定何时选图/拍照 */
     onAlbum: function () {
-      this._pick(['album'], 1);
+      wx.navigateTo({ url: '/pages/frame/index?tool=album' });
     },
 
     onCamera: function () {
-      this._pick(['camera'], 1);
+      wx.navigateTo({ url: '/pages/frame/index?tool=camera' });
     },
 
     onBatch: function () {
-      this._pick(['album'], 9);
+      wx.navigateTo({ url: '/pages/batch/index' });
     },
 
     onQuote: function () {

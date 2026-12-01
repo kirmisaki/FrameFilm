@@ -68,20 +68,40 @@ function loadImageToCanvas(path, canvas, fillMode) {
   return new Promise(function (resolve, reject) {
     const ctx = canvas.getContext('2d');
     const img = canvas.createImage();
-    img.onload = function () {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      const scale = fillMode === 'contain'
-        ? Math.min(canvas.width / img.width, canvas.height / img.height)
-        : Math.max(canvas.width / img.width, canvas.height / img.height);
-      const dw = img.width * scale;
-      const dh = img.height * scale;
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(img, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
-      resolve(img);
+    let settled = false;
+    /* iOS 上偶发 onload/onerror 都不触发（离屏画布解码卡住），加超时避免静默空白 */
+    const timer = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      reject(new Error('图片解码超时'));
+    }, 10000);
+    const fail = function (err) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err || new Error('图片解码失败'));
     };
-    img.onerror = reject;
+    img.onload = function () {
+      if (settled) return;
+      try {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const scale = fillMode === 'contain'
+          ? Math.min(canvas.width / img.width, canvas.height / img.height)
+          : Math.max(canvas.width / img.width, canvas.height / img.height);
+        const dw = img.width * scale;
+        const dh = img.height * scale;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(img, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+        settled = true;
+        clearTimeout(timer);
+        resolve(img);
+      } catch (e) {
+        fail(e);
+      }
+    };
+    img.onerror = fail;
     img.src = path;
   });
 }
