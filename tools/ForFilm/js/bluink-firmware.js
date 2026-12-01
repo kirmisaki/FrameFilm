@@ -171,6 +171,38 @@
             otaSize: entry.ota.size, version: entry.ota.version, tag: release.tag_name };
     }
 
+    /* 选出本板匹配的 OTA（app-only）附件；校验规则与 selectFlash 一致。 */
+    function selectOta(release, manifest, expected) {
+        if (manifest?.schemaVersion !== 1 || manifest.project !== project ||
+            manifest.model !== model || !Array.isArray(manifest.firmwares) ||
+            manifest.firmwares.length !== 1) {
+            throw new Error('固件发布清单格式无效');
+        }
+        const entry = manifest.firmwares[0];
+        if (!expected || expected.targetId !== targetInfo.targetId || !matches(entry) ||
+            entry.ota?.asset !== otaName ||
+            !Number.isSafeInteger(entry.ota.size) || entry.ota.size <= 0 ||
+            !shaPattern.test(entry.ota.sha256 || '') ||
+            !shaPattern.test(entry.ota.elfSha256 || '') ||
+            typeof entry.ota.version !== 'string') {
+            throw new Error('固件清单的目标或指纹无效');
+        }
+        const ota = asset(release, entry.ota.asset);
+        const otaSha = entry.ota.sha256.toLowerCase();
+        if (ota.size !== entry.ota.size ||
+            (ota.digest && ota.digest.toLowerCase() !== 'sha256:' + otaSha)) {
+            throw new Error('固件清单与 GitHub 附件不一致');
+        }
+        return { ...ota, family: 'bluink', targetId: targetInfo.targetId,
+            label: 'FrameFilm Blu-Ink · ' + targetInfo.label,
+            variant: targetInfo.variant, screen: targetInfo.screen,
+            flashBytes: targetInfo.flashBytes, psramBytes: targetInfo.psramBytes,
+            psramBus: targetInfo.psramBus, panelId: targetInfo.panelId,
+            width: targetInfo.width, height: targetInfo.height,
+            sha256: otaSha, elfSha256: entry.ota.elfSha256.toLowerCase(),
+            version: entry.ota.version, tag: release.tag_name };
+    }
+
     async function verifyFlash(bytes, item) {
         await verifyBytes(bytes, item);
         if (bytes.length < appOffset + 352 || bytes[0] !== 0xe9 ||
@@ -187,6 +219,6 @@
     }
 
     root.BluInkFirmware = { repo, project, model, targets, target, inspectApp,
-        latestFormal, latest, readManifest, selectFlash, download: readAsset,
+        latestFormal, latest, readManifest, selectFlash, selectOta, download: readAsset,
         verifyBytes, verifyFlash, DownloadUnavailable };
 })(window);

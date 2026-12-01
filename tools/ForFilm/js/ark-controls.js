@@ -135,7 +135,9 @@
         $('ark-direct-cancel').addEventListener('click', () => action(() => queryDirect(true)));
         const name = $('ark-device-name-suffix');
         name.addEventListener('input', () => {
-            $('ark-name-byte-count').textContent = `${new TextEncoder().encode(name.value).length} / 16 字节`;
+            const max = typeof deviceNameSuffixMax === 'function' ? deviceNameSuffixMax() : 16;
+            $('ark-name-byte-count').textContent =
+                `${new TextEncoder().encode(name.value).length} / ${max} 字节`;
         });
         new MutationObserver(() => name.dispatchEvent(new Event('input')))
             .observe($('ark-device-name-current'), { childList: true, characterData: true, subtree: true });

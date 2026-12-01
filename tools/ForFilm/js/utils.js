@@ -55,6 +55,36 @@ function getDeviceConfig() {
     return DEVICE_CONFIGS[currentDeviceType] || DEVICE_CONFIGS['FRAMEFILM'];
 }
 
+// 支持扩展 BLE 命令（设备名 0x54/0x55、构建信息 0x56、能力 0x59、硬件识别 0x5D、实时日志 0x5E/0x5F）的机型
+var EXTENDED_BLE_TYPES = { FRAMEFILM: 1, FRAMEFILMPRO: 1, FRAMEFILMMAX: 1, FRAMEFILMBLUINK: 1, FRAMEFILMARK: 1 };
+function supportsExtendedBle() {
+    return !!EXTENDED_BLE_TYPES[currentDeviceType];
+}
+
+// 经典三机型（非 Ark / 非 blu-ink）：额外支持 LED 模式 0x2C/0x2D
+function isClassicFilmDevice() {
+    return currentDeviceType === 'FRAMEFILM' ||
+           currentDeviceType === 'FRAMEFILMPRO' ||
+           currentDeviceType === 'FRAMEFILMMAX';
+}
+
+// 能展示“设备信息”（0x59 / 0x5D）的机型：经典三机型 + blu-ink（Ark 有自己的界面，不重复）
+var CLASSIC_INFO_TYPES = { FRAMEFILM: 1, FRAMEFILMPRO: 1, FRAMEFILMMAX: 1, FRAMEFILMBLUINK: 1 };
+function supportsClassicInfo() {
+    return !!CLASSIC_INFO_TYPES[currentDeviceType];
+}
+
+// 蓝牙名固定前缀：机型名 + "-"（与固件 BLE_NAME_PREFIX 一致）
+function deviceNamePrefix() {
+    return currentDeviceType + '-';
+}
+
+// 固件完整名上限 29 字节（不含 NUL），后缀上限随机型前缀长度变化
+// （blu-ink 的 FRAMEFILMBLUINK- 占 16B，后缀最多 13B）
+function deviceNameSuffixMax() {
+    return Math.min(16, 29 - deviceNamePrefix().length);
+}
+
 // 是否竖屏设备（画布高 > 宽），如 Max 版 1200x1600
 function isPortraitDevice() {
     var cfg = getDeviceConfig();
@@ -145,6 +175,10 @@ function onDeviceTypeChanged() {
     }
     if (typeof syncArkDeviceNameAvailability === 'function') {
         syncArkDeviceNameAvailability();
+    }
+    // 经典固件扩展：设备信息（0x59/0x5D）与 LED 模式（0x2C/0x2D）
+    if (typeof syncClassicControlsAvailability === 'function') {
+        syncClassicControlsAvailability();
     }
     // 动画工坊：设备播放能力随机型变化（仅 ARK 可播）
     if (typeof animSyncDeviceAvailability === 'function') {

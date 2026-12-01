@@ -191,6 +191,41 @@
         return selected;
     }
 
+    /* 选出与设备匹配的 OTA（app-only）附件；校验规则与 selectFlash 一致。 */
+    function selectOta(release, manifest, expected) {
+        if (manifest?.schemaVersion !== 1 || manifest.project !== project ||
+            manifest.model !== model || !Array.isArray(manifest.firmwares)) {
+            throw new Error('固件发布清单格式无效');
+        }
+        const byTarget = new Map();
+        for (const entry of manifest.firmwares) {
+            const hardware = target(entry?.variant, entry?.screen);
+            if (!hardware || !matches(entry, hardware) || byTarget.has(hardware.targetId) ||
+                entry.ota?.asset !== hardware.otaName ||
+                !Number.isSafeInteger(entry.ota.size) || entry.ota.size <= 0 ||
+                !shaPattern.test(entry.ota.sha256 || '') ||
+                !shaPattern.test(entry.ota.elfSha256 || '') ||
+                typeof entry.ota.version !== 'string') throw new Error('固件清单的目标或指纹无效');
+            const ota = asset(release, entry.ota.asset);
+            const otaSha = entry.ota.sha256.toLowerCase();
+            if (ota.size !== entry.ota.size ||
+                (ota.digest && ota.digest.toLowerCase() !== 'sha256:' + otaSha)) {
+                throw new Error('固件清单与 GitHub 附件不一致');
+            }
+            byTarget.set(hardware.targetId, { ...ota, family: 'classic',
+                targetId: hardware.targetId, label: hardware.label,
+                variant: hardware.variant, screen: hardware.screen,
+                flashBytes: hardware.flashBytes, psramBytes: hardware.psramBytes,
+                psramBus: hardware.psramBus, panelId: hardware.panelId,
+                width: hardware.width, height: hardware.height,
+                sha256: otaSha, elfSha256: entry.ota.elfSha256.toLowerCase(),
+                version: entry.ota.version, tag: release.tag_name });
+        }
+        const selected = byTarget.get(expected.targetId);
+        if (!selected) throw new Error('本次发布没有匹配 ' + expected.label + ' 的 OTA');
+        return selected;
+    }
+
     async function verifyFlash(bytes, item) {
         await verifyBytes(bytes, item);
         if (bytes.length < appOffset + 352 || bytes[0] !== 0xe9 ||
@@ -208,5 +243,5 @@
 
     root.ClassicFirmware = { repo, project, model, variants: Object.freeze(Object.values(variants)),
         screens, screenOf, target, inspectApp, latestFormal, latest, readManifest,
-        selectFlash, download: readAsset, verifyBytes, verifyFlash, DownloadUnavailable };
+        selectFlash, selectOta, download: readAsset, verifyBytes, verifyFlash, DownloadUnavailable };
 })(window);

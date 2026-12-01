@@ -1174,10 +1174,107 @@ input[type="range"]::-webkit-slider-thumb {
     width: auto;
     min-width: 0;
 }
-#device-control-card #ark-device-name-current {
-    flex: 1 1 100%;
-    font-size: 12px;
+
+/* 相邻分区自动分隔（divider 后的分区不重复画线） */
+#device-control-card .action-item + .action-item {
+    margin-top: var(--sp-4);
+    padding-top: var(--sp-4);
+    border-top: 2px dashed rgba(18, 16, 14, .22);
+}
+#device-control-card .divider + .action-item {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+}
+
+/* 当前值字段条（设备名称） */
+#device-control-card .dev-current {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
+    padding: 9px 12px;
+    border: 2px solid var(--ink);
+    border-radius: var(--r-xs);
+    background: var(--cream-2);
+}
+#device-control-card .dev-current > span {
+    flex: 0 0 auto;
+    font-size: 11.5px;
     color: var(--ink-soft);
+}
+#device-control-card #ark-device-name-current {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--font-num);
+    font-size: 13.5px;
+    color: var(--ink);
+    word-break: break-all;
+}
+
+/* 输入 + 操作按钮同一行，窄屏自动换行 */
+#device-control-card .dev-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
+}
+#device-control-card .dev-inline > input[type="text"] {
+    flex: 1 1 180px;
+    width: auto;
+    min-width: 0;
+}
+#device-control-card .dev-inline > select {
+    flex: 0 0 auto;
+    min-width: 132px;
+}
+#device-control-card .dev-inline .secondary-button {
+    flex: 0 0 auto;
+    width: auto;
+    margin: 0;
+    padding: 9px 13px;
+    font-size: 13px;
+}
+
+/* 硬件信息：自适应小格 */
+#device-control-card .dev-meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
+}
+#device-control-card .dev-meta + .action-controls { margin-top: var(--sp-2); }
+#device-control-card .dev-meta > .dev-chip {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border: 2px solid var(--ink);
+    border-radius: var(--r-xs);
+    background: var(--cream-2);
+}
+#device-control-card .dev-chip > span {
+    font-size: 11.5px;
+    color: var(--ink-soft);
+}
+#device-control-card .dev-chip > b {
+    font-family: var(--font-num);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    word-break: break-all;
+}
+#device-control-card .dev-meta__placeholder {
+    grid-column: 1 / -1;
+    font-size: 12.5px;
+    color: var(--ink-soft);
+}
+
+/* 名称 / LED 的状态行与控件留出呼吸 */
+#device-control-card #ark-device-name-status,
+#device-control-card #classic-led-status {
+    margin-top: var(--sp-2);
 }
 
 /* 调试日志 */

@@ -41,9 +41,10 @@ function scheduleConnectionTask(ms, callback) {
 
 async function loadArkNameWhenIdle(epoch, connectedCharacteristic) {
     while (epoch === connectionEpoch && characteristic === connectedCharacteristic &&
-           window.ArkDevice && window.ArkDevice.connected() && window.ArkDevice.busy()) await delay(100);
+           device && device.gatt && device.gatt.connected &&
+           window.ArkDevice && window.ArkDevice.busy()) await delay(100);
     if (epoch === connectionEpoch && characteristic === connectedCharacteristic &&
-        window.ArkDevice && window.ArkDevice.connected()) await loadArkDeviceName();
+        device && device.gatt && device.gatt.connected) await loadArkDeviceName();
 }
 
 function bindArkDevice() {
@@ -116,9 +117,12 @@ const DEVICE_LOG_MAX_ENTRIES = 800;
 function syncDeviceLogAvailability() {
     const section = document.getElementById('device-log-section');
     if (!section) return;
-    /* 终端默认显示：串口不依赖蓝牙；蓝牙日志按钮由 Ark 连接状态控制 */
+    /* 终端默认显示：串口不依赖蓝牙；蓝牙日志按钮由已连接机型控制 */
     section.style.display = '';
-    const supported = currentDeviceType === 'FRAMEFILMARK' && !!device && !!characteristic;
+    const connected = !!device && !!characteristic && !!device.gatt && !!device.gatt.connected;
+    const supported = (typeof supportsExtendedBle === 'function' && supportsExtendedBle()) && connected;
+    const btn = document.getElementById('device-log-toggle');
+    if (btn) btn.disabled = !supported;
     if (!supported) applyDeviceLogState(false);
 }
 
@@ -129,7 +133,7 @@ function applyDeviceLogState(on) {
 }
 
 async function toggleDeviceLog() {
-    if (currentDeviceType !== 'FRAMEFILMARK') {
+    if (typeof supportsExtendedBle !== 'function' || !supportsExtendedBle()) {
         showMessage('该设备不支持实时日志', 'error');
         return;
     }
@@ -317,13 +321,18 @@ const BLE_FILM_TRANS_CH_CTRL_TIME_SYNC = 0x4D;
 const BLE_FILM_TRANS_CH_CTRL_KEY_INJECT = 0x4E;
 const BLE_FILM_TRANS_CH_DEVICE_NAME_GET = 0x54;
 const BLE_FILM_TRANS_CH_DEVICE_NAME_SET = 0x55;
+const BLE_FILM_TRANS_CH_BUILD_INFO_GET = 0x56;
+const BLE_FILM_TRANS_CH_CAPABILITIES_GET = 0x59;
+const BLE_FILM_TRANS_CH_HARDWARE_INFO_GET = 0x5D;
+const BLE_FILM_TRANS_CH_CTRL_LED_MODE = 0x2C;
+const BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET = 0x2D;
 
-// 蓝牙实时日志（仅 Ark）：0x5E 开关/查询（1B：0=关 1=开；空=查询，设备回 1B 状态），
+// 蓝牙实时日志（经典固件与 Ark）：0x5E 开关/查询（1B：0=关 1=开；空=查询，设备回 1B 状态），
 // 0x5F 设备→连接端的日志流（DATA 为原始日志文本，按 192B 分块可能半行）
 const BLE_FILM_TRANS_CH_LOG_STREAM_CTRL = 0x5E;
 const BLE_FILM_TRANS_CH_LOG_STREAM_DATA = 0x5F;
-const ARK_DEVICE_NAME_PREFIX = 'FRAMEFILMARK-';
 let arkNamePending = null;
+let classicPending = null;
 
 // App 控制通道（仅通行证版 / FRAMEFILMARK 实现）：
 // 0x4B 切换 app（1 字节 app_id，设备不回包）；0x4C 查询当前 app
@@ -478,6 +487,16 @@ async function onDeviceConnected(deviceName) {
         sendBlePwrRead();
     });
 
+    if (typeof supportsClassicInfo === 'function' && supportsClassicInfo()) {
+        scheduleConnectionTask(1300, async () => {
+            syncClassicControlsAvailability();
+            await loadClassicDeviceInfo();
+            if (typeof isClassicFilmDevice === 'function' && isClassicFilmDevice()) {
+                await loadClassicLedMode();
+            }
+        });
+    }
+
     scheduleConnectionTask(2000, () => {
         sendBleFileList().catch(error => console.info('文件列表未读取', error.message));
     });
@@ -509,7 +528,7 @@ async function onDeviceConnected(deviceName) {
         }
     });
 
-    if (currentDeviceType === 'FRAMEFILMARK' && device && device.gatt) {
+    if (typeof supportsExtendedBle === 'function' && supportsExtendedBle() && device && device.gatt) {
         const epoch = connectionEpoch;
         const connectedCharacteristic = characteristic;
         scheduleConnectionTask(1200, () => { loadArkNameWhenIdle(epoch, connectedCharacteristic); });
@@ -582,6 +601,7 @@ function onDisconnected(event) {
     stopDownloadPoll();
     stopWifiStatusPoll();
     finishArkNameRequest(new Error('设备已断开'));
+    finishClassicRequest(new Error('设备已断开'));
     if (window.ArkDevice) window.ArkDevice.disconnected();
     filmTransState = BLE_FILM_TRANS_STATE_IDLE;
     legacyFilmTransferActive = false;
@@ -1366,7 +1386,18 @@ function syncTimeSyncAvailability() {
 
 function syncArkDeviceNameAvailability() {
     const section = document.getElementById('ark-device-name-section');
-    if (section) section.style.display = currentDeviceType === 'FRAMEFILMARK' ? '' : 'none';
+    const connected = !!device && !!characteristic && !!device.gatt && !!device.gatt.connected;
+    const supported = connected && typeof supportsExtendedBle === 'function' && supportsExtendedBle();
+    if (section) section.style.display = supported ? '' : 'none';
+    const hint = document.getElementById('ark-device-name-hint');
+    if (hint && supported) {
+        hint.textContent = '固定前缀 ' + deviceNamePrefix() +
+            '；后缀限 1–' + deviceNameSuffixMax() + ' 个 UTF-8 字节。保存后重启设备生效。';
+    }
+    const count = document.getElementById('ark-name-byte-count');
+    if (count && supported) {
+        count.textContent = '0 / ' + deviceNameSuffixMax() + ' 字节';
+    }
 }
 
 function finishArkNameRequest(error, name) {
@@ -1385,13 +1416,13 @@ function parseArkNameResponse(payload) {
     const nameBytes = payload.slice(1);
     if (!nameBytes.length || nameBytes[nameBytes.length - 1] !== 0) throw new Error('设备名称回包缺少结束符');
     const name = new TextDecoder('utf-8', { fatal: true }).decode(nameBytes.slice(0, -1));
-    if (name.indexOf(ARK_DEVICE_NAME_PREFIX) !== 0) throw new Error('设备返回的名称前缀无效');
+    if (name.indexOf(deviceNamePrefix()) !== 0) throw new Error('设备返回的名称前缀无效');
     return name;
 }
 
 function requestArkDeviceName(channel, suffix) {
     if (!device || !server || !characteristic || !device.gatt || !device.gatt.connected)
-        return Promise.reject(new Error('请先通过蓝牙连接 Ark'));
+        return Promise.reject(new Error('请先通过蓝牙连接设备'));
     if (arkNamePending) return Promise.reject(new Error('上一条名称命令尚未完成'));
     if (window.ArkDevice && window.ArkDevice.busy()) return Promise.reject(new Error('请等待当前 Ark 操作结束'));
     if (filmTransState !== BLE_FILM_TRANS_STATE_IDLE && filmTransState !== BLE_FILM_TRANS_STATE_STOPPED ||
@@ -1422,7 +1453,7 @@ function requestArkDeviceName(channel, suffix) {
             try {
                 await nameCharacteristic.writeValue(packet);
                 if (arkNamePending === pending) {
-                    pending.timer = setTimeout(() => finishArkNameRequest(new Error('设备未响应；可能需要 Ark 固件 3.2.5 或更新版本')), 5000);
+                    pending.timer = setTimeout(() => finishArkNameRequest(new Error('设备未响应；请确认固件已支持设备名称命令')), 5000);
                 }
                 await delay(BLE_CTRL_DELAY);
             } catch (error) {
@@ -1434,21 +1465,27 @@ function requestArkDeviceName(channel, suffix) {
 
 async function loadArkDeviceName() {
     const status = document.getElementById('ark-device-name-status');
-    if (currentDeviceType !== 'FRAMEFILMARK' || !status) return;
+    if (typeof supportsExtendedBle !== 'function' || !supportsExtendedBle() || !status) return;
     const epoch = connectionEpoch;
     const connectedCharacteristic = characteristic;
     status.textContent = '等待设备空闲后读取名称…';
     try {
         while (epoch === connectionEpoch && characteristic === connectedCharacteristic &&
-               window.ArkDevice && window.ArkDevice.connected() &&
-               (window.ArkDevice.busy() || arkNamePending)) await delay(100);
+               device && device.gatt && device.gatt.connected &&
+               ((window.ArkDevice && window.ArkDevice.busy()) || arkNamePending)) await delay(100);
         if (epoch !== connectionEpoch || characteristic !== connectedCharacteristic ||
-            !window.ArkDevice || !window.ArkDevice.connected()) return;
+            !device || !device.gatt || !device.gatt.connected) return;
         status.textContent = '正在读取设备名称…';
         const name = await requestArkDeviceName(BLE_FILM_TRANS_CH_DEVICE_NAME_GET);
         if (epoch !== connectionEpoch || characteristic !== connectedCharacteristic) return;
         document.getElementById('ark-device-name-current').textContent = name;
-        document.getElementById('ark-device-name-suffix').value = name.slice(ARK_DEVICE_NAME_PREFIX.length);
+        const suffix = name.slice(deviceNamePrefix().length);
+        document.getElementById('ark-device-name-suffix').value = suffix;
+        const count = document.getElementById('ark-name-byte-count');
+        if (count) {
+            count.textContent = new TextEncoder().encode(suffix).length + ' / ' +
+                deviceNameSuffixMax() + ' 字节';
+        }
         status.textContent = '已读取设备当前配置。';
     } catch (error) {
         if (epoch === connectionEpoch && characteristic === connectedCharacteristic)
@@ -1461,8 +1498,10 @@ async function saveArkDeviceName() {
     const button = document.getElementById('ark-device-name-save');
     const suffix = document.getElementById('ark-device-name-suffix').value;
     const byteLength = new TextEncoder().encode(suffix).length;
-    if (byteLength < 1 || byteLength > 16 || !suffix.trim() || /[\x00-\x1f\x7f-\x9f]/.test(suffix)) {
-        status.textContent = '后缀须为 1–16 个 UTF-8 字节，不能全为空白或包含控制字符。';
+    if (byteLength < 1 || byteLength > deviceNameSuffixMax() || !suffix.trim() ||
+        /[\x00-\x1f\x7f-\x9f]/.test(suffix)) {
+        status.textContent = '后缀须为 1–' + deviceNameSuffixMax() +
+            ' 个 UTF-8 字节，不能全为空白或包含控制字符。';
         return;
     }
     button.disabled = true; status.textContent = '正在保存名称…';
@@ -1472,6 +1511,150 @@ async function saveArkDeviceName() {
         status.textContent = '已保存 ' + name + '。重启设备后广播名称生效。';
     } catch (error) { status.textContent = '保存失败：' + error.message; }
     finally { button.disabled = false; }
+}
+
+// ==================== 经典固件扩展：LED / 能力 / 硬件信息 ====================
+// 0x2C/0x2D LED 模式；0x59 能力协商；0x5D 硬件识别。请求串行化，同一时刻只挂一条。
+
+function finishClassicRequest(error, payload) {
+    var pending = classicPending;
+    if (!pending) return;
+    classicPending = null;
+    clearTimeout(pending.timer);
+    if (error) pending.reject(error); else pending.resolve(payload);
+}
+
+function requestClassic(channel, payload, timeoutMs) {
+    if (!device || !characteristic || !characteristic.writeValue)
+        return Promise.reject(new Error('请先连接设备'));
+    if (classicPending) return Promise.reject(new Error('上一条设备命令尚未完成'));
+
+    var bytes = payload || new Uint8Array(0);
+    var packet = new Uint8Array(bytes.length + 4);
+    packet[0] = BLE_CMD_HEAD;
+    packet[1] = channel;
+    packet[2] = bytes.length;
+    packet.set(bytes, 3);
+    packet[packet.length - 1] = calculateChecksum(packet, packet.length - 1);
+
+    return new Promise(function (resolve, reject) {
+        var pending = { channel: channel, resolve: resolve, reject: reject, timer: null };
+        classicPending = pending;
+        queueBleCmd(async function () {
+            if (classicPending !== pending) return;
+            if (!device || !device.gatt || !device.gatt.connected || !characteristic) {
+                finishClassicRequest(new Error('设备已断开'));
+                return;
+            }
+            try {
+                await characteristic.writeValue(packet);
+                if (classicPending === pending) {
+                    pending.timer = setTimeout(function () {
+                        finishClassicRequest(new Error('设备未响应'));
+                    }, timeoutMs || 3000);
+                }
+            } catch (error) {
+                if (classicPending === pending) finishClassicRequest(error);
+            }
+        });
+    });
+}
+
+function readU32BE(bytes, offset) {
+    return (((bytes[offset] << 24) | (bytes[offset + 1] << 16) |
+             (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0);
+}
+
+function formatBytesMB(value) {
+    if (!value) return '未知';
+    var mb = value / (1024 * 1024);
+    return (mb % 1 === 0 ? mb.toFixed(0) : mb.toFixed(1)) + ' MB';
+}
+
+function describeCapabilities(caps) {
+    if (!caps || caps.length !== 5 || caps[0] !== 1) return '未知';
+    var flags = ((caps[1] << 24) | (caps[2] << 16) | (caps[3] << 8) | caps[4]) >>> 0;
+    var names = [];
+    if (flags & (1 << 1)) names.push('WiFi 传图');
+    if (flags & (1 << 6)) names.push('硬件识别');
+    if (flags & (1 << 13)) names.push('确认上传');
+    return names.length ? names.join(' / ') : '基础';
+}
+
+function htmlEscape(value) {
+    return String(value).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+}
+
+function devMetaChip(label, value) {
+    return '<div class="dev-chip"><span>' + htmlEscape(label) + '</span><b>' +
+        htmlEscape(value) + '</b></div>';
+}
+
+async function loadClassicDeviceInfo() {
+    var view = document.getElementById('classic-device-info');
+    if (!view || typeof supportsClassicInfo !== 'function' || !supportsClassicInfo()) return;
+    view.innerHTML = '<span class="dev-meta__placeholder">正在读取…</span>';
+    try {
+        var caps = await requestClassic(BLE_FILM_TRANS_CH_CAPABILITIES_GET, null, 2500)
+            .catch(function () { return null; });
+        var hw = await requestClassic(BLE_FILM_TRANS_CH_HARDWARE_INFO_GET, null, 2500);
+        if (!hw || hw.length < 15 || hw[0] !== 1) throw new Error('硬件信息格式无效');
+        var target = '';
+        for (var i = 14; i < hw.length && hw[i] !== 0; i++) target += String.fromCharCode(hw[i]);
+        var bus = hw[13] === 2 ? 'Octal' : (hw[13] === 1 ? 'Quad' : '未知');
+        view.innerHTML =
+            devMetaChip('目标', target || '未知') +
+            devMetaChip('芯片', ((hw[1] << 8) | hw[2]) + ' · rev ' + ((hw[3] << 8) | hw[4])) +
+            devMetaChip('Flash', formatBytesMB(readU32BE(hw, 5))) +
+            devMetaChip('PSRAM', formatBytesMB(readU32BE(hw, 9)) + ' · ' + bus) +
+            devMetaChip('能力', describeCapabilities(caps));
+    } catch (error) {
+        view.innerHTML = '<span class="dev-meta__placeholder">读取失败：' +
+            htmlEscape(error.message) + '</span>';
+    }
+}
+
+async function loadClassicLedMode() {
+    var select = document.getElementById('classic-led-mode');
+    var status = document.getElementById('classic-led-status');
+    if (!select || typeof isClassicFilmDevice !== 'function' || !isClassicFilmDevice()) return;
+    if (status) status.textContent = '正在读取…';
+    try {
+        var reply = await requestClassic(BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET, null, 2500);
+        if (!reply || reply.length < 1) throw new Error('回包无效');
+        select.value = String(reply[0]);
+        if (status) status.textContent = '当前模式：' + select.options[select.selectedIndex].text;
+    } catch (error) {
+        if (status) status.textContent = '读取失败：' + error.message;
+    }
+}
+
+async function saveClassicLedMode() {
+    var select = document.getElementById('classic-led-mode');
+    var status = document.getElementById('classic-led-status');
+    if (!select || typeof isClassicFilmDevice !== 'function' || !isClassicFilmDevice()) return;
+    var value = parseInt(select.value, 10);
+    if (isNaN(value) || value < 0 || value > 2) value = 0;
+    if (status) status.textContent = '正在保存…';
+    try {
+        var reply = await requestClassic(BLE_FILM_TRANS_CH_CTRL_LED_MODE, new Uint8Array([value]), 3000);
+        if (reply && reply.length >= 1) select.value = String(reply[0]);
+        if (status) status.textContent = '已保存：' + select.options[select.selectedIndex].text;
+    } catch (error) {
+        if (status) status.textContent = '保存失败：' + error.message;
+    }
+}
+
+function syncClassicControlsAvailability() {
+    var connected = !!device && !!characteristic && !!device.gatt && !!device.gatt.connected;
+    var hasInfo = connected && typeof supportsClassicInfo === 'function' && supportsClassicInfo();
+    var hasLed = connected && typeof isClassicFilmDevice === 'function' && isClassicFilmDevice();
+    var info = document.getElementById('classic-device-info-section');
+    var led = document.getElementById('classic-led-section');
+    if (info) info.style.display = hasInfo ? '' : 'none';
+    if (led) led.style.display = hasLed ? '' : 'none';
 }
 
 // ==================== App 控制 / 动画参数（仅通行证版） ====================
@@ -1759,6 +1942,14 @@ async function setupBluetoothListener() {
 
         const cmdType = data[1];
         const cmdLen = data[2];
+
+        // 经典固件扩展命令（0x2C/0x2D/0x59/0x5D）的同步回包
+        if (classicPending && data[0] === BLE_CMD_HEAD && cmdType === classicPending.channel &&
+            data.length === cmdLen + 4 &&
+            calculateChecksum(data, data.length - 1) === data[data.length - 1]) {
+            finishClassicRequest(null, data.slice(3, -1));
+            return;
+        }
 
         // 设备终端（0x5F 日志流 / 0x5E 开关回包）
         if (data[0] === BLE_CMD_HEAD && cmdType === BLE_FILM_TRANS_CH_LOG_STREAM_DATA) {

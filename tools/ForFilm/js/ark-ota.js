@@ -28,16 +28,18 @@
     }
 
     function refresh() {
+        const classic = (typeof supportsClassicInfo === 'function' && supportsClassicInfo()) &&
+            typeof device !== 'undefined' && device && device.gatt && device.gatt.connected;
         if (epoch !== connectionEpoch) {
             epoch = connectionEpoch;
             clearRelease();
             if (selected) clearSelection();
             el('ark-ota-legacy').hidden = true;
             el('ark-ota-legacy-target').value = '';
-            note('连接 Ark 后可选择更新通道并开始升级。');
+            note(classic ? '可检查冰箱贴固件更新。' : '连接 Ark 后可选择更新通道并开始升级。');
         }
         const waiting = busy || root.ArkDevice.busy();
-        el('ark-ota-check').disabled = waiting || !connected();
+        el('ark-ota-check').disabled = waiting || (!connected() && !classic);
         el('ark-ota-channel').disabled = waiting;
         el('ark-ota-legacy-target').disabled = waiting;
         el('ark-ota-import-online').disabled = waiting;
