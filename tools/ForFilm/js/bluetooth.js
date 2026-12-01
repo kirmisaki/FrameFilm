@@ -391,6 +391,9 @@ const BLE_CHUNK_SIZE = BLE_IS_APPLE ? 178 : 240;
 const BLE_CTRL_DELAY = 50;
 /* 带响应写本身已被 GATT 响应限速，不再额外等待（原 2ms × 上千包） */
 const BLE_DATA_DELAY = 0;
+/* 无响应写每 N 包做一次 0x42 屏障，等待设备把前面的包处理完 */
+const BLE_WRITE_NR_BURST = 16;
+let bleBarrierPending = null;
 
 let filmTransState = BLE_FILM_TRANS_STATE_IDLE;
 let filmTransFileName = '';
@@ -607,6 +610,12 @@ function onDisconnected(event) {
     stopWifiStatusPoll();
     finishArkNameRequest(new Error('设备已断开'));
     finishClassicRequest(new Error('设备已断开'));
+    if (bleBarrierPending) {
+        const pending = bleBarrierPending;
+        bleBarrierPending = null;
+        clearTimeout(pending.timer);
+        pending.reject(new Error('设备已断开'));
+    }
     if (window.ArkDevice) window.ArkDevice.disconnected();
     filmTransState = BLE_FILM_TRANS_STATE_IDLE;
     legacyFilmTransferActive = false;
@@ -754,18 +763,26 @@ async function uploadFilmFileViaBle(fileName, fileData) {
         await sendBleFileLen(fileData.length);
 
         const chunkSize = BLE_CHUNK_SIZE;
+        const useNr = !!(characteristic && characteristic.properties &&
+            characteristic.properties.writeWithoutResponse &&
+            typeof characteristic.writeValueWithoutResponse === 'function');
+        let sinceBarrier = 0;
         let sentBytes = 0;
         for (let i = 0; i < fileData.length; i += chunkSize) {
             const chunk = fileData.slice(i, i + chunkSize);
-            await sendBleFileData(chunk);
+            await sendBleFileData(chunk, useNr);
             sentBytes += chunk.length;
             filmTransSentBytes = sentBytes;
 
             const progress = Math.round((sentBytes / fileData.length) * 100);
             updateTransferStatus(`传输中: ${sentBytes}/${fileData.length} 字节`, progress);
 
-            await delay(BLE_DATA_DELAY);
+            if (useNr && ++sinceBarrier >= BLE_WRITE_NR_BURST) {
+                sinceBarrier = 0;
+                await requestTransferBarrier();
+            }
         }
+        if (useNr && sinceBarrier > 0) await requestTransferBarrier();
 
         await sendBleFileStop();
 
@@ -853,7 +870,7 @@ async function sendBleFileLen(fileSize) {
     await delay(BLE_CTRL_DELAY);
 }
 
-async function sendBleFileData(data) {
+async function sendBleFileData(data, withoutResponse) {
     const packet = new Uint8Array(4 + data.length);
     packet[0] = BLE_CMD_HEAD;
     packet[1] = BLE_FILM_TRANS_CH_FILE_DATA;
@@ -861,8 +878,52 @@ async function sendBleFileData(data) {
     packet.set(data, 3);
     packet[packet.length - 1] = calculateChecksum(packet, packet.length - 1);
 
+    if (withoutResponse && characteristic &&
+        typeof characteristic.writeValueWithoutResponse === 'function') {
+        try {
+            await characteristic.writeValueWithoutResponse(packet);
+            return;
+        } catch (error) {
+            /* 某些适配器/系统不支持无响应长包，退回带响应 */
+        }
+    }
     await characteristic.writeValue(packet);
     await delay(BLE_DATA_DELAY);
+}
+
+/* 无响应写没有逐包回执，用 0x42 查询当“处理到这里的屏障” */
+function requestTransferBarrier(timeoutMs) {
+    if (!characteristic) return Promise.reject(new Error('设备未连接'));
+    if (bleBarrierPending) return Promise.reject(new Error('上一屏障尚未完成'));
+    const packet = new Uint8Array(4);
+    packet[0] = BLE_CMD_HEAD;
+    packet[1] = BLE_FILM_TRANS_CH_CTRL_SCREEN_RESOLUTION_GET;
+    packet[2] = 0;
+    packet[3] = calculateChecksum(packet, 3);
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            if (bleBarrierPending && bleBarrierPending.timer === timer) {
+                bleBarrierPending = null;
+                reject(new Error('设备处理超时'));
+            }
+        }, timeoutMs || 10000);
+        bleBarrierPending = { resolve: resolve, reject: reject, timer: timer };
+        characteristic.writeValue(packet).catch(function (error) {
+            if (bleBarrierPending && bleBarrierPending.timer === timer) {
+                clearTimeout(timer);
+                bleBarrierPending = null;
+                reject(error);
+            }
+        });
+    });
+}
+
+function resolveTransferBarrier() {
+    if (!bleBarrierPending) return;
+    const pending = bleBarrierPending;
+    bleBarrierPending = null;
+    clearTimeout(pending.timer);
+    pending.resolve();
 }
 
 async function sendBleFileStop(silent) {
@@ -944,7 +1005,7 @@ async function sendBleOtaLen(fileSize) {
     await delay(BLE_CTRL_DELAY);
 }
 
-async function sendBleOtaData(data) {
+async function sendBleOtaData(data, withoutResponse) {
     const packet = new Uint8Array(4 + data.length);
     packet[0] = BLE_CMD_HEAD;
     packet[1] = BLE_FILM_TRANS_CH_OTA_DATA;
@@ -952,6 +1013,14 @@ async function sendBleOtaData(data) {
     packet.set(data, 3);
     packet[packet.length - 1] = calculateChecksum(packet, packet.length - 1);
 
+    if (withoutResponse && characteristic &&
+        typeof characteristic.writeValueWithoutResponse === 'function') {
+        try {
+            await characteristic.writeValueWithoutResponse(packet);
+            return;
+        } catch (error) {
+        }
+    }
     await characteristic.writeValue(packet);
     await delay(BLE_DATA_DELAY);
 }
@@ -1064,18 +1133,26 @@ async function uploadOtaFileViaBle(fileData) {
         await delay(50);
 
         const chunkSize = BLE_CHUNK_SIZE;
+        const useNr = !!(characteristic && characteristic.properties &&
+            characteristic.properties.writeWithoutResponse &&
+            typeof characteristic.writeValueWithoutResponse === 'function');
+        let sinceBarrier = 0;
         let sentBytes = 0;
         for (let i = 0; i < fileData.length; i += chunkSize) {
             const chunk = fileData.slice(i, i + chunkSize);
-            await sendBleOtaData(chunk);
+            await sendBleOtaData(chunk, useNr);
             sentBytes += chunk.length;
             otaTransSentBytes = sentBytes;
 
             const progress = Math.round((sentBytes / fileData.length) * 100);
             updateOtaTransferStatus(`传输中: ${sentBytes}/${fileData.length} 字节`, progress);
 
-            await delay(BLE_DATA_DELAY);
+            if (useNr && ++sinceBarrier >= BLE_WRITE_NR_BURST) {
+                sinceBarrier = 0;
+                await requestTransferBarrier();
+            }
         }
+        if (useNr && sinceBarrier > 0) await requestTransferBarrier();
 
         await sendBleOtaStop();
 
@@ -2018,8 +2095,13 @@ async function setupBluetoothListener() {
             const panelId = data[3];
             const width = (data[4] << 8) | data[5];
             const height = (data[6] << 8) | data[7];
-            applyScreenParams(panelId, width, height);
-            syncConnectedDeviceInfo();
+            if (bleBarrierPending) {
+                /* 传输中的 0x42 只当作“前面的包已处理”的屏障，避免反复重排 UI */
+                resolveTransferBarrier();
+            } else {
+                applyScreenParams(panelId, width, height);
+                syncConnectedDeviceInfo();
+            }
             debugLog('屏幕参数: panel_id=0x' + panelId.toString(16) + ', ' + width + 'x' + height);
         }
         else if (data[0] === BLE_CMD_HEAD && cmdType === BLE_FILM_TRANS_CH_CTRL_KEYBOARD_KEY_GET && cmdLen >= 8) {
