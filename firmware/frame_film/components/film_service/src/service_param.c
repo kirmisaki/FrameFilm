@@ -66,11 +66,15 @@
 static void nvs_init(void);
 static void nvs_param_save(void);
 static void service_param_set_default(void);
+static void service_param_extra_set_default(void);
+static void nvs_extra_load(void);
+static void nvs_extra_save(void);
 
 /*********************************************************************
  * GLOBAL VARIABLES
  */
 ServiceParam_Def_t g_service_param = {0};
+ServiceExtra_Def_t g_service_param_extra = {0};
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -88,6 +92,7 @@ ServiceParam_Def_t g_service_param = {0};
 void service_param_init(void)
 {
     nvs_init();
+    nvs_extra_load();
     service_param_ensure_device_id();
 }
 
@@ -130,6 +135,88 @@ void service_param_reset(void)
 {
     service_param_set_default();
     nvs_param_save();
+    service_param_extra_set_default();
+    nvs_extra_save();
+}
+
+/**
+ * [service_param_extra_save 保存附加设置]
+ */
+void service_param_extra_save(void)
+{
+    nvs_extra_save();
+}
+
+/**
+ * [service_param_extra_set_default 附加设置默认值]
+ */
+static void service_param_extra_set_default(void)
+{
+    memset(&g_service_param_extra, 0, sizeof(g_service_param_extra));
+    g_service_param_extra.ver = SERVICE_EXTRA_VER;
+    g_service_param_extra.led_mode = SERVICE_LED_MODE_ALWAYS;
+    g_service_param_extra.ble_name[0] = '\0';
+}
+
+/**
+ * [nvs_extra_load 读取附加设置；缺失/版本不符/长度不符时重建默认值]
+ */
+static void nvs_extra_load(void)
+{
+    esp_err_t err;
+    nvs_handle_t my_nvs_handle;
+
+    err = nvs_open(SYS_M_NVS_NAMESPACE, NVS_READWRITE, &my_nvs_handle);
+    if(err != ESP_OK)
+    {
+        sys_loge("param", "extra nvs open failed: %s", esp_err_to_name(err));
+        service_param_extra_set_default();
+        return;
+    }
+
+    size_t required_size = sizeof(g_service_param_extra);
+    err = nvs_get_blob(my_nvs_handle, SYS_M_NVS_KEY_EXTRA, &g_service_param_extra, &required_size);
+
+    if(err != ESP_OK || required_size != sizeof(g_service_param_extra) ||
+       g_service_param_extra.ver != SERVICE_EXTRA_VER)
+    {
+        service_param_extra_set_default();
+        err = nvs_set_blob(my_nvs_handle, SYS_M_NVS_KEY_EXTRA,
+                           &g_service_param_extra, sizeof(g_service_param_extra));
+        SYS_ERROR_CHECK(err);
+        if(err == ESP_OK)
+        {
+            err = nvs_commit(my_nvs_handle);
+            SYS_ERROR_CHECK(err);
+        }
+    }
+
+    nvs_close(my_nvs_handle);
+}
+
+/**
+ * [nvs_extra_save 保存附加设置]
+ */
+static void nvs_extra_save(void)
+{
+    esp_err_t err;
+    nvs_handle_t my_nvs_handle;
+
+    err = nvs_open(SYS_M_NVS_NAMESPACE, NVS_READWRITE, &my_nvs_handle);
+    SYS_ERROR_CHECK(err);
+    if(err == ESP_OK)
+    {
+        err = nvs_set_blob(my_nvs_handle, SYS_M_NVS_KEY_EXTRA,
+                           &g_service_param_extra, sizeof(g_service_param_extra));
+        SYS_ERROR_CHECK(err);
+        if(err == ESP_OK)
+        {
+            err = nvs_commit(my_nvs_handle);
+            SYS_ERROR_CHECK(err);
+        }
+    }
+
+    nvs_close(my_nvs_handle);
 }
 
 

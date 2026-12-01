@@ -37,8 +37,10 @@
 
 #include "esp_err.h"
 #include "esp_system.h"
+#include "esp_mac.h"
 
 #include "sys_log.h"
+#include "sys_hw.h"
 
 #include "service_ble_gatts.h"
 #include "service_ble.h"
@@ -47,12 +49,21 @@
 #include "service_ota.h"
 #include "service_param.h"
 #include "service_wifi.h"
+#include "service_log.h"
 
 #include "hal_api.h"
 
 /*********************************************************************
  * MACROS
  */
+#define BLE_RESP_DATA_MAX          (192)
+
+/* 设备名固定前缀（机型识别用，用户只能改后缀） */
+#define BLE_NAME_PREFIX            SYS_DEVICE_NAME "-"
+#define BLE_NAME_PREFIX_LEN        (sizeof(BLE_NAME_PREFIX) - 1)
+
+_Static_assert(BLE_NAME_PREFIX_LEN + SERVICE_BLE_NAME_SUFFIX_MAX <= BLE_DEVICE_NAME_MAX_BYTES,
+               "BLE name prefix/suffix size mismatch");
 
 
 /*********************************************************************
@@ -94,6 +105,7 @@ static uint32_t m_film_trans_received = 0;
 static uint8_t m_ota_trans_state = BLE_OTA_TRANS_IDLE;
 static uint32_t m_ota_trans_file_size = 0;
 static uint32_t m_ota_trans_received = 0;
+static char m_ble_device_name[BLE_DEVICE_NAME_MAX_BYTES + 1];
 
 
 /*********************************************************************
@@ -107,6 +119,8 @@ static uint32_t m_ota_trans_received = 0;
 static void ble_task_handle(void *pvParameters);
 static uint8_t ble_checksum(uint8_t arr[], int len);
 static void ble_cmd_process(ble_cmd_t *cmd);
+static bool ble_name_suffix_valid(const uint8_t *bytes, size_t len);
+static const char *ble_name_suffix_or_default(void);
 
 /*********************************************************************
  * GLOBAL FUNCTIONS
@@ -306,6 +320,114 @@ static void ble_task_handle(void *pvParameters)
         }
         }
     }
+}
+
+/* ---------------- 蓝牙设备名（0x54 / 0x55） ----------------
+ * 完整名 = 编译期机型前缀 BLE_NAME_PREFIX + 可配置后缀；后缀持久化在
+ * g_service_param_extra.ble_name。仅 gatts 在蓝牙初始化时取当前名，
+ * 故改名要重启或关开蓝牙才会反映到广播上。 */
+
+/* 后缀必须是 1..16 字节合法 UTF-8 + NUL：名字会进广播包与 GATT Device Name，
+ * 且任何 BLE 中心设备都能写 0x55，不能信客户端。 */
+static bool ble_name_suffix_valid(const uint8_t *bytes, size_t len)
+{
+    if(bytes == NULL || len <= 1 || len > SERVICE_BLE_NAME_SUFFIX_MAX + 1 || bytes[len - 1] != 0)
+        return false;
+
+    /* Validate UTF-8 scalar values and reject C0/C1 control characters. */
+    for(size_t i = 0; i + 1 < len;)
+    {
+        uint32_t cp;
+        uint8_t first = bytes[i++];
+        size_t more;
+        if(first < 0x80) { cp = first; more = 0; }
+        else if(first >= 0xC2 && first <= 0xDF) { cp = first & 0x1F; more = 1; }
+        else if(first >= 0xE0 && first <= 0xEF) { cp = first & 0x0F; more = 2; }
+        else if(first >= 0xF0 && first <= 0xF4) { cp = first & 0x07; more = 3; }
+        else return false;
+
+        if(i + more > len - 1) return false;
+        for(size_t j = 0; j < more; j++)
+        {
+            if((bytes[i] & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (bytes[i++] & 0x3F);
+        }
+        if((more == 1 && cp < 0x80) || (more == 2 && cp < 0x800) ||
+           (more == 3 && cp < 0x10000) || cp > 0x10FFFF ||
+           (cp >= 0xD800 && cp <= 0xDFFF) || cp < 0x20 ||
+           (cp >= 0x7F && cp <= 0x9F)) return false;
+    }
+    return true;
+}
+
+/* 返回有效后缀；未配置（空串）或存值非法时用蓝牙 MAC 派生，作为默认名。 */
+static const char *ble_name_suffix_or_default(void)
+{
+    char *suffix = g_service_param_extra.ble_name;
+    size_t stored = strnlen(suffix, sizeof(g_service_param_extra.ble_name)) + 1;
+    if(ble_name_suffix_valid((const uint8_t *)suffix, stored))
+    {
+        return suffix;
+    }
+
+    if(suffix[0] != '\0')
+    {
+        sys_logw(BEL_SERVICE_TAG, "stored name invalid, fallback to MAC");
+    }
+
+    uint8_t mac[6] = {0};
+    esp_read_mac(mac, ESP_MAC_BT);
+    snprintf(suffix, sizeof(g_service_param_extra.ble_name), "%02X%02X%02X%02X%02X%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return suffix;
+}
+
+void service_ble_device_name_init(void)
+{
+    snprintf(m_ble_device_name, sizeof(m_ble_device_name), "%s%s",
+             BLE_NAME_PREFIX, ble_name_suffix_or_default());
+}
+
+const char *service_ble_device_name_get(void)
+{
+    return m_ble_device_name;
+}
+
+uint8_t service_ble_device_name_set(const uint8_t *suffix, size_t payload_len)
+{
+    if(!ble_name_suffix_valid(suffix, payload_len)) return 1;
+
+    memcpy(g_service_param_extra.ble_name, suffix, payload_len);
+    g_service_param_extra.ble_name[payload_len - 1] = '\0'; /* 校验已保证末字节为 NUL */
+    service_param_extra_save();
+
+    snprintf(m_ble_device_name, sizeof(m_ble_device_name), "%s%s",
+             BLE_NAME_PREFIX, g_service_param_extra.ble_name);
+    return 0;
+}
+
+void service_ble_send_resp(uint8_t ch, const uint8_t *data, uint8_t len)
+{
+    uint8_t frame[BLE_RESP_DATA_MAX + 4];
+    uint8_t n = 0;
+
+    if(len > BLE_RESP_DATA_MAX)
+    {
+        len = BLE_RESP_DATA_MAX;
+    }
+
+    frame[n++] = BLE_CMD_HEAD;
+    frame[n++] = ch;
+    frame[n++] = len;
+    if(data != NULL && len > 0)
+    {
+        memcpy(&frame[n], data, len);
+    }
+    n = (uint8_t)(n + len);
+    frame[n] = ble_checksum(frame, n);
+    n++;
+
+    service_ble_msg_gatts_data_send(frame, n, MSG_BLE_CH1_OUT_DATA);
 }
 
 static void ble_cmd_process(ble_cmd_t *cmd)
@@ -932,6 +1054,108 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             resp_buf[8] = ble_checksum(resp_buf, 8);
             service_ble_msg_gatts_data_send(resp_buf, sizeof(resp_buf), MSG_BLE_CH1_OUT_DATA);
             sys_logi(BEL_SERVICE_TAG, "Screen info: panel_id=0x%02x, %d x %d", EPD_PANEL_ID, EPD_WIDTH, EPD_HEIGHT);
+            break;
+        }
+        case BLE_FILM_TRANS_CH_CTRL_LED_MODE : // LED模式设置
+        {
+            if(cmd->len == 1 && cmd->pdata[0] < SERVICE_LED_MODE_NUM)
+            {
+                g_service_param_extra.led_mode = cmd->pdata[0];
+                service_param_extra_save();
+            }
+            uint8_t mode = g_service_param_extra.led_mode;
+            service_ble_send_resp(cmd->ch, &mode, 1);
+            break;
+        }
+        case BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET : // LED模式查询
+        {
+            uint8_t mode = g_service_param_extra.led_mode;
+            service_ble_send_resp(cmd->ch, &mode, 1);
+            break;
+        }
+        case BLE_FILM_TRANS_CH_DEVICE_NAME_GET : // 查询蓝牙完整名
+        case BLE_FILM_TRANS_CH_DEVICE_NAME_SET : // 设置蓝牙名后缀
+        {
+            uint8_t status = 0;
+            if(cmd->ch == BLE_FILM_TRANS_CH_DEVICE_NAME_GET)
+            {
+                status = (cmd->len == 0) ? 0 : 1;
+            }
+            else
+            {
+                status = service_ble_device_name_set(cmd->pdata, cmd->len);
+            }
+
+            uint8_t response[1 + BLE_DEVICE_NAME_MAX_BYTES + 1] = {status};
+            uint8_t response_len = 1;
+            if(status == 0)
+            {
+                const char *name = service_ble_device_name_get();
+                size_t name_len = strlen(name) + 1;
+                memcpy(&response[1], name, name_len);
+                response_len = (uint8_t)(response_len + name_len);
+            }
+            service_ble_send_resp(cmd->ch, response, response_len);
+            break;
+        }
+        case BLE_FILM_TRANS_CH_CAPABILITIES_GET : // 能力协商
+        {
+            if(cmd->len != 0)
+            {
+                break;
+            }
+            /* version(1) + flags(4，大端)。flags 位定义与 Ark 对齐：
+               bit1=WiFi 文件传输，bit6=硬件识别。本固件暂不支持 8bpp / 目录 / 校验 OTA。 */
+            uint8_t caps[5] = {1, 0, 0, 0x00, 0x42};
+            service_ble_send_resp(cmd->ch, caps, sizeof(caps));
+            break;
+        }
+        case BLE_FILM_TRANS_CH_HARDWARE_INFO_GET : // 硬件识别
+        {
+            if(cmd->len != 0)
+            {
+                break;
+            }
+            SysHwInfo_t info;
+            sys_hw_get_info(&info);
+            /* 与 Ark 一致：状态(1)+chip(2)+rev(2)+flash(4)+psram(4)+bus(1)+target+NUL */
+            uint8_t data[14 + 32] = {1};
+            data[1] = (uint8_t)(info.chip_id >> 8);
+            data[2] = (uint8_t)info.chip_id;
+            data[3] = (uint8_t)(info.chip_revision >> 8);
+            data[4] = (uint8_t)info.chip_revision;
+            for(unsigned i = 0; i < 4; ++i)
+            {
+                data[5 + i] = (uint8_t)(info.flash_bytes >> (24 - i * 8));
+                data[9 + i] = (uint8_t)(info.psram_bytes >> (24 - i * 8));
+            }
+            data[13] = info.psram_bus;
+            size_t target_len = strlen(info.target_id);
+            if(target_len > 31)
+            {
+                target_len = 31;   /* 预留结尾 NUL 的 1 字节 */
+            }
+            memcpy(data + 14, info.target_id, target_len);
+            service_ble_send_resp(cmd->ch, data, (uint8_t)(15 + target_len));
+            break;
+        }
+        case BLE_FILM_TRANS_CH_LOG_STREAM_CTRL : // 蓝牙实时日志开关/查询
+        {
+            if(cmd->len == 1 && (cmd->pdata[0] == 0 || cmd->pdata[0] == 1))
+            {
+                service_log_stream_set(cmd->pdata[0]);
+                uint8_t state = service_log_stream_get();
+                service_ble_send_resp(cmd->ch, &state, 1);
+            }
+            else if(cmd->len == 0)
+            {
+                uint8_t state = service_log_stream_get();
+                service_ble_send_resp(cmd->ch, &state, 1);
+            }
+            else
+            {
+                sys_logw(BEL_SERVICE_TAG, "log stream: bad payload (len=%u)", (unsigned)cmd->len);
+            }
             break;
         }
         default :

@@ -64,6 +64,7 @@ extern "C" {
 
 #define SYS_M_NVS_NAMESPACE            "FRAMEFILM_NVS"
 #define SYS_M_NVS_KEY_NAME             "FILMKEY"
+#define SYS_M_NVS_KEY_EXTRA            "FILMEXTRA"     // 附加设置（LED 模式 / 蓝牙名后缀）
 
 // spiffs
 #define BACE_PATH                      "/spiffs"

@@ -105,6 +105,30 @@ extern void hal_led_set_color(uint32_t color);
 extern uint32_t hal_led_get_color(void);
 
 /**
+ * @brief 开始呼吸灯效果（颜色固定，亮度沿升余弦曲线在 min ~ max 之间往复）
+ *
+ * 只做"显示效果"，不做"什么时候该亮什么色"的策略判断（那属于 service 层）。
+ * 重复调用会以新颜色/亮度区间/周期重新开始（相位归零）。
+ *
+ * 平滑度由模块内部的固定抖动节拍（5ms/200Hz）保证，与 period_ms 无关 —— 周期只决定
+ * 快慢，可以放心调长。period_ms 会就近取整到内部可达值（64 档 x 5ms 的整数倍）。
+ *
+ * Max 版无 LED，本函数为空实现。
+ *
+ * @param color          呼吸的颜色（LED_COLOR_xxx）
+ * @param min_brightness 最暗亮度（0~100，0 即呼吸到熄灭）
+ * @param max_brightness 最亮亮度（0~100）
+ * @param period_ms      一个完整呼吸的周期（毫秒）；下限 320ms，实际取最近的可达值
+ */
+extern void hal_led_breath_start(uint32_t color, uint32_t min_brightness,
+                                 uint32_t max_brightness, uint32_t period_ms);
+
+/**
+ * @brief 停止呼吸灯（保持当前亮度，不再往复）
+ */
+extern void hal_led_breath_stop(void);
+
+/**
  * @brief 反初始化LED硬件
  *
  * 此函数用于释放LED硬件资源，将LED设置为关闭状态。

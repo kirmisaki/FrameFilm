@@ -5,6 +5,7 @@
 /*********************************************************************
  * INCLUDES
  */
+#include <stdint.h>
 
 
 /*********************************************************************
@@ -54,6 +55,26 @@ typedef struct
     uint8_t ble_mode;         // BLE模式 0：常开 1：手动打开（休眠按键双击）
 } ServiceBle_Def_t;
 
+/* ---- 附加设置：故意放在独立 NVS 键，不并入 ServiceParam_Def_t ----
+ * 改主结构体布局会触发整体重置，连带清掉 WiFi 配网等既有配置；
+ * 这里只放"新增的、与配网无关"的设置。 */
+#define SERVICE_LED_MODE_ALWAYS    (0)   // 常亮：一直呼吸
+#define SERVICE_LED_MODE_OFF       (1)   // 关闭：不亮
+#define SERVICE_LED_MODE_AUTO      (2)   // 闲置自动熄灭：无操作超时后熄灯
+#define SERVICE_LED_MODE_NUM       (3)
+
+/* 蓝牙名后缀缓冲（不含机型前缀与 "-"）：1..16 字节 UTF-8 + NUL（缓冲 17B） */
+#define SERVICE_BLE_NAME_SUFFIX_MAX                                (16)
+
+#define SERVICE_EXTRA_VER                                          (1)
+
+typedef struct
+{
+    uint8_t ver;                                            // 版本不符则重建默认值
+    uint8_t led_mode;                                       // SERVICE_LED_MODE_*
+    char ble_name[SERVICE_BLE_NAME_SUFFIX_MAX + 1];         // 蓝牙名后缀，空串 = 用 MAC 派生
+} ServiceExtra_Def_t;
+
 #pragma pack(4)
 typedef struct
 {
@@ -79,6 +100,7 @@ typedef struct
  * GLOBAL VARIABLES
  */
 extern ServiceParam_Def_t g_service_param;
+extern ServiceExtra_Def_t g_service_param_extra;
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -92,6 +114,7 @@ extern void service_param_init(void);
 extern void service_param_save(void);
 extern void service_param_reset(void);
 extern void service_param_ensure_device_id(void);
+extern void service_param_extra_save(void);
 
 
 #ifdef __cplusplus

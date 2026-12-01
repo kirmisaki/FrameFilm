@@ -92,6 +92,8 @@
 | 0x29 | CTRL_SLEEPMODE_TIME | 下行 | uint32 (Big-Endian) | 定时唤醒时间 (分钟) |
 | 0x2A | CTRL_SLEEPMODE_TIME_GET | 上行 | uint32 (Big-Endian) | 查询定时唤醒时间 |
 | 0x2B | CTRL_SDRESET | 下行 | 无 | SD卡格式化 (`v0.2`新增) |
+| 0x2C | CTRL_LED_MODE | 下行 | uint8 | LED 模式设置（0=常亮呼吸 1=关闭 2=自动熄灭），回同通道当前模式；经典固件新增 |
+| 0x2D | CTRL_LED_MODE_GET | 上行 | uint8 | 查询 LED 模式（0/1/2）；经典固件新增 |
 
 ### 3.4 WiFi 网络配置通道 (0x30 - 0x3B) `v0.2`新增
 
@@ -295,7 +297,7 @@
 | 0x54 | DEVICE_NAME_GET | 空 | status(1) + 已配置完整名称 UTF-8 + NUL |
 | 0x55 | DEVICE_NAME_SET | 名称后缀 UTF-8 + NUL | status(1) + 已配置完整名称 UTF-8 + NUL |
 
-仅 Ark 实现；详情见 §4.13。
+Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前缀为 `FRAMEFILM` / `FRAMEFILMPRO` / `FRAMEFILMMAX`，后缀同样为 1..16 字节 UTF-8。
 
 ### 3.14 Ark WiFi OTA 通道（0x56~0x58）
 
@@ -309,7 +311,7 @@
 
 ### 3.15 Ark 能力查询通道（0x59）
 
-仅 `frame_film_ark` 支持，文件格式与兼容规则见 [§4.15](#415-ark-能力查询0x59与彩色通行证)。
+`frame_film_ark` 与经典固件 `frame_film` 均支持；文件格式与兼容规则见 [§4.15](#415-ark-能力查询0x59与彩色通行证)。经典固件当前只置 **bit1（WiFi 文件传输）** 与 **bit6（硬件身份）**，其余位为 0。
 
 | 通道 | 名称 | 请求 | 响应 |
 |---|---|---|---|
@@ -337,6 +339,8 @@
 |---|---|---|---|
 | 0x5D | HARDWARE_INFO_GET | 空 | schema(u8=1)、chipId(u16 BE)、chipRevision(u16 BE)、physicalFlashBytes(u32 BE)、psramBytes(u32 BE)、psramBus(u8)、targetId(ASCII NUL) |
 
+经典固件 `frame_film` 也实现该命令；`targetId` 为 `std-n16r8` / `pro-n4r2` / `pro-n16r8` / `max-n16r8`（依据编译期机型与运行时探测的内存组合）。
+
 ### 3.19 NFC 卡包通道（0x63 ~ 0x69，仅 n16r8）
 
 仅 `frame_film_ark` 的 **n16r8** 变体（`CONFIG_ARK_HAS_NFC`）实现，卡库保存在 SD 卡（`wallet.bin`，封面 `cover_<id>.bin`）。n4r2 不处理 NFC 操作，经典固件不实现该功能。字段与状态码见 [§4.20](#420-nfc-卡包0x63-0x69仅-n16r8)。
@@ -355,7 +359,7 @@
 
 ### 3.20 Ark 实时日志通道（0x5E / 0x5F）
 
-仅 `frame_film_ark` 实现。0x5E 为开关/查询，0x5F 为设备单向推送的日志流（沿用 CH1 notify，与命令回包同一个特征值，靠通道号区分）。详见 [§4.21](#421-ark-实时日志0x5e--0x5f)。
+`frame_film_ark` 与经典固件 `frame_film` 均实现。0x5E 为开关/查询，0x5F 为设备单向推送的日志流（沿用 CH1 notify，与命令回包同一个特征值，靠通道号区分）。详见 [§4.21](#421-ark-实时日志0x5e--0x5f)。
 
 | 通道 | 名称 | 请求 DATA | 同通道响应 DATA |
 |---|---|---|---|
@@ -1962,6 +1966,7 @@ int parse_response(uint8_t* in_buf, int in_len, uint8_t* out_ch, uint8_t* out_da
 |------|------|------|
 | 1.22 | 2026-11-12 | Ark 截图手势由双击上键改为双击返回键（仅 n16r8），上键恢复普通单击；关闭截图开关时返回键不认双击 |
 | 1.21 | 2026-11-12 | Ark 截图开关关闭时同时关闭上键双击识别并恢复 50ms 单击结算窗口，上键不再为双击延迟 |
+| 1.21 | 2026-12-01 | 经典固件 `frame_film` 移植：新增 LED 模式 0x2C/0x2D；支持设备名 0x54/0x55、能力查询 0x59（仅 bit1/bit6）、硬件识别 0x5D、实时日志 0x5E/0x5F |
 | 1.20 | 2026-11-12 | Ark 新增 0x4F 动图按名播放、0x60 按目录/文件名删除、0x61 分块读取；0x5B 目录扩展 3（截图）；0x59 新增 bit8（文件管理）/ bit9（上键双击截图）；截图保存到 `/sdcard/screenshot` |
 | 1.19 | 2026-11-07 | NFC 卡包通道由 0x5C~0x62 迁移到 0x63~0x69；0x5C/0x5D 恢复为 SoftAP 准备/硬件身份单一语义，不再按 payload 长度判别；Web 客户端同步 |
 | 1.18 | 2026-10-29 | Ark 新增 SoftAP 直传准备命令 0x5C 与 0x59 bit4；记录 Android 10+ 新拓扑、BLE 暂停/恢复确认及旧 P2P 兼容边界；两轮传图与恢复已验收，中途取消重试、OTA 和通行证仍待实机验收 |

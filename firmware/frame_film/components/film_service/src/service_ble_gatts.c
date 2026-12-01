@@ -50,6 +50,8 @@
 
 #include "sys_log.h"
 #include "service_ble_gatts.h"
+#include "service_ble.h"
+#include "service_log.h"
 
 /*********************************************************************
  * MACROS
@@ -188,7 +190,8 @@ static const esp_gatts_attr_db_t m_service_gatt_db[DEV_M_IDX_NB] =
 
 };
 
-static const esp_gatts_attr_db_t dev_info_gatt_db[DEV_IDX_NB] =
+/* 非 const：设备名是运行期可配置的，REG_EVT 时要改写 IDX_CHAR_VAL_1 的值/长度 */
+static esp_gatts_attr_db_t dev_info_gatt_db[DEV_IDX_NB] =
 {
     // Service Declaration
     [IDX_SVC_DEV]     =
@@ -210,7 +213,7 @@ static const esp_gatts_attr_db_t dev_info_gatt_db[DEV_IDX_NB] =
     [IDX_CHAR_VAL_1] =
     {   {ESP_GATT_AUTO_RSP}, {
             ESP_UUID_LEN_16, (uint8_t *) &DEVICE_NAME_CHAR_UUID, ESP_GATT_PERM_READ,
-            GATTS_CHAR_VAL_LEN_MAX, sizeof(SYS_DEVICE_NAME), (uint8_t *)SYS_DEVICE_NAME
+            GATTS_CHAR_VAL_LEN_MAX, 0, NULL   /* REG_EVT 时填入运行期设备名 */
         }
     },
 
@@ -328,6 +331,8 @@ static uint8_t ble_gatt_mode = BLE_GATT_MODE_S;
 static uint8_t ble_gatts_init = BLE_GATTS_UNINIT;
 static uint8_t ble_gatts_connect = BLE_GATTS_DISCONNECT;
 static uint8_t sys_ble_mac[6] = {0};
+/* 本次蓝牙初始化实际生效的设备名（改名在下次初始化才反映到广播） */
+static char m_active_name[BLE_DEVICE_NAME_MAX_BYTES + 1];
 
 #ifdef CONFIG_SET_RAW_ADV_DATA
 static uint8_t raw_adv_data[] =
@@ -527,7 +532,7 @@ static void gatts_profile_a_event_handler(esp_gatts_cb_event_t event, esp_gatt_i
     case ESP_GATTS_REG_EVT:
         sys_logi(GATTS_TAG, "REGISTER_APP_EVT, status %d, app_id %d", param->reg.status, param->reg.app_id);
 
-        esp_err_t set_dev_name_ret = esp_ble_gap_set_device_name(SYS_DEVICE_NAME);
+        esp_err_t set_dev_name_ret = esp_ble_gap_set_device_name(m_active_name);
         if (set_dev_name_ret)
         {
             sys_loge(GATTS_TAG, "set device name failed, error code = %x", set_dev_name_ret);
@@ -695,6 +700,8 @@ static void gatts_profile_a_event_handler(esp_gatts_cb_event_t event, esp_gatt_i
         {
             ble_gatts_connect = BLE_GATTS_DISCONNECT;
             ble_gatts_notify_mask = 0x00;
+            /* 终端日志绑定当前连接：断开即关闭并卸载日志钩子，避免无人订阅时白跑 */
+            service_log_stream_set(0);
             sys_logi(GATTS_TAG, "ESP_GATTS_DISCONNECT_EVT, disconnect reason 0x%x", param->disconnect.reason);
             esp_ble_gap_start_advertising(&adv_params);
         }
@@ -742,6 +749,8 @@ static void gatts_profile_b_event_handler(esp_gatts_cb_event_t event, esp_gatt_i
     {
     case ESP_GATTS_REG_EVT:
         sys_logi(GATTS_TAG, "REGISTER_APP_EVT, status %d, app_id %d", param->reg.status, param->reg.app_id);
+        dev_info_gatt_db[IDX_CHAR_VAL_1].att_desc.length = strlen(m_active_name);
+        dev_info_gatt_db[IDX_CHAR_VAL_1].att_desc.value = (uint8_t *)m_active_name;
         esp_err_t create_attr_ret = esp_ble_gatts_create_attr_tab(dev_info_gatt_db, gatts_if, DEV_IDX_NB, PROFILE_B_APP_ID);
         if (create_attr_ret)
         {
@@ -887,6 +896,9 @@ void service_ble_gatt_server_init(void)
     ble_gatts_init = BLE_GATTS_UNINIT;
     ble_gatts_connect = BLE_GATTS_DISCONNECT;
     ble_gatts_notify_mask = 0x00;
+
+    service_ble_device_name_init();
+    strcpy(m_active_name, service_ble_device_name_get());
 
     esp_read_mac((uint8_t *)sys_ble_mac, ESP_MAC_BT);
     sys_logi(GATTS_TAG, "ble mac:%02x %02x %02x %02x %02x %02x", sys_ble_mac[0], sys_ble_mac[1],   
@@ -1053,6 +1065,9 @@ void service_ble_gatt_server_reinit(void)
     ble_gatts_init = BLE_GATTS_UNINIT;
     ble_gatts_connect = BLE_GATTS_DISCONNECT;
     ble_gatts_notify_mask = 0x00;
+
+    service_ble_device_name_init();
+    strcpy(m_active_name, service_ble_device_name_get());
 
     //gatts 初始化
     p_ret = 0;

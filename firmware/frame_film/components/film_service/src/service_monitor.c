@@ -56,8 +56,12 @@
 
 // LED管理参数
 #define MONITOR_LED_UPDATE_INTERVAL_MS           (500)    // LED状态更新间隔 500ms
-#define MONITOR_LED_BLINK_ON_TICKS               (1)      // LED闪烁点亮tick数 (1 * 500ms = 500ms亮)
-#define MONITOR_LED_BLINK_OFF_TICKS              (3)      // LED闪烁熄灭tick数 (3 * 500ms = 1500ms灭)
+#define MONITOR_LED_BREATH_MIN                   (1)      // 呼吸最暗亮度（%）
+#define MONITOR_LED_BREATH_MAX                   (10)     // 呼吸最亮亮度（%）
+#define MONITOR_LED_BREATH_PERIOD_MS             (3000)   // 一个完整呼吸周期
+// "自动"模式（SERVICE_LED_MODE_AUTO）：这么久没有操作就熄灭
+#define MONITOR_LED_AUTO_OFF_SEC                 (20)
+#define MONITOR_LED_AUTO_OFF_TICKS               (MONITOR_LED_AUTO_OFF_SEC * 1000 / MONITOR_LED_UPDATE_INTERVAL_MS)
 // 电池管理参数     
 #define MONITOR_BAT_CHECK_INTERVAL_MS            (30000)  // 电池检测间隔 30s
 #define MONITOR_BAT_LOW_THRESHOLD                (10)     // 低电量阈值 10%
@@ -89,11 +93,15 @@ typedef struct
 {
     uint8_t ble_connected;
     uint8_t bat_level;
-    uint8_t led_state;
     uint32_t sleep_counter;
     uint8_t last_encoder_state;
     uint32_t tick_counter;
     uint32_t wakeup_ticks;
+    /* LED 状态 */
+    uint8_t led_conn_last;       // 上次连接状态（变化即视为一次操作）
+    uint32_t led_idle_ticks;     // 无操作计数（LED 更新节拍）
+    uint8_t led_breath_on;       // 当前是否在呼吸
+    uint32_t led_breath_color;   // 当前呼吸颜色（变化时重启呼吸）
 } monitor_state_t;
 
 /*********************************************************************
@@ -136,7 +144,6 @@ void service_monitor_init(void)
 {
     memset(&m_monitor_state, 0, sizeof(monitor_state_t));
     m_monitor_state.bat_level = 100;
-    m_monitor_state.led_state = 0;
     m_monitor_state.tick_counter = 0;
 
     esp_sleep_wakeup_cause_t wakeup_reason = esp_sleep_get_wakeup_cause();
@@ -246,9 +253,22 @@ static void monitor_timer_callback(TimerHandle_t xTimer)
 static void monitor_led_manage_event(void)
 {
     uint32_t led_color;
-    uint32_t blink_cycle = MONITOR_LED_BLINK_ON_TICKS + MONITOR_LED_BLINK_OFF_TICKS;
+    uint8_t want_on;
+    uint8_t mode = g_service_param_extra.led_mode;
 
     m_monitor_state.ble_connected = service_ble_gatts_get_connect();
+
+    /* 连接状态变化也算一次"操作"：插上手机时灯要立刻亮起来报状态 */
+    if(m_monitor_state.ble_connected != m_monitor_state.led_conn_last)
+    {
+        m_monitor_state.led_conn_last = m_monitor_state.ble_connected;
+        m_monitor_state.led_idle_ticks = 0;
+    }
+
+    if(m_monitor_state.led_idle_ticks < 0xFFFFFFFFu)
+    {
+        m_monitor_state.led_idle_ticks++;
+    }
 
     if(m_monitor_state.bat_level < MONITOR_BAT_LOW_THRESHOLD)
     {
@@ -263,16 +283,39 @@ static void monitor_led_manage_event(void)
         led_color = LED_COLOR_WHITE;
     }
 
-    // 闪烁控制: led_state作为周期计数器
-    m_monitor_state.led_state = (m_monitor_state.led_state + 1) % blink_cycle;
-    if(m_monitor_state.led_state < MONITOR_LED_BLINK_ON_TICKS)
+    switch(mode)
     {
-        hal_led_set_color(led_color);
-        hal_led_set_brightness(5);
+    case SERVICE_LED_MODE_OFF:
+        want_on = 0;
+        break;
+    case SERVICE_LED_MODE_AUTO:
+        want_on = (m_monitor_state.led_idle_ticks < MONITOR_LED_AUTO_OFF_TICKS) ? 1 : 0;
+        break;
+    case SERVICE_LED_MODE_ALWAYS:
+    default:
+        want_on = 1;
+        break;
     }
-    else
+
+    if(!want_on)
     {
+        if(m_monitor_state.led_breath_on)
+        {
+            hal_led_breath_stop();
+            m_monitor_state.led_breath_on = 0;
+        }
+        m_monitor_state.led_breath_color = 0;
         hal_led_set_color(LED_COLOR_BLACK);
+        return;
+    }
+
+    /* 颜色变化或从熄灭恢复时才重启呼吸，避免每 500ms 重置相位 */
+    if(!m_monitor_state.led_breath_on || led_color != m_monitor_state.led_breath_color)
+    {
+        hal_led_breath_start(led_color, MONITOR_LED_BREATH_MIN,
+                             MONITOR_LED_BREATH_MAX, MONITOR_LED_BREATH_PERIOD_MS);
+        m_monitor_state.led_breath_on = 1;
+        m_monitor_state.led_breath_color = led_color;
     }
 }
 
@@ -336,4 +379,5 @@ static void monitor_enter_low_power(void)
 static void monitor_encoder_activity_cb(void)
 {
     m_monitor_state.sleep_counter = 0;
+    m_monitor_state.led_idle_ticks = 0;
 }
