@@ -8,6 +8,79 @@ const createDefaults = require('../../../../utils/create-defaults');
 
 const VERSION = '1.1.0';
 
+const SLEEP_TIMEOUT_OPTIONS = [
+  { label: '30秒', value: '30' },
+  { label: '1分钟', value: '60' },
+  { label: '2分钟', value: '120' },
+  { label: '5分钟', value: '300' },
+  { label: '10分钟', value: '600' },
+  { label: '30分钟', value: '1800' }
+];
+const LED_MODE_OPTIONS = [
+  { label: '常亮呼吸', value: '0' },
+  { label: '关闭', value: '1' },
+  { label: '自动熄灭', value: '2' }
+];
+const LANGUAGE_OPTIONS = [
+  { label: '简体中文', value: '0' },
+  { label: 'English', value: '1' }
+];
+const BOOT_PAGE_OPTIONS = [
+  { label: '显示开机画面', value: '0' },
+  { label: '跳过', value: '1' }
+];
+const START_APP_OPTIONS = [
+  { label: '主菜单', value: '0' },
+  { label: '上次应用', value: '1' },
+  { label: '图片', value: '2' },
+  { label: '模板', value: '3' },
+  { label: '时钟', value: '4' },
+  { label: '动图', value: '5' },
+  { label: '系统设置', value: '6' },
+  { label: '通行证', value: '7' },
+  { label: '卡包', value: '8' },
+  { label: '宠物', value: '9' }
+];
+const CAP_LABELS = [
+  [0, '8bpp 彩色'], [1, 'WiFi 传图'], [2, '目录清单'], [3, '原子打开'],
+  [4, 'SoftAP'], [5, 'ABC9'], [6, '硬件识别'], [7, 'NFC'],
+  [8, '文件管理'], [9, '截图'], [10, '全屏通行证'], [12, '校验 OTA']
+];
+
+function formatMB(bytes) {
+  if (!bytes) return '未知';
+  const mb = bytes / (1024 * 1024);
+  return (mb % 1 === 0 ? mb.toFixed(0) : mb.toFixed(1)) + ' MB';
+}
+
+function describeCaps(flags) {
+  if (!flags) return '基础';
+  const names = [];
+  CAP_LABELS.forEach(function (item) {
+    if (flags & (1 << item[0])) names.push(item[1]);
+  });
+  return names.length ? names.join(' / ') : '基础';
+}
+
+function utf8Length(text) {
+  const str = String(text || '');
+  let bytes = 0;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xD800 && code <= 0xDBFF && i + 1 < str.length) {
+      bytes += 4;
+      i += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 Component({
   options: {
     styleIsolation: 'apply-shared'
@@ -18,6 +91,46 @@ Component({
     autoWake: 0,
     wakeMinutes: 60,
     wakeLabel: '1小时',
+
+    isArk: false,
+    isDock: false,
+    hasLed: true,
+    settingsSupported: false,
+    sleepTimeoutValue: '60',
+    sleepTimeoutOptions: SLEEP_TIMEOUT_OPTIONS,
+    ledModeValue: '0',
+    ledModeOptions: LED_MODE_OPTIONS,
+    ledBrightness: 10,
+    languageValue: '0',
+    languageOptions: LANGUAGE_OPTIONS,
+    bootPageValue: '0',
+    bootPageOptions: BOOT_PAGE_OPTIONS,
+    startAppValue: '0',
+    startAppOptions: START_APP_OPTIONS,
+    screenshot: 0,
+    screenshotSupported: false,
+    nfc: 0,
+    nfcSupported: false,
+    btEnable: 1,
+
+    deviceName: '',
+    deviceNameSuffix: '',
+    nameSuffixMax: 16,
+    deviceNameSupported: false,
+    nameInput: '',
+    nameBytes: 0,
+    nameSaving: false,
+    fwText: '',
+    fwElfShort: '',
+    otaMaxText: '',
+    capsText: '',
+    hwTarget: '',
+    hwChipText: '',
+    hwFlashText: '',
+    hwPsramText: '',
+    hasBuildInfo: false,
+    hasCaps: false,
+    hasHardwareInfo: false,
 
     fileList: [],
     selectedCount: 0,
@@ -58,6 +171,19 @@ Component({
     _sync: function (state) {
       const wifi = state.wifiEnable || 0;
       const mode = (!wifi && state.photoMode === 2) ? 1 : (state.photoMode || 0);
+      const upper = String(state.name || '').toUpperCase();
+      const sleepSec = state.sleepTimeoutSec || 60;
+      const ledBrightness = state.ledBrightness === undefined ? 10 : state.ledBrightness;
+      const fwElf = state.fwElfSha || '';
+      const fwText = [state.fwVersion, state.fwProject].filter(Boolean).join(' · ');
+      const hwChipText = state.hardwareInfoSupported
+        ? '0x' + Number(state.hwChipId || 0).toString(16).toUpperCase() +
+          ' rev ' + Number(state.hwChipRev || 0)
+        : '';
+      const busName = state.hwPsramBus === 2 ? 'Octal' : (state.hwPsramBus === 1 ? 'Quad' : '');
+      const hwPsramText = state.hwPsram
+        ? formatMB(state.hwPsram) + (busName ? ' · ' + busName : '')
+        : '';
       this.setData({
         connected: state.connected,
         sleepOnOff: state.sleepOnOff,
@@ -65,7 +191,37 @@ Component({
         wakeMinutes: state.wakeMinutes,
         wakeLabel: U.formatDuration(state.wakeMinutes || 60),
         photoMode: mode,
-        wifiEnable: wifi
+        wifiEnable: wifi,
+        isArk: state.model === 'FRAMEFILMARK',
+        isDock: state.model === 'FRAMEFILMDOCK',
+        hasLed: upper.indexOf('MAX') === -1 && upper.indexOf('BLUINK') === -1,
+        settingsSupported: !!state.settingsSupported,
+        sleepTimeoutValue: String(sleepSec),
+        ledModeValue: String(state.ledMode || 0),
+        ledBrightness: ledBrightness,
+        languageValue: String(state.language || 0),
+        bootPageValue: String(state.bootPage || 0),
+        startAppValue: String(state.startApp || 0),
+        screenshot: state.screenshot || 0,
+        screenshotSupported: !!state.screenshotSupported,
+        nfc: state.nfc || 0,
+        nfcSupported: !!state.nfcSupported,
+        btEnable: state.btEnable === undefined ? 1 : state.btEnable,
+        deviceName: state.deviceName || '',
+        deviceNameSuffix: state.deviceNameSuffix || '',
+        nameSuffixMax: state.nameSuffixMax || 16,
+        deviceNameSupported: !!state.deviceNameSupported,
+        fwText: fwText,
+        fwElfShort: fwElf ? fwElf.slice(0, 16) + '…' : '',
+        otaMaxText: state.otaMax ? formatMB(state.otaMax) : '',
+        capsText: describeCaps(state.capsFlags),
+        hwTarget: state.hwTarget || '',
+        hwChipText: hwChipText,
+        hwFlashText: state.hwFlash ? formatMB(state.hwFlash) : '',
+        hwPsramText: hwPsramText,
+        hasBuildInfo: !!state.buildInfoSupported,
+        hasCaps: !!state.capsSupported,
+        hasHardwareInfo: !!state.hardwareInfoSupported
       });
       this._syncFiles(state);
     },
@@ -226,6 +382,162 @@ Component({
         store.patch({ wakeMinutes: previous });
         toast.show('设置失败', 'error');
       });
+    },
+
+    _sendSetting: function (tag, value, wide) {
+      const bytes = wide
+        ? [tag, 2, (value >> 8) & 0xFF, value & 0xFF]
+        : [tag, 1, value & 0xFF];
+      return ble.send(U.BLE_FILM_TRANS_CH_CTRL_SETTINGS, new Uint8Array(bytes));
+    },
+
+    onRefreshSettings: function () {
+      if (!this._requireConnected()) return;
+      ble.send(U.BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET).then(function () {
+        toast.show('正在读取设置', 'ok');
+      }).catch(function () {
+        toast.show('读取失败', 'error');
+      });
+    },
+
+    onSleepTimeoutChange: function (e) {
+      if (!this._requireConnected()) return;
+      const seconds = Number(e.detail.value);
+      if (!seconds) return;
+      const previous = this.data.sleepTimeoutValue;
+      this.setData({ sleepTimeoutValue: String(seconds) });
+      store.patch({ sleepTimeoutSec: seconds });
+      this._sendSetting(U.BLE_SETTINGS_TAG_SLEEP_TIMEOUT, seconds, true).catch(function () {
+        this.setData({ sleepTimeoutValue: previous });
+        toast.show('设置失败', 'error');
+      }.bind(this));
+    },
+
+    onLedModeChange: function (e) {
+      if (!this._requireConnected()) return;
+      const mode = Number(e.detail.value);
+      const previous = this.data.ledModeValue;
+      this.setData({ ledModeValue: String(mode) });
+      store.patch({ ledMode: mode });
+      ble.send(U.BLE_FILM_TRANS_CH_CTRL_LED_MODE, mode).catch(function () {
+        this.setData({ ledModeValue: previous });
+        toast.show('设置失败', 'error');
+      }.bind(this));
+    },
+
+    onLedBrightnessChange: function (e) {
+      if (!this._requireConnected()) return;
+      const value = Math.max(1, Math.min(100, Math.round(e.detail.value)));
+      const previous = this.data.ledBrightness;
+      this.setData({ ledBrightness: value });
+      store.patch({ ledBrightness: value });
+      this._sendSetting(U.BLE_SETTINGS_TAG_LED_BRIGHTNESS, value, false).catch(function () {
+        this.setData({ ledBrightness: previous });
+        toast.show('设置失败', 'error');
+      }.bind(this));
+    },
+
+    onLanguageChange: function (e) {
+      if (!this._requireConnected()) return;
+      const value = Number(e.detail.value);
+      this.setData({ languageValue: String(value) });
+      this._sendSetting(U.BLE_SETTINGS_TAG_LANGUAGE, value, false).catch(function () {
+        toast.show('设置失败', 'error');
+      });
+    },
+
+    onBootPageChange: function (e) {
+      if (!this._requireConnected()) return;
+      const value = Number(e.detail.value);
+      this.setData({ bootPageValue: String(value) });
+      this._sendSetting(U.BLE_SETTINGS_TAG_BOOT_PAGE, value, false).catch(function () {
+        toast.show('设置失败', 'error');
+      });
+    },
+
+    onStartAppChange: function (e) {
+      if (!this._requireConnected()) return;
+      const value = Number(e.detail.value);
+      this.setData({ startAppValue: String(value) });
+      this._sendSetting(U.BLE_SETTINGS_TAG_START_APP, value, false).catch(function () {
+        toast.show('设置失败', 'error');
+      });
+    },
+
+    onScreenshotToggle: function () {
+      if (!this._requireConnected()) return;
+      const next = this.data.screenshot ? 0 : 1;
+      this.setData({ screenshot: next });
+      this._sendSetting(U.BLE_SETTINGS_TAG_SCREENSHOT, next, false).catch(function () {
+        this.setData({ screenshot: next ? 0 : 1 });
+        toast.show('设置失败', 'error');
+      }.bind(this));
+    },
+
+    onNfcToggle: function () {
+      if (!this._requireConnected()) return;
+      const next = this.data.nfc ? 0 : 1;
+      this.setData({ nfc: next });
+      this._sendSetting(U.BLE_SETTINGS_TAG_NFC, next, false).catch(function () {
+        this.setData({ nfc: next ? 0 : 1 });
+        toast.show('设置失败', 'error');
+      }.bind(this));
+    },
+
+    onBtToggle: function () {
+      if (!this._requireConnected()) return;
+      const next = this.data.btEnable ? 0 : 1;
+      if (!next) {
+        wx.showModal({
+          title: '关闭蓝牙',
+          content: '关闭后会立即断开连接，且无法再从小程序重新开启。确定关闭？',
+          confirmText: '关闭',
+          confirmColor: '#B3261E',
+          success: function (res) {
+            if (!res.confirm) return;
+            this.setData({ btEnable: 0 });
+            this._sendSetting(U.BLE_SETTINGS_TAG_BT, 0, false).catch(function () {});
+          }.bind(this)
+        });
+        return;
+      }
+      this.setData({ btEnable: 1 });
+      this._sendSetting(U.BLE_SETTINGS_TAG_BT, 1, false).catch(function () {
+        this.setData({ btEnable: 0 });
+        toast.show('设置失败', 'error');
+      }.bind(this));
+    },
+
+    onNameInput: function (e) {
+      const value = e.detail.value || '';
+      this.setData({ nameInput: value, nameBytes: utf8Length(value) });
+    },
+
+    onSaveDeviceName: function () {
+      if (!this._requireConnected()) return;
+      const value = String(this.data.nameInput || '').trim();
+      const bytes = utf8Length(value);
+      if (!value) {
+        toast.show('请输入名称后缀', 'warn');
+        return;
+      }
+      if (bytes > this.data.nameSuffixMax) {
+        toast.show('后缀最多 ' + this.data.nameSuffixMax + ' 字节', 'warn');
+        return;
+      }
+      this.setData({ nameSaving: true });
+      ble.setDeviceName(value).then(function (name) {
+        this.setData({
+          nameInput: '',
+          nameBytes: 0,
+          nameSaving: false,
+          deviceName: name || this.data.deviceName
+        });
+        toast.show('名称已保存，重启设备后生效', 'ok');
+      }.bind(this)).catch(function (err) {
+        this.setData({ nameSaving: false });
+        toast.show((err && err.message) || '保存失败', 'error');
+      }.bind(this));
     },
 
     onSdReset: function () {

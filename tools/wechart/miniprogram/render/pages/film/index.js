@@ -458,19 +458,6 @@ Page({
     }.bind(this));
   },
 
-  onExport: function () {
-    if (!this._fileData) {
-      toast.show('请先选择图片', 'warn');
-      return;
-    }
-    const fileName = ble.normalizeFileName(this.data.fileName);
-    media.shareFilm(this._fileData, fileName).then(function () {
-      toast.show('已导出', 'ok');
-    }).catch(function (err) {
-      toast.show((err && err.message) || '导出失败', 'error');
-    });
-  },
-
   onBack: function () {
     if (!this.data.transferring) {
       wx.navigateBack();

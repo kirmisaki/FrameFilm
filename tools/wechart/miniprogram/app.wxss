@@ -122,6 +122,8 @@ button::after {
 .card__title {
   font-size: 17px;
   font-weight: 800;
+  flex: none;
+  white-space: nowrap;
 }
 
 .card__hint {
@@ -234,8 +236,10 @@ button::after {
   box-shadow: none;
 }
 
-.btn--sm {
+button.btn--sm {
   min-height: 36px;
+  width: auto;
+  flex: none;
   padding: 0 12px;
   font-size: 13px;
   border-width: 2px;
@@ -613,6 +617,7 @@ button::after {
 }
 
 .switch {
+  box-sizing: border-box;
   width: 58px;
   height: 32px;
   border: var(--line) solid var(--ink);
@@ -629,14 +634,15 @@ button::after {
 
 .switch::after {
   content: '';
+  box-sizing: border-box;
   position: absolute;
-  left: 2px;
-  top: 2px;
-  width: 22px;
-  height: 22px;
+  left: 1px;
+  top: 1px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--paper);
-  border: 2.5px solid var(--ink);
+  border: 3px solid var(--ink);
   transition: transform .2s cubic-bezier(.2, 1.4, .4, 1);
 }
 

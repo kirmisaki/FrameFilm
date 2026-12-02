@@ -3,6 +3,11 @@ button.btn {
   padding: 0 8px;
 }
 
+.device-manage-row > .btn {
+  padding: 0 4px;
+  font-size: 12px;
+}
+
 .film-file-selection {
   display: flex;
   align-items: center;

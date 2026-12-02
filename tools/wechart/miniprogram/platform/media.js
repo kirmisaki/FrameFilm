@@ -97,37 +97,4 @@ function readFile(path) {
   });
 }
 
-function writeFilmFile(fileData, fileName) {
-  return new Promise(function (resolve, reject) {
-    const path = wx.env.USER_DATA_PATH + '/' + fileName;
-    const fs = wx.getFileSystemManager();
-    const buffer = fileData.buffer.slice(fileData.byteOffset, fileData.byteOffset + fileData.byteLength);
-    fs.writeFile({
-      filePath: path,
-      data: buffer,
-      success: function () {
-        resolve(path);
-      },
-      fail: reject
-    });
-  });
-}
-
-function shareFilm(fileData, fileName) {
-  return writeFilmFile(fileData, fileName).then(function (path) {
-    return new Promise(function (resolve, reject) {
-      if (typeof wx.shareFileMessage === 'function') {
-        wx.shareFileMessage({
-          filePath: path,
-          fileName: fileName,
-          success: resolve,
-          fail: reject
-        });
-      } else {
-        reject(new Error('当前微信版本不支持分享文件'));
-      }
-    });
-  });
-}
-
-module.exports = { chooseImages, chooseFirmware, readFile, writeFilmFile, shareFilm };
+module.exports = { chooseImages, chooseFirmware, readFile };

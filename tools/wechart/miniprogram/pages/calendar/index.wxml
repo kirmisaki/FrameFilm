@@ -38,7 +38,6 @@
       <view class="card__title">输出</view>
     </view>
     <view class="btn-row">
-      <button class="btn" bindtap="onExport">导出 .film</button>
       <button class="btn btn--primary" bindtap="onUpload" disabled="{{transferring}}">
         {{transferring ? '上传中…' : '发送到设备'}}
       </button>

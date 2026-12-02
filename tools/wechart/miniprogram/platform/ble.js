@@ -89,6 +89,141 @@ function decodeUtf8(bytes) {
   return out;
 }
 
+function readU32BE(data, offset) {
+  return (((data[offset] << 24) | (data[offset + 1] << 16) |
+    (data[offset + 2] << 8) | data[offset + 3]) >>> 0);
+}
+
+function bytesToHex(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+  }
+  return out;
+}
+
+function utf8Encode(text) {
+  const bytes = [];
+  const str = String(text || '');
+  for (let i = 0; i < str.length; i++) {
+    let code = str.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < str.length) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xDC00 && next <= 0xDFFF) {
+        code = 0x10000 + ((code - 0xD800) << 10) + (next - 0xDC00);
+        i += 1;
+      }
+    }
+    if (code < 0x80) {
+      bytes.push(code);
+    } else if (code < 0x800) {
+      bytes.push(0xC0 | (code >> 6), 0x80 | (code & 0x3F));
+    } else if (code < 0x10000) {
+      bytes.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+    } else {
+      bytes.push(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 0x3F),
+        0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+function splitDeviceName(full) {
+  const name = String(full || '');
+  const dash = name.indexOf('-');
+  if (dash < 0) {
+    return { prefix: name ? name + '-' : '', suffix: name };
+  }
+  return { prefix: name.slice(0, dash + 1), suffix: name.slice(dash + 1) };
+}
+
+function nameSuffixLimit(prefix) {
+  return Math.min(16, Math.max(1, 29 - String(prefix || '').length));
+}
+
+function applyDeviceName(full, supported) {
+  const parts = splitDeviceName(full);
+  store.patch({
+    deviceName: full || '',
+    deviceNamePrefix: parts.prefix,
+    deviceNameSuffix: parts.suffix,
+    nameSuffixMax: nameSuffixLimit(parts.prefix),
+    deviceNameSupported: !!supported
+  });
+}
+
+function parseNamePayload(data, len) {
+  if (len < 1) return { ok: false, message: '设备名称回包为空' };
+  const status = data[3];
+  if (status === 1) return { ok: false, message: '名称参数无效' };
+  if (status === 2) return { ok: false, message: '设备保存失败' };
+  if (status !== 0) return { ok: false, message: '未知状态 ' + status };
+  return { ok: true, name: decodeUtf8(data.subarray(4, 3 + len)) };
+}
+
+function parseBuildInfo(data, len) {
+  if (len < 37 || data[3] !== 1) return null;
+  const otaMax = readU32BE(data, 4);
+  const elfSha = bytesToHex(data.subarray(8, 40));
+  let off = 40;
+  let version = '';
+  while (off < 3 + len && data[off] !== 0) {
+    version += String.fromCharCode(data[off]);
+    off += 1;
+  }
+  off += 1;
+  let project = '';
+  while (off < 3 + len && data[off] !== 0) {
+    project += String.fromCharCode(data[off]);
+    off += 1;
+  }
+  return { otaMax: otaMax, elfSha: elfSha, version: version, project: project };
+}
+
+function parseHardwareInfo(data, len) {
+  if (len < 14 || data[3] !== 1) return null;
+  return {
+    chipId: (data[4] << 8) | data[5],
+    chipRev: (data[6] << 8) | data[7],
+    flash: readU32BE(data, 8),
+    psram: readU32BE(data, 12),
+    psramBus: data[16],
+    target: decodeUtf8(data.subarray(17, 3 + len))
+  };
+}
+
+let nameRequest = null;
+
+function finishNameRequest(error, name) {
+  if (!nameRequest) return;
+  const pending = nameRequest;
+  nameRequest = null;
+  clearTimeout(pending.timer);
+  if (error) pending.reject(error);
+  else pending.resolve(name);
+}
+
+function requestName(channel, payload) {
+  if (!store.get().connected) return Promise.reject(new Error('请先连接设备'));
+  if (nameRequest) return Promise.reject(new Error('上一条名称命令尚未完成'));
+  return new Promise(function (resolve, reject) {
+    const timer = setTimeout(function () {
+      finishNameRequest(new Error('设备未响应'));
+    }, 3000);
+    nameRequest = { resolve: resolve, reject: reject, timer: timer };
+    send(channel, payload).catch(function (err) {
+      finishNameRequest(err);
+    });
+  });
+}
+
+function setDeviceName(suffix) {
+  const bytes = utf8Encode(suffix);
+  const payload = new Uint8Array(bytes.length + 1);
+  payload.set(bytes);
+  return requestName(U.BLE_FILM_TRANS_CH_DEVICE_NAME_SET, payload);
+}
+
 /* ------------------------------ 初始化 ------------------------------ */
 
 function init() {
@@ -331,6 +466,7 @@ function enableNotify(device, serviceId, characteristicId) {
       success: function () {
         const model = detectModel(device.name);
         const filmType = MODEL_FILM_TYPE[model] || 'FRAMEFILM';
+        const nameInfo = splitDeviceName(device.name || '');
         filmUtils.setDeviceType(filmType);
         const cfg = filmUtils.getDeviceConfig();
         store.patch({
@@ -346,7 +482,18 @@ function enableNotify(device, serviceId, characteristicId) {
           height: cfg.screenHeight,
           panelId: 0,
           fileList: [],
-          currentFileId: -1
+          currentFileId: -1,
+          settingsSupported: false,
+          screenshotSupported: false,
+          nfcSupported: false,
+          deviceName: device.name || '',
+          deviceNamePrefix: nameInfo.prefix,
+          deviceNameSuffix: nameInfo.suffix,
+          nameSuffixMax: nameSuffixLimit(nameInfo.prefix),
+          deviceNameSupported: false,
+          buildInfoSupported: false,
+          capsSupported: false,
+          hardwareInfoSupported: false
         });
         if (typeof wx.setKeepScreenOn === 'function') {
           wx.setKeepScreenOn({ keepScreenOn: true });
@@ -511,9 +658,15 @@ function sendInitQueries() {
   const cmds = [
     U.BLE_FILM_TRANS_CH_CTRL_SCREEN_RESOLUTION_GET,
     U.BLE_FILM_TRANS_CH_CTRL_PWRREAD,
+    U.BLE_FILM_TRANS_CH_DEVICE_NAME_GET,
+    U.BLE_FILM_TRANS_CH_BUILD_INFO_GET,
+    U.BLE_FILM_TRANS_CH_CAPABILITIES_GET,
+    U.BLE_FILM_TRANS_CH_HARDWARE_INFO_GET,
     U.BLE_FILM_TRANS_CH_CTRL_SLEEPONOFF_GET,
     U.BLE_FILM_TRANS_CH_CTRL_SLEEPMODE_GET,
     U.BLE_FILM_TRANS_CH_CTRL_SLEEPMODE_TIME_GET,
+    U.BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET,
+    U.BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET,
     U.BLE_FILM_TRANS_CH_CTRL_MODE_GET,
     U.BLE_FILM_TRANS_CH_CTRL_WIFI_ENABLE_GET,
     U.BLE_FILM_TRANS_CH_CTRL_WIFI_SSID_GET,
@@ -533,6 +686,64 @@ function sendInitQueries() {
 }
 
 /* ------------------------------ 响应 ------------------------------ */
+
+function applySettingsSnapshot(data, len) {
+  const values = {};
+  const end = 3 + len;
+  let i = 3;
+  while (i + 2 <= end) {
+    const tag = data[i];
+    const size = data[i + 1];
+    if (i + 2 + size > end) break;
+    if (size === 1) values[tag] = data[i + 2];
+    else if (size === 2) values[tag] = (data[i + 2] << 8) | data[i + 3];
+    i += 2 + size;
+  }
+
+  const patch = { settingsSupported: true };
+  if (values[U.BLE_SETTINGS_TAG_SLEEP_TIMEOUT] !== undefined) {
+    patch.sleepTimeoutSec = values[U.BLE_SETTINGS_TAG_SLEEP_TIMEOUT];
+  }
+  if (values[U.BLE_SETTINGS_TAG_LED_BRIGHTNESS] !== undefined) {
+    patch.ledBrightness = values[U.BLE_SETTINGS_TAG_LED_BRIGHTNESS];
+  }
+  if (values[U.BLE_SETTINGS_TAG_LED_MODE] !== undefined) {
+    patch.ledMode = values[U.BLE_SETTINGS_TAG_LED_MODE];
+  }
+  if (values[U.BLE_SETTINGS_TAG_LANGUAGE] !== undefined) {
+    patch.language = values[U.BLE_SETTINGS_TAG_LANGUAGE];
+  }
+  if (values[U.BLE_SETTINGS_TAG_BOOT_PAGE] !== undefined) {
+    patch.bootPage = values[U.BLE_SETTINGS_TAG_BOOT_PAGE];
+  }
+  if (values[U.BLE_SETTINGS_TAG_START_APP] !== undefined) {
+    patch.startApp = values[U.BLE_SETTINGS_TAG_START_APP];
+  }
+  if (values[U.BLE_SETTINGS_TAG_SCREENSHOT] !== undefined) {
+    patch.screenshot = values[U.BLE_SETTINGS_TAG_SCREENSHOT];
+    patch.screenshotSupported = true;
+  }
+  if (values[U.BLE_SETTINGS_TAG_NFC] !== undefined) {
+    patch.nfc = values[U.BLE_SETTINGS_TAG_NFC];
+    patch.nfcSupported = true;
+  }
+  if (values[U.BLE_SETTINGS_TAG_BT] !== undefined) {
+    patch.btEnable = values[U.BLE_SETTINGS_TAG_BT];
+  }
+  if (values[U.BLE_SETTINGS_TAG_WIFI] !== undefined) {
+    patch.wifiEnable = values[U.BLE_SETTINGS_TAG_WIFI];
+  }
+  if (values[U.BLE_SETTINGS_TAG_SLEEP_MODE] !== undefined) {
+    patch.sleepOnOff = values[U.BLE_SETTINGS_TAG_SLEEP_MODE];
+  }
+  if (values[U.BLE_SETTINGS_TAG_AUTO_WAKE] !== undefined) {
+    patch.autoWake = values[U.BLE_SETTINGS_TAG_AUTO_WAKE];
+  }
+  if (values[U.BLE_SETTINGS_TAG_WAKE_INTERVAL] !== undefined) {
+    patch.wakeMinutes = values[U.BLE_SETTINGS_TAG_WAKE_INTERVAL];
+  }
+  store.patch(patch);
+}
 
 function handleResponse(resp) {
   const data = resp.data;
@@ -554,6 +765,54 @@ function handleResponse(resp) {
       }
       break;
 
+    case U.BLE_FILM_TRANS_CH_DEVICE_NAME_GET:
+    case U.BLE_FILM_TRANS_CH_DEVICE_NAME_SET: {
+      const parsed = parseNamePayload(data, len);
+      if (parsed.ok) {
+        applyDeviceName(parsed.name, true);
+        finishNameRequest(null, parsed.name);
+      } else {
+        finishNameRequest(new Error(parsed.message));
+      }
+      break;
+    }
+
+    case U.BLE_FILM_TRANS_CH_BUILD_INFO_GET: {
+      const build = parseBuildInfo(data, len);
+      if (build) {
+        store.patch({
+          fwVersion: build.version,
+          fwProject: build.project,
+          fwElfSha: build.elfSha,
+          otaMax: build.otaMax,
+          buildInfoSupported: true
+        });
+      }
+      break;
+    }
+
+    case U.BLE_FILM_TRANS_CH_CAPABILITIES_GET:
+      if (len === 5 && data[3] === 1) {
+        store.patch({ capsFlags: readU32BE(data, 4), capsSupported: true });
+      }
+      break;
+
+    case U.BLE_FILM_TRANS_CH_HARDWARE_INFO_GET: {
+      const hw = parseHardwareInfo(data, len);
+      if (hw) {
+        store.patch({
+          hwTarget: hw.target,
+          hwChipId: hw.chipId,
+          hwChipRev: hw.chipRev,
+          hwFlash: hw.flash,
+          hwPsram: hw.psram,
+          hwPsramBus: hw.psramBus,
+          hardwareInfoSupported: true
+        });
+      }
+      break;
+    }
+
     case U.BLE_FILM_TRANS_CH_FILE_LIST:
       parseFileList(data, len);
       break;
@@ -572,6 +831,15 @@ function handleResponse(resp) {
 
     case U.BLE_FILM_TRANS_CH_CTRL_SLEEPMODE_TIME_GET:
       if (len === 2) store.patch({ wakeMinutes: (data[3] << 8) | data[4] });
+      break;
+
+    case U.BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET:
+      if (len === 1) store.patch({ ledMode: data[3] });
+      break;
+
+    case U.BLE_FILM_TRANS_CH_CTRL_SETTINGS:
+    case U.BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET:
+      if (len > 0) applySettingsSnapshot(data, len);
       break;
 
     case U.BLE_FILM_TRANS_CH_CTRL_MODE_GET:
@@ -923,6 +1191,7 @@ module.exports = {
   isConnected,
   reconnectLast,
   downloadTest,
+  setDeviceName,
   send,
   sendString,
   sendPacket,

@@ -2,6 +2,11 @@
   padding-bottom: 140px;
 }
 
+.canvas-stage {
+  position: relative;
+  width: 100%;
+}
+
 .canvas-wrap {
   position: relative;
   width: 100%;

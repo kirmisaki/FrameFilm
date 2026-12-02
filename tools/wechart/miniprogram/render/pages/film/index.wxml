@@ -17,7 +17,7 @@
 
     <button class="btn btn--primary btn--block" bindtap="onPickAnother">选择图片</button>
 
-    <ff-select label="抖动算法" value="{{algoValue}}" options="{{algoOptions}}" bindchange="onAlgoChange" />
+    <ff-select style="margin-top: 14px" label="抖动算法" value="{{algoValue}}" options="{{algoOptions}}" bindchange="onAlgoChange" />
 
     <view class="list-row">
       <view class="list-row__main">
@@ -62,20 +62,22 @@
       <view class="card__title">预览</view>
     </view>
     <view class="polaroid">
-      <view class="canvas-wrap"
-        catchtouchstart="onTouchStart"
-        catchtouchmove="onTouchMove"
-        catchtouchend="onTouchEnd"
-        catchtouchcancel="onTouchEnd">
-        <canvas
-          type="2d"
-          id="film-canvas"
-          class="film-canvas"
-          style="width: {{boxW}}px; height: {{boxH}}px"
-        ></canvas>
+      <view class="canvas-stage">
+        <view class="canvas-wrap"
+          catchtouchstart="onTouchStart"
+          catchtouchmove="onTouchMove"
+          catchtouchend="onTouchEnd"
+          catchtouchcancel="onTouchEnd">
+          <canvas
+            type="2d"
+            id="film-canvas"
+            class="film-canvas"
+            style="width: {{boxW}}px; height: {{boxH}}px"
+          ></canvas>
+        </view>
         <view class="canvas-empty" wx:if="{{!hasImage}}">
           <view class="canvas-empty__title">选择一张图片开始</view>
-          <button class="btn btn--primary btn--sm" bindtap="onPickAnother">选择图片</button>
+          <button class="btn btn--primary btn--sm" catchtap="onPickAnother">选择图片</button>
         </view>
       </view>
     </view>
@@ -99,7 +101,6 @@
     </view>
 
     <view class="btn-row">
-      <button class="btn" bindtap="onExport">下载</button>
       <button class="btn btn--primary" bindtap="onUpload" disabled="{{transferring}}">
         {{transferring ? '上传中…' : '发送到设备'}}
       </button>

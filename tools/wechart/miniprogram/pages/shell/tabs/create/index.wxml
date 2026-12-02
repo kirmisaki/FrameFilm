@@ -42,6 +42,6 @@
 <view class="card card--flat rise">
   <view class="row">
     <view class="dot {{connected ? 'dot--on' : ''}}"></view>
-    <text class="small">{{connected ? '已连接设备，制作完成后可直接上传' : '未连接设备：可以先制作并导出，连接后再上传'}}</text>
+    <text class="small">{{connected ? '已连接设备，制作完成后可直接上传' : '未连接设备：可以先制作，连接后再上传'}}</text>
   </view>
 </view>

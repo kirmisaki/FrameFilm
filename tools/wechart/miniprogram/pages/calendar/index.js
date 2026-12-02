@@ -3,7 +3,6 @@ const filmPipeline = require('../../utils/film-pipeline');
 const tplCalendar = require('../../utils/tpl-calendar');
 const e6pro = require('../../utils/e6pro');
 const ble = require('../../platform/ble');
-const media = require('../../platform/media');
 const store = require('../../platform/store');
 const toast = require('../../platform/toast');
 
@@ -137,15 +136,6 @@ Page({
       this.setData({ transferring: false });
       toast.show((err && err.message) || '上传失败', 'error');
     }.bind(this));
-  },
-
-  onExport: function () {
-    if (!this._fileData) return;
-    media.shareFilm(this._fileData, this._fileName()).then(function () {
-      toast.show('已导出', 'ok');
-    }).catch(function (err) {
-      toast.show((err && err.message) || '导出失败', 'error');
-    });
   },
 
   onBack: function () {

@@ -89,6 +89,122 @@
   </view>
 </view>
 
+<view class="card rise" wx:if="{{!isDock}}">
+  <view class="card__head">
+    <view class="ic-wrap ic-wrap--sky"><image src="/images/icons/advanced.svg"></image></view>
+    <view class="card__title">系统设置</view>
+    <view class="spacer"></view>
+    <button class="btn btn--sm" bindtap="onRefreshSettings" disabled="{{!connected}}">读取</button>
+  </view>
+
+  <ff-select label="自动休眠时长" value="{{sleepTimeoutValue}}" options="{{sleepTimeoutOptions}}" bindchange="onSleepTimeoutChange" />
+  <view class="field__hint" wx:if="{{!settingsSupported}}">设备未返回系统设置，可能需更新固件。</view>
+
+  <block wx:if="{{hasLed}}">
+    <view class="divider"></view>
+    <view class="action-header">RGB 指示灯</view>
+    <ff-select label="LED 模式" value="{{ledModeValue}}" options="{{ledModeOptions}}" bindchange="onLedModeChange" />
+    <ff-slider label="亮度" value="{{ledBrightness}}" min="{{1}}" max="{{100}}" step="{{1}}" unit="%" bindchange="onLedBrightnessChange" />
+  </block>
+
+  <block wx:if="{{isArk}}">
+    <view class="divider"></view>
+    <view class="action-header">Ark 系统设置</view>
+    <ff-select label="语言 / Language" value="{{languageValue}}" options="{{languageOptions}}" bindchange="onLanguageChange" />
+    <ff-select label="开机画面" value="{{bootPageValue}}" options="{{bootPageOptions}}" bindchange="onBootPageChange" />
+    <ff-select label="启动应用" value="{{startAppValue}}" options="{{startAppOptions}}" bindchange="onStartAppChange" />
+
+    <view class="switch-row" wx:if="{{screenshotSupported}}" bindtap="onScreenshotToggle">
+      <view class="switch-row__main">
+        <view class="switch-row__label">返回键双击截图</view>
+        <view class="switch-row__hint">开启后双击返回键截取当前页面</view>
+      </view>
+      <view class="switch {{screenshot ? 'switch--on' : ''}}"></view>
+    </view>
+
+    <view class="switch-row" wx:if="{{nfcSupported}}" bindtap="onNfcToggle">
+      <view class="switch-row__main">
+        <view class="switch-row__label">NFC</view>
+        <view class="switch-row__hint">关闭后卡包停止模拟与读卡</view>
+      </view>
+      <view class="switch {{nfc ? 'switch--on' : ''}}"></view>
+    </view>
+
+    <view class="switch-row" bindtap="onBtToggle">
+      <view class="switch-row__main">
+        <view class="switch-row__label">蓝牙</view>
+        <view class="switch-row__hint">关闭会立即断开连接，需在设备端重新开启</view>
+      </view>
+      <view class="switch {{btEnable ? 'switch--on' : ''}}"></view>
+    </view>
+  </block>
+</view>
+
+<view class="card rise">
+  <view class="card__head">
+    <view class="ic-wrap ic-wrap--paper"><image src="/images/icons/device.svg"></image></view>
+    <view class="card__title">设备信息</view>
+  </view>
+
+  <view class="list">
+    <view class="list-row">
+      <view class="list-row__main">
+        <view class="list-row__title">当前名称</view>
+        <view class="list-row__sub">{{deviceName || '未读取'}}</view>
+      </view>
+    </view>
+    <view class="list-row" wx:if="{{hasBuildInfo}}">
+      <view class="list-row__main">
+        <view class="list-row__title">固件</view>
+        <view class="list-row__sub">{{fwText || '未知'}}</view>
+      </view>
+    </view>
+    <view class="list-row" wx:if="{{hasBuildInfo}}">
+      <view class="list-row__main">
+        <view class="list-row__title">构建指纹</view>
+        <view class="list-row__sub">{{fwElfShort || '未知'}}</view>
+      </view>
+    </view>
+    <view class="list-row" wx:if="{{hasBuildInfo}}">
+      <view class="list-row__main">
+        <view class="list-row__title">OTA 槽</view>
+        <view class="list-row__sub">{{otaMaxText || '未知'}}</view>
+      </view>
+    </view>
+    <view class="list-row" wx:if="{{hasCaps}}">
+      <view class="list-row__main">
+        <view class="list-row__title">设备能力</view>
+        <view class="list-row__sub">{{capsText}}</view>
+      </view>
+    </view>
+    <view class="list-row" wx:if="{{hasHardwareInfo}}">
+      <view class="list-row__main">
+        <view class="list-row__title">硬件目标</view>
+        <view class="list-row__sub">{{hwTarget || '未知'}}</view>
+      </view>
+    </view>
+    <view class="list-row" wx:if="{{hasHardwareInfo}}">
+      <view class="list-row__main">
+        <view class="list-row__title">芯片</view>
+        <view class="list-row__sub">{{hwChipText}}</view>
+      </view>
+    </view>
+    <view class="list-row" wx:if="{{hasHardwareInfo}}">
+      <view class="list-row__main">
+        <view class="list-row__title">Flash / PSRAM</view>
+        <view class="list-row__sub">{{hwFlashText || '未知'}} / {{hwPsramText || '未知'}}</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="field" wx:if="{{deviceNameSupported}}">
+    <text class="field__label">修改名称后缀</text>
+    <input class="input" value="{{nameInput}}" maxlength="16" bindinput="onNameInput" placeholder="输入新的名称后缀" />
+    <view class="field__hint">最多 {{nameSuffixMax}} 个 UTF-8 字节，当前 {{nameBytes}} 字节；保存后重启设备生效。</view>
+    <button class="btn btn--primary btn--sm" style="margin-top: 8px" bindtap="onSaveDeviceName" disabled="{{nameSaving || !nameInput}}">{{nameSaving ? '保存中…' : '保存名称'}}</button>
+  </view>
+</view>
+
 <view class="card rise">
   <view class="card__head">
     <view class="ic-wrap ic-wrap--sky"><image src="/images/icons/ota.svg"></image></view>
@@ -111,11 +227,11 @@
   <view class="divider"></view>
 
   <view class="action-header">设备管理</view>
-  <view class="btn-row">
-    <button class="btn" bindtap="onReboot">重启</button>
-    <button class="btn" bindtap="onFactoryReset">重置</button>
+  <view class="btn-row device-manage-row">
+    <button class="btn btn--sm" bindtap="onReboot">重启</button>
+    <button class="btn btn--sm" bindtap="onFactoryReset">重置</button>
+    <button class="btn btn--sm btn--danger" bindtap="onSdReset">SD 卡格式化</button>
   </view>
-  <button class="btn btn--danger btn--block" style="margin-top: 10px" bindtap="onSdReset">SD 卡格式化</button>
 </view>
 
 <view class="card rise">

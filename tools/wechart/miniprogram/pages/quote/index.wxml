@@ -62,7 +62,6 @@
       <view class="switch {{ditherEnabled ? 'switch--on' : ''}}" bindtap="onDitherToggle"></view>
     </view>
     <view class="btn-row">
-      <button class="btn" bindtap="onExport">导出 .film</button>
       <button class="btn btn--primary" bindtap="onUpload" disabled="{{transferring}}">
         {{transferring ? '发送中…' : '发送到设备'}}
       </button>
