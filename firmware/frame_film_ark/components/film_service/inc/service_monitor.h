@@ -88,6 +88,13 @@ extern void service_monitor_set_sleep_prepare_cb(service_monitor_sleep_prepare_c
  */
 extern void service_monitor_set_auto_sleep_timeout(uint32_t sec);
 
+/**
+ * @brief 设置 LED 呼吸亮度（1~100，百分比）
+ *
+ * 相对现有呼吸上限缩放（100 = 保持原有亮度），0 会被钳到 1。
+ */
+extern void service_monitor_set_led_brightness(uint8_t percent);
+
 #ifdef __cplusplus
 }
 #endif

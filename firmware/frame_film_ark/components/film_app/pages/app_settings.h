@@ -93,6 +93,24 @@ extern const app_entry_t g_app_settings_entry;
  */
 void app_settings_init(void);
 
+/**
+ * @brief BLE 系统设置通道（0x62 / 0x6F）的读写入口（app_task 上下文）
+ *
+ * 覆盖设备设置页里除 app 参数外的全部项：休眠超时、LED 亮度/模式、语言、
+ * 开机画面、启动应用、截图、NFC、蓝牙、WiFi 与休眠开关。
+ *
+ * @param tlv TLV 列表（TAG 定义见 service_ble.h 的 BLE_SETTINGS_TAG_*）
+ * @param len 列表长度
+ */
+void app_settings_ble_set(const uint8_t *tlv, uint8_t len);
+
+/**
+ * @brief 组当前设置快照 TLV（供 0x6F 查询与 0x62 写入后的回包）
+ *
+ * @return 写入字节数；0 表示缓冲不足
+ */
+uint8_t app_settings_ble_get(uint8_t *out, uint8_t max);
+
 #ifdef __cplusplus
 }
 #endif

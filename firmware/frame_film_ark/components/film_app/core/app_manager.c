@@ -53,6 +53,7 @@
 #include "app_boot_cfg.h"   /* 截图开关（默认关） */
 #endif
 #include "app_animation.h"  /* 动图按名播放（0x4F） */
+#include "app_settings.h"   /* BLE 系统设置通道（0x62 / 0x6F） */
 #if (SYS_NFC_ENABLE == 1)
 #include "app_wallet.h"
 #endif
@@ -548,6 +549,22 @@ static void app_handle_event(const app_event_t *e)
     /* BLE app 参数通道：先于菜单态闸门处理，保证目标 app 即便不是当前 app 也能收到 */
     if(e->type == APP_EVT_SYS && (uint16_t)e->cmd == SYS_EVT_BLE_APP_CMD && e->len >= 1)
     {
+        /* 系统设置通道（0x62 写 / 0x6F 读）：设备设置页负责落盘与即时生效，
+           回包由这里发（与 app 参数通道同款，BLE 层不解析语义） */
+        if(e->payload[0] == BLE_FILM_TRANS_CH_CTRL_SETTINGS ||
+           e->payload[0] == BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET)
+        {
+            uint8_t out[APP_PARAM_GET_BUF_MAX];
+            uint8_t n;
+
+            if(e->payload[0] == BLE_FILM_TRANS_CH_CTRL_SETTINGS && e->len > 1)
+            {
+                app_settings_ble_set(&e->payload[1], (uint8_t)(e->len - 1));
+            }
+            n = app_settings_ble_get(out, (uint8_t)sizeof(out));
+            service_ble_send_resp(e->payload[0], out, n);
+            return;
+        }
 #if (SYS_NFC_ENABLE == 1)
         if(e->payload[0] >= BLE_FILM_TRANS_CH_NFC_CARD_BEGIN &&
            e->payload[0] <= BLE_FILM_TRANS_CH_NFC_COVER_COMMIT)

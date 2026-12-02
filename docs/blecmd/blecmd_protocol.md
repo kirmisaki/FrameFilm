@@ -92,8 +92,8 @@
 | 0x29 | CTRL_SLEEPMODE_TIME | 下行 | uint32 (Big-Endian) | 定时唤醒时间 (分钟) |
 | 0x2A | CTRL_SLEEPMODE_TIME_GET | 上行 | uint32 (Big-Endian) | 查询定时唤醒时间 |
 | 0x2B | CTRL_SDRESET | 下行 | 无 | SD卡格式化 (`v0.2`新增) |
-| 0x2C | CTRL_LED_MODE | 下行 | uint8 | LED 模式设置（0=常亮呼吸 1=关闭 2=自动熄灭），回同通道当前模式；经典固件新增 |
-| 0x2D | CTRL_LED_MODE_GET | 上行 | uint8 | 查询 LED 模式（0/1/2）；经典固件新增 |
+| 0x2C | CTRL_LED_MODE | 下行 | uint8 | LED 模式设置（0=常亮呼吸 1=关闭 2=自动熄灭），回同通道当前模式；经典固件与 Ark 均支持 |
+| 0x2D | CTRL_LED_MODE_GET | 上行 | uint8 | 查询 LED 模式（0/1/2）；经典固件与 Ark 均支持 |
 
 ### 3.4 WiFi 网络配置通道 (0x30 - 0x3B) `v0.2`新增
 
@@ -384,6 +384,35 @@ Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前�
 截图文件为单帧 MonoFast `.film`（720×480、1bpp、1=黑），命名 `shot_*.film`。
 
 默认关闭：设备不安装日志钩子、不建任务、不分配缓冲，行为与未实现该功能时完全一致。打开后设备按当前日志级别（不改变全局级别）采集日志；关闭或 BLE 断开时自动卸载钩子。
+
+### 3.22 系统设置 TLV 通道（0x62 / 0x6F）
+
+> **适用固件**：`frame_film`（含 blu-ink 复用）与 `frame_film_ark`。
+> 0x62 写入并回当前快照，0x6F 只查询快照。DATA 为 TLV 列表，多字节整数一律 Big-Endian。
+
+| 通道 | 名称 | 方向 | 数据格式 |
+|---|---|---|---|
+| 0x62 | CTRL_SETTINGS | 下行 + 同通道回包 | TLV 列表 → TLV 快照 |
+| 0x6F | CTRL_SETTINGS_GET | 上行 | 空 DATA → TLV 快照 |
+
+| TAG | 名称 | 长度 | 说明 | 支持固件 |
+|---|---|---|---|---|
+| 0x01 | SLEEP_TIMEOUT | 2B | 无操作自动休眠时长（秒）；经典 10~3600，Ark 仅接受 30/60/120/300/600/1800 | 全部 |
+| 0x02 | LED_BRIGHTNESS | 1B | LED 呼吸亮度上限 1~100（实际 WS2812 亮度 %，100=满亮度） | 全部 |
+| 0x03 | LED_MODE | 1B | 0=常亮 1=关闭 2=自动熄灭 | 全部 |
+| 0x04 | LANGUAGE | 1B | 0=简体中文 1=English | Ark |
+| 0x05 | BOOT_PAGE | 1B | 0=显示 1=跳过 | Ark |
+| 0x06 | START_APP | 1B | `app_start_t` 下标 | Ark |
+| 0x07 | SCREENSHOT | 1B | 0=关 1=开 | Ark |
+| 0x08 | NFC | 1B | NFC 总开关 | Ark（NFC 机型） |
+| 0x09 | BT | 1B | 蓝牙开关；关闭会立即断开 | Ark |
+| 0x0A | WIFI | 1B | WiFi 开关 | 全部 |
+| 0x0B | SLEEP_MODE | 1B | 自动休眠开关 | 全部 |
+| 0x0C | AUTO_WAKE | 1B | 定时唤醒开关 | 全部 |
+| 0x0D | WAKE_INTERVAL | 2B | 定时唤醒间隔（分钟） | 全部 |
+
+快照只包含该固件实际支持的 TAG；客户端必须跳过不认识的 TAG。
+写入时未知 TAG 忽略，值域非法只忽略该项，不影响同一包内其它项。
 
 ## 4. 命令详解
 
@@ -1964,6 +1993,7 @@ int parse_response(uint8_t* in_buf, int in_len, uint8_t* out_ch, uint8_t* out_da
 
 | 版本 | 日期 | 描述 |
 |------|------|------|
+| 1.23 | 2026-12-02 | 新增系统设置 TLV 通道 0x62/0x6F（自动休眠时长、LED 亮度、Ark 语言/开机画面/启动应用/截图/NFC/蓝牙/休眠等）；Ark 同步支持 LED 模式 0x2C/0x2D |
 | 1.22 | 2026-11-12 | Ark 截图手势由双击上键改为双击返回键（仅 n16r8），上键恢复普通单击；关闭截图开关时返回键不认双击 |
 | 1.21 | 2026-11-12 | Ark 截图开关关闭时同时关闭上键双击识别并恢复 50ms 单击结算窗口，上键不再为双击延迟 |
 | 1.22 | 2026-12-01 | 经典固件 `frame_film` 新增 0x56 BUILD_INFO_GET（OTA 槽上限 / ELF SHA256 / version / project），供 ForFilm 在线检查更新；blu_ink 同步复用 |

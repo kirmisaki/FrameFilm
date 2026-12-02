@@ -56,8 +56,9 @@
 
 // LED管理参数
 #define MONITOR_LED_UPDATE_INTERVAL_MS           (500)    // LED状态更新间隔 500ms
-#define MONITOR_LED_BREATH_MIN                   (1)      // 呼吸最暗亮度（%）
-#define MONITOR_LED_BREATH_MAX                   (10)     // 呼吸最亮亮度（%）
+/* 亮度设置即实际 WS2812 亮度上限（1~100%），默认 10% 保持原观感；
+   最暗端取上限的 1/10（至少 1%），低亮度时仍能看出呼吸。 */
+#define MONITOR_LED_BREATH_MIN_DIV               (10)
 #define MONITOR_LED_BREATH_PERIOD_MS             (3000)   // 一个完整呼吸周期
 // "自动"模式（SERVICE_LED_MODE_AUTO）：这么久没有操作就熄灭
 #define MONITOR_LED_AUTO_OFF_SEC                 (20)
@@ -101,6 +102,7 @@ typedef struct
     uint8_t led_conn_last;       // 上次连接状态（变化即视为一次操作）
     uint32_t led_idle_ticks;     // 无操作计数（LED 更新节拍）
     uint8_t led_breath_on;       // 当前是否在呼吸
+    uint8_t led_breath_brightness; // 当前呼吸使用的亮度（变化时重启呼吸）
     uint32_t led_breath_color;   // 当前呼吸颜色（变化时重启呼吸）
 } monitor_state_t;
 
@@ -116,6 +118,8 @@ static TaskHandle_t m_monitor_task_hdl = NULL;
 static QueueHandle_t m_monitor_msg_hdl = NULL;
 static TimerHandle_t m_monitor_timer = NULL;
 static monitor_state_t m_monitor_state;
+/* LED 亮度百分比（1~100）：由 BLE 设置通道写入，呼吸时按它缩放上限 */
+static uint8_t m_led_brightness = SERVICE_LED_BRIGHTNESS_DEFAULT;
 
 /*********************************************************************
  * GLOBAL VARIABLES
@@ -158,6 +162,19 @@ void service_monitor_init(void)
         // sys_logi(MONITOR_TAG, "wakeup by manual, wakeup_ticks: %d", m_monitor_state.wakeup_ticks);
     }
 
+    /* 用户设置过的自动休眠时长优先于按唤醒原因给的机型默认值 */
+    if(g_service_param_setting.auto_sleep_sec >= 10u)
+    {
+        m_monitor_state.wakeup_ticks = g_service_param_setting.auto_sleep_sec * 1000u
+                                       / MONITOR_SLEEP_CHECK_INTERVAL_MS;
+    }
+
+    m_led_brightness = g_service_param_setting.led_brightness;
+    if(m_led_brightness < 1u)
+    {
+        m_led_brightness = 1u;
+    }
+
     if(m_monitor_task_hdl == NULL)
     {
         if ( pdPASS != xTaskCreate( monitor_task_handle, SYS_OS_NAME_MONITOR_TASK, SYS_OS_SIZE_MONITOR_TASK, NULL, SYS_OS_PRI_MONITOR_TASK, NULL ))
@@ -178,6 +195,23 @@ void service_monitor_init(void)
     hal_input_register_cb(INPUT_PRESS_LONG, monitor_encoder_activity_cb);
     hal_input_register_cb(INPUT_PRESS_UP, monitor_encoder_activity_cb);
     hal_input_register_cb(INPUT_PRESS_DOWN, monitor_encoder_activity_cb);
+}
+
+void service_monitor_set_auto_sleep_timeout(uint32_t sec)
+{
+    if(sec < 10u) { sec = 10u; }
+    if(sec > 3600u) { sec = 3600u; }
+    m_monitor_state.wakeup_ticks = sec * 1000u / MONITOR_SLEEP_CHECK_INTERVAL_MS;
+    m_monitor_state.sleep_counter = 0;   // 重新计时，改完立即按新值生效
+    sys_logi(MONITOR_TAG, "auto sleep timeout: %u s", (unsigned)sec);
+}
+
+void service_monitor_set_led_brightness(uint8_t percent)
+{
+    if(percent < 1u) { percent = 1u; }
+    if(percent > 100u) { percent = 100u; }
+    m_led_brightness = percent;
+    sys_logi(MONITOR_TAG, "led brightness: %u%%", (unsigned)percent);
 }
 
 static void monitor_task_handle(void *pvParameters)
@@ -309,13 +343,22 @@ static void monitor_led_manage_event(void)
         return;
     }
 
-    /* 颜色变化或从熄灭恢复时才重启呼吸，避免每 500ms 重置相位 */
-    if(!m_monitor_state.led_breath_on || led_color != m_monitor_state.led_breath_color)
+    /* 颜色/亮度变化或从熄灭恢复时才重启呼吸，避免每 500ms 重置相位 */
+    if(!m_monitor_state.led_breath_on || led_color != m_monitor_state.led_breath_color ||
+       m_led_brightness != m_monitor_state.led_breath_brightness)
     {
-        hal_led_breath_start(led_color, MONITOR_LED_BREATH_MIN,
-                             MONITOR_LED_BREATH_MAX, MONITOR_LED_BREATH_PERIOD_MS);
+        uint32_t max_brightness = m_led_brightness;
+        uint32_t min_brightness = max_brightness / MONITOR_LED_BREATH_MIN_DIV;
+
+        if(min_brightness < 1u)
+        {
+            min_brightness = 1u;
+        }
+        hal_led_breath_start(led_color, min_brightness,
+                             max_brightness, MONITOR_LED_BREATH_PERIOD_MS);
         m_monitor_state.led_breath_on = 1;
         m_monitor_state.led_breath_color = led_color;
+        m_monitor_state.led_breath_brightness = m_led_brightness;
     }
 }
 

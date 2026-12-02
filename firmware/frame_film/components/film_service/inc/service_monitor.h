@@ -59,6 +59,21 @@ typedef struct
  */
 extern void service_monitor_init(void);
 
+/**
+ * @brief 设置"无操作多久后自动休眠"（秒）
+ *
+ * 覆盖按唤醒原因给出的机型默认值；取值会被钳在 [10s, 3600s]。
+ * 由 BLE 系统设置通道调用，设置值另由 service_param 持久化。
+ */
+extern void service_monitor_set_auto_sleep_timeout(uint32_t sec);
+
+/**
+ * @brief 设置 LED 呼吸亮度（1~100，百分比）
+ *
+ * 相对现有呼吸上限缩放（100 = 保持原有亮度），0 会被钳到 1。
+ */
+extern void service_monitor_set_led_brightness(uint8_t percent);
+
 #ifdef __cplusplus
 }
 #endif

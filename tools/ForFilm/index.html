@@ -982,8 +982,71 @@
                     <button class="secondary-button" type="button" id="ark-open-settings" data-ark-connected disabled>打开设备系统设置</button>
                     <button class="secondary-button" type="button" id="ark-open-menu" data-ark-connected disabled>返回设备主菜单</button>
                 </div>
-                <p class="field-hint">中英文、开机画面和启动应用：在设备设置页修改，可使用下方遥控器操作；当前固件未提供网页直接读写接口。</p>
                 <p class="field-hint">主菜单长按确认显示休眠卡；图片等应用内长按仍保留当前画面。关闭自动休眠不会禁用手动休眠。</p>
+                <div class="divider"></div>
+                <div id="ark-settings-fields" hidden>
+                <div class="card__title">设备设置</div>
+                <div class="field">
+                    <label for="ark-language-select">语言 / Language</label>
+                    <select id="ark-language-select" data-ark-connected onchange="applyArkLanguage()">
+                        <option value="0">简体中文</option>
+                        <option value="1">English</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="ark-boot-page-select">开机画面</label>
+                    <select id="ark-boot-page-select" data-ark-connected onchange="applyArkBootPage()">
+                        <option value="0">显示</option>
+                        <option value="1">跳过</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="ark-start-app-select">启动应用</label>
+                    <select id="ark-start-app-select" data-ark-connected onchange="applyArkStartApp()">
+                        <option value="0">主菜单</option>
+                        <option value="1">上次应用</option>
+                        <option value="2">图片</option>
+                        <option value="3">模板</option>
+                        <option value="4">时钟</option>
+                        <option value="5">动图</option>
+                        <option value="6">系统设置</option>
+                        <option value="7">通行证</option>
+                        <option value="8">卡包</option>
+                        <option value="9">宠物</option>
+                    </select>
+                </div>
+                <div class="switch-row" id="ark-screenshot-row" style="display:none;">
+                    <span>
+                        <span class="switch-row__label">返回键双击截图</span>
+                        <span class="switch-row__hint">开启后双击返回键截取当前 UI 页面</span>
+                    </span>
+                    <label class="switch">
+                        <input type="checkbox" id="ark-screenshot-switch" data-ark-connected onchange="applyArkScreenshot()">
+                        <span class="slider-toggle"></span>
+                    </label>
+                </div>
+                <div class="switch-row" id="ark-nfc-row" style="display:none;">
+                    <span>
+                        <span class="switch-row__label">NFC</span>
+                        <span class="switch-row__hint">关闭后卡包停止模拟与读卡</span>
+                    </span>
+                    <label class="switch">
+                        <input type="checkbox" id="ark-nfc-switch" data-ark-connected onchange="applyArkNfc()">
+                        <span class="slider-toggle"></span>
+                    </label>
+                </div>
+                <div class="switch-row">
+                    <span>
+                        <span class="switch-row__label">蓝牙</span>
+                        <span class="switch-row__hint">关闭会立即断开连接，需在设备设置页或重启设备后重新开启</span>
+                    </span>
+                    <label class="switch">
+                        <input type="checkbox" id="ark-bt-switch" data-ark-connected onchange="applyArkBt()">
+                        <span class="slider-toggle"></span>
+                    </label>
+                </div>
+                <div id="ark-settings-status" class="switch-row__hint" role="status"></div>
+                </div>
                 <div class="divider"></div>
                 <div class="card__title">WiFi 直传状态</div>
                 <p class="field-hint">查看或取消手机发起的直传。纯网页不能创建手机的临时 WiFi 网络；本页照片发送仍使用蓝牙。</p>
@@ -1094,6 +1157,18 @@
                         </div>
                         <span class="wake-max">48小时</span>
                     </div>
+                </div>
+                <div class="field">
+                    <label for="sleep-timeout-select">自动休眠时长<span id="sleep-timeout-value" class="value-chip">1分钟</span></label>
+                    <select id="sleep-timeout-select" onchange="applySleepTimeout()">
+                        <option value="30">30秒</option>
+                        <option value="60" selected>1分钟</option>
+                        <option value="120">2分钟</option>
+                        <option value="300">5分钟</option>
+                        <option value="600">10分钟</option>
+                        <option value="1800">30分钟</option>
+                    </select>
+                    <p class="field-hint">无操作达到该时长后自动休眠；修改立即生效。</p>
                 </div>
             </div>
 
@@ -1211,7 +1286,7 @@
                 </div>
                 <div class="action-item" id="classic-led-section" style="display:none;">
                     <div class="action-header"><span>RGB 指示灯</span></div>
-                    <div class="switch-row__hint">常亮呼吸 / 关闭 / 闲置 20 秒自动熄灭（Max 版无 LED）。</div>
+                    <div class="switch-row__hint">常亮呼吸 / 关闭 / 闲置 20 秒自动熄灭；亮度为实际 WS2812 亮度，100% 即满亮度（Max 版无 LED）。</div>
                     <div class="dev-inline">
                         <select id="classic-led-mode" aria-label="LED 模式">
                             <option value="0">常亮呼吸</option>
@@ -1220,6 +1295,10 @@
                         </select>
                         <button class="secondary-button" type="button" onclick="saveClassicLedMode()">应用</button>
                         <button class="secondary-button" type="button" onclick="loadClassicLedMode()">读取</button>
+                    </div>
+                    <div class="field">
+                        <label for="led-brightness">亮度<span id="led-brightness-value" class="value-chip">10%</span></label>
+                        <input type="range" id="led-brightness" min="1" max="100" step="1" value="10" oninput="updateLedBrightnessLabel()" onchange="applyLedBrightness()">
                     </div>
                     <div id="classic-led-status" class="switch-row__hint" role="status"></div>
                 </div>
@@ -1540,10 +1619,10 @@
     </div>
 </div>
 
-<script src="js/utils.js?v=prts-9"></script>
+<script src="js/utils.js?v=settings-tlv-1"></script>
 <script src="js/atkinson_enhanced_lut.js"></script>
 <script src="js/sz_enhanced.js"></script>
-<script src="js/bluetooth.js?rev=classic-ext-2"></script>
+<script src="js/bluetooth.js?rev=settings-tlv-1"></script>
 <script src="js/serial-log.js?rev=serial-log-2"></script>
 <script src="js/ark-device.js?rev=ffb1a6487977"></script>
 <script src="js/ark-files.js?rev=ark-files-5"></script>
@@ -1569,7 +1648,7 @@
 <!-- 串口烧录：esptool-js（内嵌，官方 bundle 转经典脚本，挂 window.ESPTOOL）+ 本仓库的烧录流程 -->
 <script src="js/esptool-js.js"></script>
 <script src="js/serial-flash.js?rev=ci-channel-1"></script>
-<script src="js/main.js?rev=app-version-2"></script>
+<script src="js/main.js?rev=settings-tlv-1"></script>
 <script src="js/ark-theme.js?v=prts-3"></script>
 <script src="js/ark-controls.js?v=classic-ext-2"></script>
 </body>

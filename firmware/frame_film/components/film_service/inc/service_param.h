@@ -75,6 +75,20 @@ typedef struct
     char ble_name[SERVICE_BLE_NAME_SUFFIX_MAX + 1];         // 蓝牙名后缀，空串 = 用 MAC 派生
 } ServiceExtra_Def_t;
 
+/* ---- 运行期可调设置：同样独立 NVS 键 ----
+ * 不并入 ServiceExtra_Def_t：改它的尺寸/版本会让既有 LED 模式与蓝牙名一起被重置。
+ * auto_sleep_sec = 0 表示"未设置"，沿用按唤醒原因给出的机型默认值。 */
+#define SERVICE_SETTING_VER                                        (1)
+#define SERVICE_LED_BRIGHTNESS_DEFAULT                             (10)    // 实际 WS2812 亮度上限（%），10 保持原观感
+#define SERVICE_SETTING_AUTO_SLEEP_UNSET                           (0)
+
+typedef struct
+{
+    uint8_t ver;                                            // 版本不符则重建默认值
+    uint16_t auto_sleep_sec;                                // 自动休眠超时（秒），0 = 未设置
+    uint8_t led_brightness;                                 // LED 亮度百分比 1~100
+} ServiceSetting_Def_t;
+
 #pragma pack(4)
 typedef struct
 {
@@ -101,6 +115,7 @@ typedef struct
  */
 extern ServiceParam_Def_t g_service_param;
 extern ServiceExtra_Def_t g_service_param_extra;
+extern ServiceSetting_Def_t g_service_param_setting;
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -115,6 +130,7 @@ extern void service_param_save(void);
 extern void service_param_reset(void);
 extern void service_param_ensure_device_id(void);
 extern void service_param_extra_save(void);
+extern void service_param_setting_save(void);
 
 
 #ifdef __cplusplus

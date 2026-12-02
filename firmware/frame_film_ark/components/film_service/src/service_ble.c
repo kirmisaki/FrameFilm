@@ -700,6 +700,7 @@ static bool ble_cmd_conflicts_with_direct(const ble_cmd_t *cmd)
     case BLE_FILM_TRANS_CH_CTRL_FILM_DOWNLOAD:
     case BLE_FILM_TRANS_CH_CTRL_FILM_HEARTBEAT_URL:
     case BLE_FILM_TRANS_CH_CTRL_FILM_HEARTBEAT_INTERVAL:
+    case BLE_FILM_TRANS_CH_CTRL_SETTINGS:
         return true;
     default:
         return false;
@@ -1841,6 +1842,23 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             }
             break;
         }
+        case BLE_FILM_TRANS_CH_CTRL_LED_MODE : // LED 模式设置
+        {
+            if(cmd->len == 1 && cmd->pdata[0] < SERVICE_LED_MODE_NUM)
+            {
+                g_service_param.sys.led_mode = cmd->pdata[0];
+                service_param_save();
+            }
+            uint8_t mode = g_service_param.sys.led_mode;
+            service_ble_send_resp(cmd->ch, &mode, 1);
+            break;
+        }
+        case BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET : // LED 模式查询
+        {
+            uint8_t mode = g_service_param.sys.led_mode;
+            service_ble_send_resp(cmd->ch, &mode, 1);
+            break;
+        }
         case BLE_FILM_TRANS_CH_CTRL_WIFI_ENABLE : // WiFi开关设置
         {
             if(cmd->len == 1 && (cmd->pdata[0] == 0 || cmd->pdata[0] == 1))
@@ -2129,6 +2147,8 @@ static void ble_cmd_process(ble_cmd_t *cmd)
         case BLE_FILM_TRANS_CH_APP_TEMPLATE_PARAM_GET :
         case BLE_FILM_TRANS_CH_APP_ANIM_PARAM :
         case BLE_FILM_TRANS_CH_APP_ANIM_PARAM_GET :
+        case BLE_FILM_TRANS_CH_CTRL_SETTINGS :
+        case BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET :
 #if (SYS_NFC_ENABLE == 1)
         case BLE_FILM_TRANS_CH_NFC_CARD_BEGIN :
         case BLE_FILM_TRANS_CH_NFC_CARD_DATA :

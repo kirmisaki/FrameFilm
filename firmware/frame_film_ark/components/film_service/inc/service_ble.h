@@ -54,6 +54,27 @@ extern "C"{
 #define BLE_FILM_TRANS_CH_CTRL_SLEEPMODE_TIME          (0x29) // 定时唤醒开关时间设置（单位分钟）
 #define BLE_FILM_TRANS_CH_CTRL_SLEEPMODE_TIME_GET      (0x2A) // 定时唤醒开关时间查询（单位分钟）
 #define BLE_FILM_TRANS_CH_CTRL_SDRESET                 (0x2B) // SD卡格式化
+#define BLE_FILM_TRANS_CH_CTRL_LED_MODE                (0x2C) // LED 模式设置（0=常亮 1=关闭 2=自动熄灭）
+#define BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET            (0x2D) // LED 模式查询
+
+/* 系统设置 TLV：0x62 设置（app 层应用后回当前快照），0x6F 查询快照。
+   TAG 表与经典固件共用，见 docs/blecmd/blecmd_protocol.md §3.10。 */
+#define BLE_FILM_TRANS_CH_CTRL_SETTINGS                (0x62)
+#define BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET            (0x6F)
+
+#define BLE_SETTINGS_TAG_SLEEP_TIMEOUT                 (0x01) // u16 秒
+#define BLE_SETTINGS_TAG_LED_BRIGHTNESS                (0x02) // u8 1~100
+#define BLE_SETTINGS_TAG_LED_MODE                      (0x03) // u8 0~2
+#define BLE_SETTINGS_TAG_LANGUAGE                      (0x04) // u8 0=中文 1=English
+#define BLE_SETTINGS_TAG_BOOT_PAGE                     (0x05) // u8 0=显示 1=跳过
+#define BLE_SETTINGS_TAG_START_APP                     (0x06) // u8 app_start_t
+#define BLE_SETTINGS_TAG_SCREENSHOT                    (0x07) // u8 0/1
+#define BLE_SETTINGS_TAG_NFC                           (0x08) // u8 0/1（NFC 机型）
+#define BLE_SETTINGS_TAG_BT                            (0x09) // u8 0/1
+#define BLE_SETTINGS_TAG_WIFI                          (0x0A) // u8 0/1
+#define BLE_SETTINGS_TAG_SLEEP_MODE                    (0x0B) // u8 0/1
+#define BLE_SETTINGS_TAG_AUTO_WAKE                     (0x0C) // u8 0/1
+#define BLE_SETTINGS_TAG_WAKE_INTERVAL                 (0x0D) // u16 分钟
 // 网络控制
 #define BLE_FILM_TRANS_CH_CTRL_WIFI_ENABLE             (0x30) // WiFi开关设置
 #define BLE_FILM_TRANS_CH_CTRL_WIFI_ENABLE_GET         (0x31) // WiFi开关查询

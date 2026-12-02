@@ -38,6 +38,11 @@ function initNavigation() {
             }
             if (scroller) scroller.scrollTop = 0;
             window.scrollTo(0, 0);
+            // 进入设备设置页时读取一次系统设置（0x6F）；未连接或旧固件会静默失败
+            if (pageId === 'config-page' && typeof loadDeviceSettings === 'function' &&
+                typeof device !== 'undefined' && device && device.gatt && device.gatt.connected) {
+                loadDeviceSettings();
+            }
         });
     });
 }

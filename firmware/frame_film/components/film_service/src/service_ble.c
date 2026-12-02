@@ -49,6 +49,7 @@
 #include "service_film.h"
 #include "service_ota.h"
 #include "service_param.h"
+#include "service_monitor.h"
 #include "service_wifi.h"
 #include "service_log.h"
 
@@ -58,6 +59,71 @@
  * MACROS
  */
 #define BLE_RESP_DATA_MAX          (192)
+
+/* 系统设置 TLV 组包：TAG(1) + LEN(1) + VALUE，多字节大端 */
+static uint8_t settings_tlv_put_u8(uint8_t *out, uint8_t tag, uint8_t v)
+{
+    out[0] = tag;
+    out[1] = 1;
+    out[2] = v;
+    return 3;
+}
+
+static uint8_t settings_tlv_put_u16(uint8_t *out, uint8_t tag, uint16_t v)
+{
+    out[0] = tag;
+    out[1] = 2;
+    out[2] = (uint8_t)(v >> 8);
+    out[3] = (uint8_t)v;
+    return 4;
+}
+
+/* 经典固件支持的设置快照（TAG 与 Ark 共用） */
+static uint8_t settings_snapshot_build(uint8_t *out, uint8_t max)
+{
+    uint8_t n = 0;
+    uint16_t sleep_sec = g_service_param_setting.auto_sleep_sec;
+
+    if(sleep_sec < 10u)
+    {
+        sleep_sec = 60u;   // 未设置时与固件默认值一致（1 分钟）
+    }
+    if((uint16_t)(n + 4u) <= max)
+    {
+        n += settings_tlv_put_u16(&out[n], BLE_SETTINGS_TAG_SLEEP_TIMEOUT, sleep_sec);
+    }
+    if((uint16_t)(n + 3u) <= max)
+    {
+        n += settings_tlv_put_u8(&out[n], BLE_SETTINGS_TAG_LED_BRIGHTNESS,
+                                 g_service_param_setting.led_brightness);
+    }
+    if((uint16_t)(n + 3u) <= max)
+    {
+        n += settings_tlv_put_u8(&out[n], BLE_SETTINGS_TAG_LED_MODE,
+                                 g_service_param_extra.led_mode);
+    }
+    if((uint16_t)(n + 3u) <= max)
+    {
+        n += settings_tlv_put_u8(&out[n], BLE_SETTINGS_TAG_WIFI,
+                                 g_service_param.network.wifi_enable ? 1u : 0u);
+    }
+    if((uint16_t)(n + 3u) <= max)
+    {
+        n += settings_tlv_put_u8(&out[n], BLE_SETTINGS_TAG_SLEEP_MODE,
+                                 g_service_param.sleep.sleep_mode ? 1u : 0u);
+    }
+    if((uint16_t)(n + 3u) <= max)
+    {
+        n += settings_tlv_put_u8(&out[n], BLE_SETTINGS_TAG_AUTO_WAKE,
+                                 g_service_param.sleep.sleep_auto ? 1u : 0u);
+    }
+    if((uint16_t)(n + 4u) <= max)
+    {
+        n += settings_tlv_put_u16(&out[n], BLE_SETTINGS_TAG_WAKE_INTERVAL,
+                                  g_service_param.sleep.sleep_time);
+    }
+    return n;
+}
 
 /* 设备名固定前缀（机型识别用，用户只能改后缀）。
    完整名受广播名上限 29B 约束：不同机型前缀长度不同（blu_ink 的
@@ -1114,6 +1180,122 @@ static void ble_cmd_process(ble_cmd_t *cmd)
         {
             uint8_t mode = g_service_param_extra.led_mode;
             service_ble_send_resp(cmd->ch, &mode, 1);
+            break;
+        }
+        case BLE_FILM_TRANS_CH_CTRL_SETTINGS : // 系统设置 TLV（写）
+        {
+            uint8_t off = 0;
+            uint8_t changed = 0;
+
+            while((uint16_t)off + 2u <= cmd->len)
+            {
+                uint8_t tag = cmd->pdata[off];
+                uint8_t vlen = cmd->pdata[off + 1u];
+                const uint8_t *v;
+
+                if((uint16_t)off + 2u + vlen > cmd->len)
+                {
+                    break;
+                }
+                v = &cmd->pdata[off + 2u];
+
+                switch(tag)
+                {
+                case BLE_SETTINGS_TAG_SLEEP_TIMEOUT:
+                    if(vlen == 2)
+                    {
+                        uint16_t sec = (uint16_t)(((uint16_t)v[0] << 8) | v[1]);
+                        if(sec >= 10u && sec <= 3600u)
+                        {
+                            g_service_param_setting.auto_sleep_sec = sec;
+                            service_monitor_set_auto_sleep_timeout(sec);
+                            changed = 1;
+                        }
+                    }
+                    break;
+                case BLE_SETTINGS_TAG_LED_BRIGHTNESS:
+                    if(vlen == 1 && v[0] >= 1u && v[0] <= 100u)
+                    {
+                        g_service_param_setting.led_brightness = v[0];
+                        service_monitor_set_led_brightness(v[0]);
+                        changed = 1;
+                    }
+                    break;
+                case BLE_SETTINGS_TAG_LED_MODE:
+                    if(vlen == 1 && v[0] < SERVICE_LED_MODE_NUM)
+                    {
+                        g_service_param_extra.led_mode = v[0];
+                        service_param_extra_save();
+                        changed = 1;
+                    }
+                    break;
+                case BLE_SETTINGS_TAG_WIFI:
+                    if(vlen == 1 && v[0] <= 1u)
+                    {
+                        g_service_param.network.wifi_enable = v[0];
+                        service_param_save();
+                        if(v[0])
+                        {
+                            service_wifi_init();
+                        }
+                        else
+                        {
+                            service_wifi_disconnect();
+                            service_wifi_deinit();
+                        }
+                        changed = 1;
+                    }
+                    break;
+                case BLE_SETTINGS_TAG_SLEEP_MODE:
+                    if(vlen == 1 && v[0] <= 1u)
+                    {
+                        g_service_param.sleep.sleep_mode = v[0];
+                        service_param_save();
+                        changed = 1;
+                    }
+                    break;
+                case BLE_SETTINGS_TAG_AUTO_WAKE:
+                    if(vlen == 1 && v[0] <= 1u)
+                    {
+                        g_service_param.sleep.sleep_auto = v[0];
+                        service_param_save();
+                        changed = 1;
+                    }
+                    break;
+                case BLE_SETTINGS_TAG_WAKE_INTERVAL:
+                    if(vlen == 2)
+                    {
+                        uint16_t min = (uint16_t)(((uint16_t)v[0] << 8) | v[1]);
+                        if(min >= 10u && min <= 2880u)
+                        {
+                            g_service_param.sleep.sleep_time = min;
+                            service_param_save();
+                            changed = 1;
+                        }
+                    }
+                    break;
+                default:
+                    break;
+                }
+                off = (uint8_t)(off + 2u + vlen);
+            }
+
+            if(changed)
+            {
+                service_param_setting_save();
+            }
+            {
+                uint8_t out[48];
+                uint8_t n = settings_snapshot_build(out, (uint8_t)sizeof(out));
+                service_ble_send_resp(cmd->ch, out, n);
+            }
+            break;
+        }
+        case BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET : // 系统设置 TLV（读）
+        {
+            uint8_t out[48];
+            uint8_t n = settings_snapshot_build(out, (uint8_t)sizeof(out));
+            service_ble_send_resp(cmd->ch, out, n);
             break;
         }
         case BLE_FILM_TRANS_CH_DEVICE_NAME_GET : // 查询蓝牙完整名

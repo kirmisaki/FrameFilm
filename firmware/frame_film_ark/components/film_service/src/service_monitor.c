@@ -61,12 +61,10 @@
 
 // LED管理参数
 #define MONITOR_LED_UPDATE_INTERVAL_MS           (500)    // LED状态更新间隔 500ms（只决定"颜色多久复核一次"，呼吸节拍在 hal_led 里）
-// 呼吸亮度区间（0~100）。两端不取 0/100：不熄灭（最暗仍有底光）也不会太刺眼。
-// 换算成 WS2812 通道值 = 255 × 该值 / 100，当前 1~10 即 2~25。
-// 暗端发涩可以把 MIN 往上提：通道差 1 级在暗端的**相对**变化很大（2→3 是 50% 亮度），
-// MIN 提到 3 后单级变化降到 ~8%，代价是最暗不再那么暗。
-#define MONITOR_LED_BREATH_MIN                   (1)
-#define MONITOR_LED_BREATH_MAX                   (10)
+// 亮度设置即实际 WS2812 亮度上限（1~100%），默认 10% 保持原观感；
+// 最暗端取上限的 1/10（至少 1%），低亮度时仍能看出呼吸。
+// 换算成 WS2812 通道值 = 255 × 该值 / 100。
+#define MONITOR_LED_BREATH_MIN_DIV               (10)
 // 呼吸周期（毫秒）：只决定快慢，跟平滑度无关（抖动节拍固定 200Hz，在 hal_led 里）。
 // 觉得太快就调大这个值，不会变粗糙。
 #define MONITOR_LED_BREATH_PERIOD_MS             (3000)
@@ -99,6 +97,7 @@ typedef struct
     uint8_t ble_connected_prev;  // 用于把"连接状态变化"也算成一次操作
     uint8_t bat_level;
     uint8_t led_on;              // LED 当前是否点着（关闭模式 / 自动熄灯都会置 0）
+    uint8_t led_brightness;      // 当前呼吸使用的亮度（变化时重启呼吸）
     uint32_t led_color;          // 当前呼吸的颜色（0 = 未点着）
     uint32_t led_idle_ticks;     // "自动"模式下距上次操作的节拍数
     uint32_t sleep_counter;
@@ -119,6 +118,8 @@ static TaskHandle_t m_monitor_task_hdl = NULL;
 static QueueHandle_t m_monitor_msg_hdl = NULL;
 static TimerHandle_t m_monitor_timer = NULL;
 static monitor_state_t m_monitor_state;
+/* LED 亮度百分比（1~100）：由设置页 / BLE 设置通道写入 */
+static uint8_t m_led_brightness = 10;
 static atomic_bool m_sleep_pending = false;
 static service_monitor_sleep_prepare_cb_t m_sleep_prepare_cb = NULL;
 
@@ -219,6 +220,14 @@ void service_monitor_set_auto_sleep_timeout(uint32_t sec)
     m_monitor_state.wakeup_ticks = sec * 1000u / MONITOR_SLEEP_CHECK_INTERVAL_MS;
     m_monitor_state.sleep_counter = 0;   // 重新计时，改完立即按新值生效
     sys_logi(MONITOR_TAG, "auto sleep timeout: %u s", (unsigned)sec);
+}
+
+void service_monitor_set_led_brightness(uint8_t percent)
+{
+    if(percent < 1u) { percent = 1u; }
+    if(percent > 100u) { percent = 100u; }
+    m_led_brightness = percent;
+    sys_logi(MONITOR_TAG, "led brightness: %u%%", (unsigned)percent);
 }
 
 static void monitor_task_handle(void *pvParameters)
@@ -346,11 +355,20 @@ static void monitor_led_manage_event(void)
     }
     /* 这里只决定"亮什么色"，呼吸的明暗节拍由 hal_led 自己跑。
        颜色没变就不重启：重启会把相位拉回 0，看着像闪了一下。 */
-    else if(!m_monitor_state.led_on || led_color != m_monitor_state.led_color)
+    else if(!m_monitor_state.led_on || led_color != m_monitor_state.led_color ||
+            m_led_brightness != m_monitor_state.led_brightness)
     {
+        uint32_t max_brightness = m_led_brightness;
+        uint32_t min_brightness = max_brightness / MONITOR_LED_BREATH_MIN_DIV;
+
+        if(min_brightness < 1u)
+        {
+            min_brightness = 1u;
+        }
         m_monitor_state.led_on = 1;
         m_monitor_state.led_color = led_color;
-        hal_led_breath_start(led_color, MONITOR_LED_BREATH_MIN, MONITOR_LED_BREATH_MAX,
+        m_monitor_state.led_brightness = m_led_brightness;
+        hal_led_breath_start(led_color, min_brightness, max_brightness,
                              MONITOR_LED_BREATH_PERIOD_MS);
     }
 

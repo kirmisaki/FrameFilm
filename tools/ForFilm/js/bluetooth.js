@@ -339,6 +339,22 @@ const BLE_FILM_TRANS_CH_CAPABILITIES_GET = 0x59;
 const BLE_FILM_TRANS_CH_HARDWARE_INFO_GET = 0x5D;
 const BLE_FILM_TRANS_CH_CTRL_LED_MODE = 0x2C;
 const BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET = 0x2D;
+// 系统设置 TLV（经典固件与 Ark 共用）：0x62 写（回快照），0x6F 读快照
+const BLE_FILM_TRANS_CH_CTRL_SETTINGS = 0x62;
+const BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET = 0x6F;
+const BLE_SETTINGS_TAG_SLEEP_TIMEOUT = 0x01;   // u16 秒
+const BLE_SETTINGS_TAG_LED_BRIGHTNESS = 0x02;  // u8 1~100
+const BLE_SETTINGS_TAG_LED_MODE = 0x03;        // u8 0~2
+const BLE_SETTINGS_TAG_LANGUAGE = 0x04;        // u8
+const BLE_SETTINGS_TAG_BOOT_PAGE = 0x05;       // u8
+const BLE_SETTINGS_TAG_START_APP = 0x06;       // u8
+const BLE_SETTINGS_TAG_SCREENSHOT = 0x07;      // u8
+const BLE_SETTINGS_TAG_NFC = 0x08;             // u8
+const BLE_SETTINGS_TAG_BT = 0x09;              // u8
+const BLE_SETTINGS_TAG_WIFI = 0x0A;            // u8
+const BLE_SETTINGS_TAG_SLEEP_MODE = 0x0B;      // u8
+const BLE_SETTINGS_TAG_AUTO_WAKE = 0x0C;       // u8
+const BLE_SETTINGS_TAG_WAKE_INTERVAL = 0x0D;   // u16 分钟
 
 // 蓝牙实时日志（经典固件与 Ark）：0x5E 开关/查询（1B：0=关 1=开；空=查询，设备回 1B 状态），
 // 0x5F 设备→连接端的日志流（DATA 为原始日志文本，按 192B 分块可能半行）
@@ -496,6 +512,8 @@ async function onDeviceConnected(deviceName) {
     bindArkDevice();
     bindArkUploadControls();
     syncPhotoModeAvailability();
+    if (typeof syncClassicControlsAvailability === 'function') syncClassicControlsAvailability();
+    syncSettingsAvailability();
     window.fileListBuffer = [];
     bleCmdQueue = [];
 
@@ -536,6 +554,12 @@ async function onDeviceConnected(deviceName) {
 
     scheduleConnectionTask(5000, () => {
         sendBleSleepTimeGet();
+    });
+
+    scheduleConnectionTask(4200, () => {
+        if (document.getElementById('config-page')?.classList.contains('active')) {
+            loadDeviceSettings();
+        }
     });
 
     scheduleConnectionTask(5500, () => {
@@ -1714,10 +1738,23 @@ async function loadClassicDeviceInfo() {
     }
 }
 
+// 有 RGB 指示灯、且支持 0x2C/0x2D 的机型：经典三机型 + 通行证版（blu-ink 无 LED）
+function supportsLedControls() {
+    return (typeof isClassicFilmDevice === 'function' && isClassicFilmDevice()) ||
+           currentDeviceType === 'FRAMEFILMARK';
+}
+
+// 支持系统设置 TLV（0x62/0x6F）的机型：经典三机型、blu-ink 与通行证版
+function supportsDeviceSettings() {
+    return currentDeviceType === 'FRAMEFILMARK' ||
+           currentDeviceType === 'FRAMEFILMBLUINK' ||
+           (typeof isClassicFilmDevice === 'function' && isClassicFilmDevice());
+}
+
 async function loadClassicLedMode() {
     var select = document.getElementById('classic-led-mode');
     var status = document.getElementById('classic-led-status');
-    if (!select || typeof isClassicFilmDevice !== 'function' || !isClassicFilmDevice()) return;
+    if (!select || !supportsLedControls()) return;
     if (status) status.textContent = '正在读取…';
     try {
         var reply = await requestClassic(BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET, null, 2500);
@@ -1732,7 +1769,7 @@ async function loadClassicLedMode() {
 async function saveClassicLedMode() {
     var select = document.getElementById('classic-led-mode');
     var status = document.getElementById('classic-led-status');
-    if (!select || typeof isClassicFilmDevice !== 'function' || !isClassicFilmDevice()) return;
+    if (!select || !supportsLedControls()) return;
     var value = parseInt(select.value, 10);
     if (isNaN(value) || value < 0 || value > 2) value = 0;
     if (status) status.textContent = '正在保存…';
@@ -1745,14 +1782,227 @@ async function saveClassicLedMode() {
     }
 }
 
+// ==================== 系统设置 TLV（0x62 / 0x6F） ====================
+function settingsTlvU8(tag, value) {
+    return [tag, 1, value & 0xFF];
+}
+
+function settingsTlvU16(tag, value) {
+    return [tag, 2, (value >> 8) & 0xFF, value & 0xFF];
+}
+
+function parseSettingsTlv(bytes) {
+    var out = {};
+    var i = 0;
+    while (i + 2 <= bytes.length) {
+        var tag = bytes[i];
+        var len = bytes[i + 1];
+        if (i + 2 + len > bytes.length) break;
+        if (len === 1) out[tag] = bytes[i + 2];
+        else if (len === 2) out[tag] = (bytes[i + 2] << 8) | bytes[i + 3];
+        i += 2 + len;
+    }
+    return out;
+}
+
+function formatSleepTimeout(seconds) {
+    return seconds < 60 ? seconds + '秒' : Math.round(seconds / 60) + '分钟';
+}
+
+function updateSleepTimeoutDisplay(seconds) {
+    var select = document.getElementById('sleep-timeout-select');
+    var value = document.getElementById('sleep-timeout-value');
+    if (select) select.value = String(seconds);
+    if (value) value.textContent = formatSleepTimeout(seconds);
+    debugLog('自动休眠时长: ' + formatSleepTimeout(seconds));
+}
+
+function updateLedBrightnessDisplay(percent) {
+    var slider = document.getElementById('led-brightness');
+    var value = document.getElementById('led-brightness-value');
+    if (slider) slider.value = String(percent);
+    if (value) value.textContent = percent + '%';
+}
+
+function applyDeviceSettings(settings) {
+    if (!settings || Object.keys(settings).length === 0) return;
+    var fields = document.getElementById('ark-settings-fields');
+    if (fields) fields.hidden = false;
+    if (settings[BLE_SETTINGS_TAG_SLEEP_TIMEOUT] !== undefined) {
+        updateSleepTimeoutDisplay(settings[BLE_SETTINGS_TAG_SLEEP_TIMEOUT]);
+    }
+    if (settings[BLE_SETTINGS_TAG_LED_BRIGHTNESS] !== undefined) {
+        updateLedBrightnessDisplay(settings[BLE_SETTINGS_TAG_LED_BRIGHTNESS]);
+    }
+    if (settings[BLE_SETTINGS_TAG_LED_MODE] !== undefined) {
+        var led = document.getElementById('classic-led-mode');
+        if (led) led.value = String(settings[BLE_SETTINGS_TAG_LED_MODE]);
+    }
+    if (settings[BLE_SETTINGS_TAG_LANGUAGE] !== undefined) {
+        var lang = document.getElementById('ark-language-select');
+        if (lang) lang.value = String(settings[BLE_SETTINGS_TAG_LANGUAGE]);
+    }
+    if (settings[BLE_SETTINGS_TAG_BOOT_PAGE] !== undefined) {
+        var boot = document.getElementById('ark-boot-page-select');
+        if (boot) boot.value = String(settings[BLE_SETTINGS_TAG_BOOT_PAGE]);
+    }
+    if (settings[BLE_SETTINGS_TAG_START_APP] !== undefined) {
+        var start = document.getElementById('ark-start-app-select');
+        if (start) start.value = String(settings[BLE_SETTINGS_TAG_START_APP]);
+    }
+    var shotRow = document.getElementById('ark-screenshot-row');
+    if (settings[BLE_SETTINGS_TAG_SCREENSHOT] !== undefined) {
+        var shot = document.getElementById('ark-screenshot-switch');
+        if (shot) shot.checked = settings[BLE_SETTINGS_TAG_SCREENSHOT] === 1;
+        if (shotRow) shotRow.style.display = '';
+    } else if (shotRow) {
+        shotRow.style.display = 'none';
+    }
+    var nfcRow = document.getElementById('ark-nfc-row');
+    if (settings[BLE_SETTINGS_TAG_NFC] !== undefined) {
+        var nfc = document.getElementById('ark-nfc-switch');
+        if (nfc) nfc.checked = settings[BLE_SETTINGS_TAG_NFC] === 1;
+        if (nfcRow) nfcRow.style.display = '';
+    } else if (nfcRow) {
+        nfcRow.style.display = 'none';
+    }
+    if (settings[BLE_SETTINGS_TAG_BT] !== undefined) {
+        var bt = document.getElementById('ark-bt-switch');
+        if (bt) bt.checked = settings[BLE_SETTINGS_TAG_BT] === 1;
+    }
+    if (settings[BLE_SETTINGS_TAG_WIFI] !== undefined) {
+        var wifi = document.getElementById('wifi-enable-switch');
+        if (wifi) wifi.checked = settings[BLE_SETTINGS_TAG_WIFI] === 1;
+    }
+    if (settings[BLE_SETTINGS_TAG_SLEEP_MODE] !== undefined) {
+        updateSleepSwitchDisplay(settings[BLE_SETTINGS_TAG_SLEEP_MODE]);
+    }
+    if (settings[BLE_SETTINGS_TAG_AUTO_WAKE] !== undefined) {
+        updateAutoWakeSwitchDisplay(settings[BLE_SETTINGS_TAG_AUTO_WAKE]);
+    }
+    if (settings[BLE_SETTINGS_TAG_WAKE_INTERVAL] !== undefined) {
+        updateWakeDurationDisplay(settings[BLE_SETTINGS_TAG_WAKE_INTERVAL]);
+    }
+}
+
+async function loadDeviceSettings() {
+    if (!supportsDeviceSettings()) return;
+    var status = document.getElementById('ark-settings-status');
+    try {
+        var reply = await requestClassic(BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET, null, 2000);
+        if (!reply || reply.length < 3) throw new Error('设备未返回设置');
+        applyDeviceSettings(parseSettingsTlv(reply));
+        if (status) status.textContent = '设置已读取。';
+    } catch (error) {
+        var fields = document.getElementById('ark-settings-fields');
+        if (fields) fields.hidden = true;
+        if (status) status.textContent = '设备未返回设置（可能需更新固件）：' + error.message;
+        debugLog('读取系统设置失败: ' + error.message, 'error');
+    }
+}
+
+let settingsWriteChain = Promise.resolve(null);
+
+function sendDeviceSetting(tag, value, wide) {
+    if (!device || !characteristic) {
+        showMessage('请先连接设备', 'error');
+        return Promise.resolve(null);
+    }
+    var payload = wide ? settingsTlvU16(tag, value) : settingsTlvU8(tag, value);
+    var task = async function () {
+        try {
+            var reply = await requestClassic(BLE_FILM_TRANS_CH_CTRL_SETTINGS, new Uint8Array(payload), 3000);
+            if (reply && reply.length >= 3) {
+                applyDeviceSettings(parseSettingsTlv(reply));
+                return reply;
+            }
+            showMessage('设备未确认设置（可能正忙或固件不支持）', 'error');
+            return null;   // 设备忙时可能只回 1 字节状态
+        } catch (error) {
+            showMessage('设置失败：' + error.message, 'error');
+            debugLog('系统设置写入失败: ' + error.message, 'error');
+            return null;
+        }
+    };
+    // 串行化：快速连续修改多项时不要撞上 requestClassic 的“上一条命令未完成”
+    settingsWriteChain = settingsWriteChain.then(task, task);
+    return settingsWriteChain;
+}
+
+function updateLedBrightnessLabel() {
+    var slider = document.getElementById('led-brightness');
+    var value = document.getElementById('led-brightness-value');
+    if (slider && value) value.textContent = slider.value + '%';
+}
+
+async function applySleepTimeout() {
+    var select = document.getElementById('sleep-timeout-select');
+    if (!select) return;
+    var seconds = parseInt(select.value, 10);
+    var value = document.getElementById('sleep-timeout-value');
+    if (value) value.textContent = formatSleepTimeout(seconds);
+    var reply = await sendDeviceSetting(BLE_SETTINGS_TAG_SLEEP_TIMEOUT, seconds, true);
+    if (reply) showMessage('自动休眠时长已设为 ' + formatSleepTimeout(seconds), 'success');
+}
+
+async function applyLedBrightness() {
+    var slider = document.getElementById('led-brightness');
+    if (!slider) return;
+    var percent = parseInt(slider.value, 10);
+    updateLedBrightnessDisplay(percent);
+    var reply = await sendDeviceSetting(BLE_SETTINGS_TAG_LED_BRIGHTNESS, percent, false);
+    if (reply) showMessage('LED 亮度已设为 ' + percent + '%', 'success');
+}
+
+function applyArkLanguage() {
+    var el = document.getElementById('ark-language-select');
+    if (el) sendDeviceSetting(BLE_SETTINGS_TAG_LANGUAGE, parseInt(el.value, 10), false);
+}
+
+function applyArkBootPage() {
+    var el = document.getElementById('ark-boot-page-select');
+    if (el) sendDeviceSetting(BLE_SETTINGS_TAG_BOOT_PAGE, parseInt(el.value, 10), false);
+}
+
+function applyArkStartApp() {
+    var el = document.getElementById('ark-start-app-select');
+    if (el) sendDeviceSetting(BLE_SETTINGS_TAG_START_APP, parseInt(el.value, 10), false);
+}
+
+function applyArkScreenshot() {
+    var el = document.getElementById('ark-screenshot-switch');
+    if (el) sendDeviceSetting(BLE_SETTINGS_TAG_SCREENSHOT, el.checked ? 1 : 0, false);
+}
+
+function applyArkNfc() {
+    var el = document.getElementById('ark-nfc-switch');
+    if (el) sendDeviceSetting(BLE_SETTINGS_TAG_NFC, el.checked ? 1 : 0, false);
+}
+
+function applyArkBt() {
+    var el = document.getElementById('ark-bt-switch');
+    if (!el) return;
+    if (!el.checked && !confirm('关闭蓝牙会立即断开与设备的连接，且无法再从网页重新开启。确定关闭？')) {
+        loadDeviceSettings();
+        return;
+    }
+    sendDeviceSetting(BLE_SETTINGS_TAG_BT, el.checked ? 1 : 0, false);
+}
+
+function syncSettingsAvailability() {
+    var connected = !!device && !!characteristic && !!device.gatt && !!device.gatt.connected;
+    var sleep = document.getElementById('sleep-timeout-select');
+    if (sleep) sleep.disabled = !(connected && supportsDeviceSettings());
+    var led = document.getElementById('classic-led-section');
+    if (led) led.style.display = (connected && supportsLedControls()) ? '' : 'none';
+}
+
 function syncClassicControlsAvailability() {
     var connected = !!device && !!characteristic && !!device.gatt && !!device.gatt.connected;
     var hasInfo = connected && typeof supportsClassicInfo === 'function' && supportsClassicInfo();
-    var hasLed = connected && typeof isClassicFilmDevice === 'function' && isClassicFilmDevice();
     var info = document.getElementById('classic-device-info-section');
-    var led = document.getElementById('classic-led-section');
     if (info) info.style.display = hasInfo ? '' : 'none';
-    if (led) led.style.display = hasLed ? '' : 'none';
+    syncSettingsAvailability();
 }
 
 // ==================== App 控制 / 动画参数（仅通行证版） ====================

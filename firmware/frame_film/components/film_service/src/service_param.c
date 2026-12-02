@@ -49,6 +49,8 @@
  * MACROS
  */
 #define SERVICE_FACTORY_DEFAULT_FLAG                            (0x22)
+/* 运行期设置独立键：与 FILMEXTRA 分开，升级后不会重置 LED 模式 / 蓝牙名 */
+#define SERVICE_SETTING_NVS_KEY                                 "FILMSET"
 
 /*********************************************************************
 * TYPEDEFS
@@ -69,12 +71,16 @@ static void service_param_set_default(void);
 static void service_param_extra_set_default(void);
 static void nvs_extra_load(void);
 static void nvs_extra_save(void);
+static void service_param_setting_set_default(void);
+static void nvs_setting_load(void);
+static void nvs_setting_save(void);
 
 /*********************************************************************
  * GLOBAL VARIABLES
  */
 ServiceParam_Def_t g_service_param = {0};
 ServiceExtra_Def_t g_service_param_extra = {0};
+ServiceSetting_Def_t g_service_param_setting = {0};
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -93,6 +99,7 @@ void service_param_init(void)
 {
     nvs_init();
     nvs_extra_load();
+    nvs_setting_load();
     service_param_ensure_device_id();
 }
 
@@ -137,6 +144,8 @@ void service_param_reset(void)
     nvs_param_save();
     service_param_extra_set_default();
     nvs_extra_save();
+    service_param_setting_set_default();
+    nvs_setting_save();
 }
 
 /**
@@ -145,6 +154,94 @@ void service_param_reset(void)
 void service_param_extra_save(void)
 {
     nvs_extra_save();
+}
+
+/**
+ * [service_param_setting_save 保存运行期设置]
+ */
+void service_param_setting_save(void)
+{
+    nvs_setting_save();
+}
+
+/**
+ * [service_param_setting_set_default 运行期设置默认值]
+ */
+static void service_param_setting_set_default(void)
+{
+    memset(&g_service_param_setting, 0, sizeof(g_service_param_setting));
+    g_service_param_setting.ver = SERVICE_SETTING_VER;
+    g_service_param_setting.auto_sleep_sec = SERVICE_SETTING_AUTO_SLEEP_UNSET;
+    g_service_param_setting.led_brightness = SERVICE_LED_BRIGHTNESS_DEFAULT;
+}
+
+/**
+ * [nvs_setting_load 读取运行期设置；缺失/版本不符/长度不符时重建默认值]
+ */
+static void nvs_setting_load(void)
+{
+    esp_err_t err;
+    nvs_handle_t my_nvs_handle;
+
+    err = nvs_open(SYS_M_NVS_NAMESPACE, NVS_READWRITE, &my_nvs_handle);
+    if(err != ESP_OK)
+    {
+        sys_loge("param", "setting nvs open failed: %s", esp_err_to_name(err));
+        service_param_setting_set_default();
+        return;
+    }
+
+    size_t required_size = sizeof(g_service_param_setting);
+    err = nvs_get_blob(my_nvs_handle, SERVICE_SETTING_NVS_KEY,
+                       &g_service_param_setting, &required_size);
+
+    if(err != ESP_OK || required_size != sizeof(g_service_param_setting) ||
+       g_service_param_setting.ver != SERVICE_SETTING_VER)
+    {
+        service_param_setting_set_default();
+        err = nvs_set_blob(my_nvs_handle, SERVICE_SETTING_NVS_KEY,
+                           &g_service_param_setting, sizeof(g_service_param_setting));
+        SYS_ERROR_CHECK(err);
+        if(err == ESP_OK)
+        {
+            err = nvs_commit(my_nvs_handle);
+            SYS_ERROR_CHECK(err);
+        }
+    }
+
+    /* 值域兜底：旧数据/脏数据 */
+    if(g_service_param_setting.led_brightness < 1 ||
+       g_service_param_setting.led_brightness > 100)
+    {
+        g_service_param_setting.led_brightness = SERVICE_LED_BRIGHTNESS_DEFAULT;
+    }
+
+    nvs_close(my_nvs_handle);
+}
+
+/**
+ * [nvs_setting_save 保存运行期设置]
+ */
+static void nvs_setting_save(void)
+{
+    esp_err_t err;
+    nvs_handle_t my_nvs_handle;
+
+    err = nvs_open(SYS_M_NVS_NAMESPACE, NVS_READWRITE, &my_nvs_handle);
+    SYS_ERROR_CHECK(err);
+    if(err == ESP_OK)
+    {
+        err = nvs_set_blob(my_nvs_handle, SERVICE_SETTING_NVS_KEY,
+                           &g_service_param_setting, sizeof(g_service_param_setting));
+        SYS_ERROR_CHECK(err);
+        if(err == ESP_OK)
+        {
+            err = nvs_commit(my_nvs_handle);
+            SYS_ERROR_CHECK(err);
+        }
+    }
+
+    nvs_close(my_nvs_handle);
 }
 
 /**

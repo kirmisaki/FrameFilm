@@ -365,9 +365,11 @@ static uint8_t idx_of_u16(const uint16_t *tab, uint8_t num, uint16_t v)
 /* ---- 设置页持久化参数（app4 槽位）----
    自动休眠超时只存一份"候选下标"。不放进 ServiceParam_Def_t —— 改它的布局会
    触发整体参数重置，连带清掉 WiFi 配网与时区。 */
-#define SET_CFG_VER         (1)
+#define SET_CFG_VER         (2)     // v2 增加 LED 亮度；v1 只有休眠超时下标
+#define SET_CFG_VER_V1      (1)
 typedef struct {
     uint8_t sleep_timeout_sel;
+    uint8_t led_brightness;     // 1~100（%）
 } settings_cfg_t;
 static settings_cfg_t m_cfg;
 static uint8_t m_cfg_loaded = 0;
@@ -376,13 +378,28 @@ static settings_cfg_t *settings_cfg_get(void)
 {
     if(!m_cfg_loaded)
     {
+        uint8_t v1_sel = SLEEP_TO_DEFAULT;
+
         m_cfg_loaded = 1;
         m_cfg.sleep_timeout_sel = SLEEP_TO_DEFAULT;
+        m_cfg.led_brightness = 10;      // 实际 WS2812 亮度上限（%），10 保持原观感
         if(service_param_app_load(SERVICE_PARAM_APP_ID_SETTINGS, &m_cfg,
-                                  (uint16_t)sizeof(m_cfg), SET_CFG_VER) != 0 ||
-           m_cfg.sleep_timeout_sel >= SLEEP_TO_OPT_NUM)
+                                  (uint16_t)sizeof(m_cfg), SET_CFG_VER) != 0)
+        {
+            /* 旧版（只有休眠超时 1 字节）迁移 */
+            if(service_param_app_load(SERVICE_PARAM_APP_ID_SETTINGS, &v1_sel,
+                                      (uint16_t)sizeof(v1_sel), SET_CFG_VER_V1) == 0)
+            {
+                m_cfg.sleep_timeout_sel = v1_sel;
+            }
+        }
+        if(m_cfg.sleep_timeout_sel >= SLEEP_TO_OPT_NUM)
         {
             m_cfg.sleep_timeout_sel = SLEEP_TO_DEFAULT;
+        }
+        if(m_cfg.led_brightness < 1 || m_cfg.led_brightness > 100)
+        {
+            m_cfg.led_brightness = 10;
         }
     }
     return &m_cfg;
@@ -404,6 +421,7 @@ void app_settings_init(void)
     settings_cfg_t *cfg = settings_cfg_get();
 
     service_monitor_set_auto_sleep_timeout(SLEEP_TO_OPTS_SEC[cfg->sleep_timeout_sel % SLEEP_TO_OPT_NUM]);
+    service_monitor_set_led_brightness(cfg->led_brightness);
 }
 
 /**
@@ -437,6 +455,199 @@ static uint16_t tlv_get_u16(const uint8_t *tlv, uint8_t len, uint8_t tag, uint16
         }
     }
     return fallback;
+}
+
+/**
+ * @brief BLE 系统设置通道写入（app_task 上下文）
+ *
+ * 只处理本固件拥有的项；未知 TAG 跳过。值域非法时忽略该项，不影响同一包里其它项。
+ */
+void app_settings_ble_set(const uint8_t *tlv, uint8_t len)
+{
+    uint8_t off = 0;
+    app_tlv_t item;
+    settings_cfg_t *cfg = settings_cfg_get();
+
+    while(app_tlv_next(tlv, len, &off, &item))
+    {
+        switch(item.tag)
+        {
+        case BLE_SETTINGS_TAG_SLEEP_TIMEOUT:
+            if(item.len == 2)
+            {
+                uint16_t sec = app_tlv_be16(item.val);
+                uint8_t i;
+
+                for(i = 0; i < SLEEP_TO_OPT_NUM; i++)
+                {
+                    if(SLEEP_TO_OPTS_SEC[i] == sec)
+                    {
+                        cfg->sleep_timeout_sel = i;
+                        settings_cfg_save();
+                        service_monitor_set_auto_sleep_timeout(sec);
+                        break;
+                    }
+                }
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_LED_BRIGHTNESS:
+            if(item.len == 1 && item.val[0] >= 1 && item.val[0] <= 100)
+            {
+                cfg->led_brightness = item.val[0];
+                settings_cfg_save();
+                service_monitor_set_led_brightness(item.val[0]);
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_LED_MODE:
+            if(item.len == 1 && item.val[0] < SERVICE_LED_MODE_NUM)
+            {
+                g_service_param.sys.led_mode = item.val[0];
+                service_param_save();
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_LANGUAGE:
+            if(item.len == 1 && item.val[0] <= APP_LANGUAGE_EN)
+            {
+                app_language_set(item.val[0]);
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_BOOT_PAGE:
+            if(item.len == 1 && item.val[0] <= APP_BOOT_PAGE_SKIP)
+            {
+                app_boot_cfg_set(item.val[0], app_boot_cfg_get()->start_app);
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_START_APP:
+            if(item.len == 1 && item.val[0] < APP_START_NUM)
+            {
+                app_boot_cfg_set(app_boot_cfg_get()->boot_page, item.val[0]);
+            }
+            break;
+
+#if CONFIG_ARK_SCREENSHOT
+        case BLE_SETTINGS_TAG_SCREENSHOT:
+            if(item.len == 1 && item.val[0] <= 1)
+            {
+                app_screenshot_set(item.val[0]);
+            }
+            break;
+#endif
+
+#if (SYS_NFC_ENABLE == 1)
+        case BLE_SETTINGS_TAG_NFC:
+            if(item.len == 1 && item.val[0] <= 1)
+            {
+                app_wallet_set_nfc_enabled(item.val[0]);
+            }
+            break;
+#endif
+
+        case BLE_SETTINGS_TAG_BT:
+            if(item.len == 1 && item.val[0] <= 1)
+            {
+                service_ble_apply_enable(item.val[0]);
+                service_param_save();
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_WIFI:
+            if(item.len == 1 && item.val[0] <= 1)
+            {
+                g_service_param.network.wifi_enable = item.val[0];
+                service_param_save();
+                if(item.val[0])
+                {
+                    service_wifi_init();
+                }
+                else
+                {
+                    service_wifi_disconnect();
+                    service_wifi_deinit();
+                }
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_SLEEP_MODE:
+            if(item.len == 1 && item.val[0] <= 1)
+            {
+                g_service_param.sleep.sleep_mode = item.val[0];
+                service_param_save();
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_AUTO_WAKE:
+            if(item.len == 1 && item.val[0] <= 1)
+            {
+                g_service_param.sleep.sleep_auto = item.val[0];
+                service_param_save();
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_WAKE_INTERVAL:
+            if(item.len == 2)
+            {
+                uint16_t min = app_tlv_be16(item.val);
+
+                if(min >= 10 && min <= 2880)
+                {
+                    g_service_param.sleep.sleep_time = min;
+                    service_param_save();
+                }
+            }
+            break;
+
+        default:
+            break;
+        }
+    }
+}
+
+/**
+ * @brief 组当前设置快照 TLV（app_task 上下文）
+ */
+uint8_t app_settings_ble_get(uint8_t *out, uint8_t max)
+{
+    uint8_t n = 0;
+    settings_cfg_t *cfg = settings_cfg_get();
+
+#define SETTINGS_PUT_U8(tag, value)                                            \
+    do {                                                                       \
+        if((uint16_t)n + 3u > max) { return n; }                               \
+        n = (uint8_t)(n + app_tlv_put_u8(&out[n], (tag), (uint8_t)(value)));   \
+    } while(0)
+#define SETTINGS_PUT_U16(tag, value)                                           \
+    do {                                                                       \
+        if((uint16_t)n + 4u > max) { return n; }                               \
+        n = (uint8_t)(n + app_tlv_put_u16(&out[n], (tag), (uint16_t)(value))); \
+    } while(0)
+
+    SETTINGS_PUT_U16(BLE_SETTINGS_TAG_SLEEP_TIMEOUT,
+                     SLEEP_TO_OPTS_SEC[cfg->sleep_timeout_sel % SLEEP_TO_OPT_NUM]);
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_LED_BRIGHTNESS, cfg->led_brightness);
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_LED_MODE, g_service_param.sys.led_mode);
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_LANGUAGE, app_language_get());
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_BOOT_PAGE, app_boot_cfg_get()->boot_page);
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_START_APP, app_boot_cfg_get()->start_app);
+#if CONFIG_ARK_SCREENSHOT
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_SCREENSHOT, app_screenshot_enabled());
+#endif
+#if (SYS_NFC_ENABLE == 1)
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_NFC, app_wallet_nfc_enabled());
+#endif
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_BT, g_service_param.ble.ble_enable ? 1 : 0);
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_WIFI, g_service_param.network.wifi_enable ? 1 : 0);
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_SLEEP_MODE, g_service_param.sleep.sleep_mode ? 1 : 0);
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_AUTO_WAKE, g_service_param.sleep.sleep_auto ? 1 : 0);
+    SETTINGS_PUT_U16(BLE_SETTINGS_TAG_WAKE_INTERVAL, g_service_param.sleep.sleep_time);
+
+#undef SETTINGS_PUT_U8
+#undef SETTINGS_PUT_U16
+    return n;
 }
 
 /**

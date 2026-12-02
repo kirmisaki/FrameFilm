@@ -180,6 +180,10 @@ function onDeviceTypeChanged() {
     if (typeof syncClassicControlsAvailability === 'function') {
         syncClassicControlsAvailability();
     }
+    // 系统设置 TLV（0x62/0x6F）：自动休眠时长 / LED 亮度 / Ark 非 app 设置
+    if (typeof syncSettingsAvailability === 'function') {
+        syncSettingsAvailability();
+    }
     // 动画工坊：设备播放能力随机型变化（仅 ARK 可播）
     if (typeof animSyncDeviceAvailability === 'function') {
         animSyncDeviceAvailability();
