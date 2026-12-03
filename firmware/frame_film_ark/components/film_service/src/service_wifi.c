@@ -733,12 +733,10 @@ static uint8_t wifi_direct_download(const wifi_direct_args_t *args, uint32_t *re
    跟随跨站重定向，这里逐跳取 Location 重开，最多 4 跳。成功时返回 200 并给出长度。 */
 static int wifi_http_open_follow(esp_http_client_handle_t client, const char *url, int64_t *length)
 {
-    char next[768];
-    const char *target = url;
+    esp_http_client_set_url(client, url);
 
     for(int hop = 0; hop < 4; hop++)
     {
-        esp_http_client_set_url(client, target);
         if(esp_http_client_open(client, 0) != ESP_OK)
         {
             return -1;
@@ -754,16 +752,16 @@ static int wifi_http_open_follow(esp_http_client_handle_t client, const char *ur
             return status;
         }
 
-        char *location = NULL;
-        if(esp_http_client_get_header(client, "Location", &location) != ESP_OK ||
-           location == NULL || strlen(location) >= sizeof(next))
+        /* 302 的 Location 由 esp_http_client 内部解析到 client->location。
+           注意 esp_http_client_get_header() 读的是"请求头"，拿不到响应头，
+           必须用 set_redirection 让 client 自己切到跳转地址。 */
+        esp_err_t err = esp_http_client_set_redirection(client);
+
+        esp_http_client_close(client);
+        if(err != ESP_OK)
         {
-            esp_http_client_close(client);
             return -1;
         }
-        strlcpy(next, location, sizeof(next));
-        esp_http_client_close(client);
-        target = next;
     }
     return -1;
 }
@@ -772,7 +770,9 @@ static uint8_t wifi_direct_ota_download(const wifi_direct_args_t *args, uint32_t
 {
     esp_http_client_config_t cfg = {
         .url = args->url,
-        .timeout_ms = 5000,
+        /* 走路由器代理（fake-IP）时首包可能慢，5s 太紧；读超时另由下载循环的
+           120s 空闲期限兜底 */
+        .timeout_ms = 20000,
         /* GitHub 302 到 CDN 的签名 URL 很长：Location 头与重定向后的请求行
            都可能超过默认 1KB，留 4KB 避免截断 / "Out of buffer" */
         .buffer_size = 4096,
@@ -876,6 +876,7 @@ static void wifi_direct_task(void *arg)
     bool have_ps = false;
     bool ap_touched = false;
     bool ble_paused = false;
+    bool same_ap = false;   // 已连在目标 AP 上：直接复用现网，不做断开/重连
 
     /* A heartbeat may already be in its HTTP request. Let it finish before changing STA. */
     uint32_t wait_start = xTaskGetTickCount();
@@ -896,10 +897,24 @@ static void wifi_direct_task(void *arg)
     if(!have_config && !error) error = WIFI_DIRECT_ERR_RESOURCE;
     if(!error)
     {
-        wifi_touched = true;
-        if(was_initialized) hal_wifi_disconnect();
+        /* 升级场景传的就是当前已保存的凭据：此刻已经连着同一个 AP，直接复用。
+           断线重连会引入一次完整的关联/DHCP 空窗，紧随其后的 TCP/TLS 容易
+           赶在路由/代理（如 Clash fake-IP）恢复转发之前发起而超时。 */
+        same_ap = !args->softap && was_connected && have_config &&
+                  strncmp((const char *)old_config.sta.ssid, args->ssid,
+                          sizeof(old_config.sta.ssid)) == 0;
+        if(same_ap)
+        {
+            sys_logi(WIFI_SERVICE_TAG, "Direct transfer on existing STA link (%s)", args->ssid);
+        }
+        else
+        {
+            wifi_touched = true;
+            if(was_initialized) hal_wifi_disconnect();
+        }
     }
-    if(!error && (was_initialized ? hal_wifi_set_ram_storage(true) : hal_wifi_init(true)) != ESP_OK)
+    if(!error && !same_ap &&
+       (was_initialized ? hal_wifi_set_ram_storage(true) : hal_wifi_init(true)) != ESP_OK)
         error = WIFI_DIRECT_ERR_RESOURCE;
     if(!error)
     {
@@ -949,7 +964,7 @@ static void wifi_direct_task(void *arg)
             }
         }
     }
-    else if(!error)
+    else if(!error && !same_ap)
     {
         if(hal_wifi_connect(args->ssid, args->password) != ESP_OK)
             error = WIFI_DIRECT_ERR_CONNECT;
