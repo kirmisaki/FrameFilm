@@ -31,6 +31,8 @@
 #include "led_strip.h"
 #include "driver/gpio.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #include "hal_led.h"
 #include "sys_log.h"
@@ -103,6 +105,11 @@ static led_t m_led =
     .initialized = false
 };
 
+/* RMT 刷新不是线程安全的：呼吸在 esp_timer 任务里 5ms 一次，而变色/熄灯/deinit
+   来自 monitor 任务。两边同时走 enable->transmit->wait->disable 会把通道状态搞乱
+   （表现为 "channel not in init state"，之后每次刷新都失败）。用互斥量串行化。 */
+static SemaphoreHandle_t m_led_lock;
+
 static esp_timer_handle_t m_breath_timer;   // 呼吸节拍（惰性创建，只创建一次）
 /* 呼吸亮度两端，单位是 **8 位通道刻度 0~255**，不是百分比。
    百分比是整数，MIN~MAX=1~10 这种小范围只剩 10 档可分辨，暗端会一格一格跳。 */
@@ -125,6 +132,16 @@ static led_strip_handle_t configure_led(void);
 static void led_breath_timer_cb(void *arg);
 static void led_apply_scale(uint32_t scale);
 
+/* 调用方必须已经持有 m_led_lock，且 m_rgb 有效 */
+static void led_write(uint32_t r, uint32_t g, uint32_t b)
+{
+    for (int i = 0; i < RGB_LED_NUMBERS; i++)
+    {
+        led_strip_set_pixel(m_rgb, i, r, g, b);
+    }
+    led_strip_refresh(m_rgb);
+}
+
 /*********************************************************************
  * GLOBAL FUNCTIONS
  */
@@ -139,6 +156,11 @@ static void led_apply_scale(uint32_t scale);
  */
 void hal_led_init(void)
 {
+    if (m_led_lock == NULL)
+    {
+        m_led_lock = xSemaphoreCreateMutex();
+    }
+
     m_rgb = configure_led();
     m_led.initialized = true;
 
@@ -192,8 +214,18 @@ void hal_led_set_color(uint32_t color)
 {
     uint32_t r = 0, g = 0, b = 0;
 
-    if (!m_led.initialized)
+    if (m_led_lock != NULL)
     {
+        xSemaphoreTake(m_led_lock, portMAX_DELAY);
+    }
+
+    /* 锁内再判一次：deinit 可能刚在另一个任务里完成 */
+    if (!m_led.initialized || m_rgb == NULL)
+    {
+        if (m_led_lock != NULL)
+        {
+            xSemaphoreGive(m_led_lock);
+        }
         return;
     }
 
@@ -205,11 +237,12 @@ void hal_led_set_color(uint32_t color)
         b = ((color & 0xff) * m_led.brightness / 100);
     }
 
-    for(int i = 0; i < RGB_LED_NUMBERS; i++)
+    led_write(r, g, b);
+
+    if (m_led_lock != NULL)
     {
-        led_strip_set_pixel(m_rgb, i, r, g, b);
+        xSemaphoreGive(m_led_lock);
     }
-    led_strip_refresh(m_rgb);
 }
 
 /**
@@ -239,6 +272,21 @@ static void led_apply_scale(uint32_t scale)
 {
     uint32_t r = 0, g = 0, b = 0;
 
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreTake(m_led_lock, portMAX_DELAY);
+    }
+
+    /* 呼吸定时器不跟随 deinit 一起消失，必须在这里挡住"已卸载"的句柄 */
+    if (!m_led.initialized || m_rgb == NULL)
+    {
+        if (m_led_lock != NULL)
+        {
+            xSemaphoreGive(m_led_lock);
+        }
+        return;
+    }
+
     if (scale > 255u)
     {
         scale = 255u;
@@ -251,14 +299,15 @@ static void led_apply_scale(uint32_t scale)
         b = ((m_led.color & 0xffu) * scale) / 255u;
     }
 
-    for (int i = 0; i < RGB_LED_NUMBERS; i++)
-    {
-        led_strip_set_pixel(m_rgb, i, r, g, b);
-    }
-    led_strip_refresh(m_rgb);
+    led_write(r, g, b);
 
     /* 同步百分比字段（向上取整：scale>0 时不能记成 0，否则会被 set_color 判成熄灭） */
     m_led.brightness = (scale > 0u) ? ((scale * 100u + 254u) / 255u) : 0u;
+
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreGive(m_led_lock);
+    }
 }
 
 /**
@@ -372,12 +421,24 @@ void hal_led_deinit(void)
     /* 先停呼吸：定时器不在对象树里，不停的话它会继续往已经删掉的 strip 写 */
     hal_led_breath_stop();
 
-    hal_led_set_color(LED_COLOR_BLACK);
+    /* esp_timer_stop 不等待正在执行的回调，卸载必须放在锁里，与回调互斥 */
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreTake(m_led_lock, portMAX_DELAY);
+    }
 
     if (m_rgb != NULL)
     {
+        led_write(0, 0, 0);
         led_strip_del(m_rgb);
         m_rgb = NULL;
+    }
+
+    m_led.initialized = false;
+
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreGive(m_led_lock);
     }
 
     gpio_config_t io_conf = {
@@ -388,8 +449,6 @@ void hal_led_deinit(void)
         .intr_type = GPIO_INTR_DISABLE,
     };
     gpio_config(&io_conf);
-
-    m_led.initialized = false;
 
     sys_logi(LED_TAG, "LED deinitialized");
 }
