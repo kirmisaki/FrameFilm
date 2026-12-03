@@ -120,6 +120,8 @@ static TimerHandle_t m_monitor_timer = NULL;
 static monitor_state_t m_monitor_state;
 /* LED 亮度百分比（1~100）：由 BLE 设置通道写入，呼吸时按它缩放上限 */
 static uint8_t m_led_brightness = SERVICE_LED_BRIGHTNESS_DEFAULT;
+/* 已决定入睡但唤醒条件还没解除（确认键仍按住）：由 200ms 心跳重试 */
+static bool m_sleep_pending = false;
 
 /*********************************************************************
  * GLOBAL VARIABLES
@@ -136,8 +138,10 @@ static void monitor_timer_callback(TimerHandle_t xTimer);
 static void monitor_led_manage_event(void);
 static void monitor_battery_manage_event(void);
 static void monitor_auto_sleep_manage_event(void);
+static void monitor_manual_sleep_event(void);
 static void monitor_enter_low_power(void);
 static void monitor_encoder_activity_cb(void);
+static void monitor_manual_sleep_cb(void);
 
 /*********************************************************************
  * GLOBAL FUNCTIONS
@@ -193,8 +197,25 @@ void service_monitor_init(void)
     // 注册输入回调，用于重置休眠计数器
     hal_input_register_cb(INPUT_PRESS_SHORT, monitor_encoder_activity_cb);
     hal_input_register_cb(INPUT_PRESS_LONG, monitor_encoder_activity_cb);
+    hal_input_register_cb(INPUT_PRESS_LONG, monitor_manual_sleep_cb);
     hal_input_register_cb(INPUT_PRESS_UP, monitor_encoder_activity_cb);
     hal_input_register_cb(INPUT_PRESS_DOWN, monitor_encoder_activity_cb);
+}
+
+void service_monitor_request_sleep(void)
+{
+    monitor_msg_t msg;
+
+    if(m_monitor_msg_hdl == NULL)
+    {
+        /* monitor 任务还没起来（或创建失败）：不能静默 —— 调用方以为睡了，其实没睡 */
+        sys_loge(MONITOR_TAG, "sleep request dropped: monitor task not ready");
+        return;
+    }
+
+    msg.ID = MSG_ENTER_SLEEP;
+    monitor_msg_send(&msg, 0);
+    sys_logi(MONITOR_TAG, "manual sleep requested");
 }
 
 void service_monitor_set_auto_sleep_timeout(uint32_t sec)
@@ -234,6 +255,9 @@ static void monitor_task_handle(void *pvParameters)
             break;
         case MSG_AUTO_SLEEP_MANAGER :
             monitor_auto_sleep_manage_event();
+            break;
+        case MSG_ENTER_SLEEP :
+            monitor_manual_sleep_event();
             break;
         default :
             break;
@@ -376,6 +400,13 @@ static void monitor_battery_manage_event(void)
 
 static void monitor_auto_sleep_manage_event(void)
 {
+    /* 已决定入睡（手动休眠 / 低电），只是在等唤醒条件解除 */
+    if(m_sleep_pending)
+    {
+        monitor_enter_low_power();
+        return;
+    }
+
     if(!g_service_param.sleep.sleep_mode)
     {
         m_monitor_state.sleep_counter = 0;
@@ -404,8 +435,44 @@ static void monitor_auto_sleep_manage_event(void)
     }
 }
 
+/**
+ * @brief 手动休眠（确认键长按）：直接进低功耗
+ *
+ * **不看休眠模式开关**：用户明确按下的动作就该执行，那个开关管的是自动休眠。
+ * 定时唤醒仍按既有条件跟随参数（与自动休眠路径同一判据）。
+ */
+static void monitor_manual_sleep_event(void)
+{
+    if(g_service_param.sleep.sleep_auto && g_service_param.sleep.sleep_time > 0)
+    {
+        hal_pwr_set_timer_wakeup(g_service_param.sleep.sleep_time);
+        sys_logi(MONITOR_TAG, "manual sleep, timer wake in %d min",
+                 g_service_param.sleep.sleep_time);
+    }
+    else
+    {
+        sys_logi(MONITOR_TAG, "manual sleep, no timer wake");
+    }
+
+    monitor_enter_low_power();
+}
+
 static void monitor_enter_low_power(void)
 {
+    /* 长按是在"按住期间"上报的，而这颗确认键同时也是 ext0 电平唤醒脚：
+       此刻入睡会当场醒回来。先挂着 pending，等手指松开后由 200ms 心跳重试。 */
+    bool was_pending = m_sleep_pending;
+    m_sleep_pending = true;
+    if(hal_pwr_wake_condition_met())
+    {
+        if(!was_pending)
+        {
+            sys_logi(MONITOR_TAG, "sleep deferred: wake condition still active");
+        }
+        return;
+    }
+    m_sleep_pending = false;
+
     xTimerStop(m_monitor_timer, 0);
 
     service_ble_gatt_server_uninit();
@@ -423,4 +490,9 @@ static void monitor_encoder_activity_cb(void)
 {
     m_monitor_state.sleep_counter = 0;
     m_monitor_state.led_idle_ticks = 0;
+}
+
+static void monitor_manual_sleep_cb(void)
+{
+    service_monitor_request_sleep();
 }

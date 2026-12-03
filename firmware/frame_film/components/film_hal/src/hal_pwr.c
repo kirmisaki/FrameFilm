@@ -189,6 +189,14 @@ void hal_pwr_set_timer_wakeup(uint32_t minutes)
     }
 }
 
+bool hal_pwr_wake_condition_met(void)
+{
+    /* 查的就是 hal_pwr_enter_sleep() 里 esp_sleep_enable_ext0_wakeup() 配的那一路。
+       用 WAKEUP_GPIO_LEVEL 而不是某颗键的有效电平：这是"唤醒源"的语义，
+       不是"按键"的语义，两者恰好重合但不该混为一谈。 */
+    return (gpio_get_level(WAKEUP_GPIO_NUM) == WAKEUP_GPIO_LEVEL);
+}
+
 bool hal_pwr_check_wakeup(void)
 {
     esp_sleep_wakeup_cause_t wakeup_reason = esp_sleep_get_wakeup_cause();

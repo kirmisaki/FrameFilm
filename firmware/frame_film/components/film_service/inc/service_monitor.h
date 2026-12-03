@@ -27,6 +27,7 @@ enum
     MSG_LED_MANAGER = 0x01,
     MSG_BATTERY_MANAGER,
     MSG_AUTO_SLEEP_MANAGER,
+    MSG_ENTER_SLEEP,        // 手动休眠（确认键长按）：不经过休眠开关判定，直接进低功耗
 };
 
 typedef struct
@@ -58,6 +59,14 @@ typedef struct
  * GLOBAL FUNCTIONS
  */
 extern void service_monitor_init(void);
+
+/**
+ * @brief 请求手动休眠（确认键长按）
+ *
+ * 不看休眠模式开关：用户明确按下的动作就该执行，那个开关管的是自动休眠。
+ * 实际断电由 monitor 任务在唤醒条件解除后执行。
+ */
+extern void service_monitor_request_sleep(void);
 
 /**
  * @brief 设置"无操作多久后自动休眠"（秒）

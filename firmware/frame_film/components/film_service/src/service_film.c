@@ -123,7 +123,6 @@ static void film_task_handle(void *pvParameters)
     // hal_input_register_cb(INPUT_PRESS_SHORT, service_film_next);
     hal_input_register_cb(INPUT_PRESS_UP, service_film_prev);
     hal_input_register_cb(INPUT_PRESS_DOWN, service_film_next);
-    hal_input_register_cb(INPUT_PRESS_LONG, service_film_clear);
     hal_input_register_cb(INPUT_PRESS_SHORT, film_download_event);
 
     for(;;)
