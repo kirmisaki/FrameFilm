@@ -1324,7 +1324,7 @@
                     <label class="fw-option">更新通道
                         <select id="ark-ota-channel">
                             <option value="formal">正式发布</option>
-                            <option value="ci">CI 最新构建（开发版）</option>
+                            <option value="ci" selected>CI 最新构建（开发版）</option>
                         </select>
                     </label>
                     <p id="ark-ota-online-status" class="field-hint" role="status"></p>
@@ -1454,7 +1454,7 @@
                             <label for="fw-online-channel">更新通道</label>
                             <select id="fw-online-channel" onchange="resetOnlineFlash()">
                                 <option value="formal">正式发布</option>
-                                <option value="ci">CI 最新构建（开发版）</option>
+                                <option value="ci" selected>CI 最新构建（开发版）</option>
                             </select>
                         </div>
                         <div class="field fw-select-field" id="fw-online-screen-wrap" hidden>
@@ -1624,7 +1624,7 @@
 <script src="js/sz_enhanced.js"></script>
 <script src="js/bluetooth.js?rev=settings-tlv-1"></script>
 <script src="js/serial-log.js?rev=serial-log-2"></script>
-<script src="js/ark-device.js?rev=ffb1a6487977"></script>
+<script src="js/ark-device.js?rev=ark-chunk-fallback-1"></script>
 <script src="js/ark-files.js?rev=ark-files-5"></script>
 <script src="js/firmware-mirror.js"></script>
 <script src="js/ark-firmware.js?rev=online-firmware-1"></script>

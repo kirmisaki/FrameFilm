@@ -116,6 +116,16 @@
     function u32(value) {
         return new Uint8Array([(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255]);
     }
+    /* 旧固件（特征值/MTU 上限 200）放不下 244B 数据帧，表现为 ATT 0x0D。
+       Web Bluetooth 读不到协商 MTU，只能在写失败时按档位缩小分包重发。 */
+    function isAttrLengthError(error) {
+        return /attribute length|invalid attribute|value length/i.test(String((error && error.message) || error));
+    }
+    function smallerChunk(chunk) {
+        var ladder = [192, 128, 64, 20];
+        for (var i = 0; i < ladder.length; i++) if (ladder[i] < chunk) return ladder[i];
+        return 0;
+    }
     async function uploadFile(task, path, bytes, onProgress) {
         bytes = asBytes(bytes);
         if (typeof path !== 'string' || !path || path.length > 63 || !bytes.length ||
@@ -138,12 +148,23 @@
         var burst = bulk ? 16 : 32;
         /* 包大小跟随蓝牙传输层（Apple 178B / 其它 240B），没有则按旧协议上限 192B */
         var chunk = (transport && transport.bulkChunk) || 192;
-        for (var offset = 0; offset < bytes.length; offset += chunk) {
-            await send(task, 0x02, bytes.slice(offset, offset + chunk));
+        for (var offset = 0; offset < bytes.length; ) {
+            var end = Math.min(offset + chunk, bytes.length);
+            try {
+                await send(task, 0x02, bytes.slice(offset, end));
+            } catch (error) {
+                check(task);
+                /* 该包被链路/设备拒绝，没有写入任何字节；缩小分包后从同一偏移重发 */
+                var next = isAttrLengthError(error) ? smallerChunk(chunk) : 0;
+                if (!next) throw error;
+                chunk = next;
+                continue;
+            }
+            offset = end;
             if (!bulk) await delay(4);
             chunks++;
             if (chunks % burst === 0) await fileBarrier(task);
-            if (onProgress) onProgress(Math.min(offset + chunk, bytes.length), bytes.length);
+            if (onProgress) onProgress(offset, bytes.length);
         }
         await send(task, 0x04);
         await delay(50);
