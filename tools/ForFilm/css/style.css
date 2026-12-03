@@ -1226,8 +1226,10 @@ input[type="range"]::-webkit-slider-thumb {
     min-width: 0;
 }
 #device-control-card .dev-inline > select {
-    flex: 0 0 auto;
-    min-width: 132px;
+    /* 全局 select 是 width:100%，作为 flex 项会把按钮挤到下一行，这里必须放开宽度 */
+    flex: 1 1 160px;
+    width: auto;
+    min-width: 0;
 }
 #device-control-card .dev-inline .secondary-button {
     flex: 0 0 auto;
@@ -1235,6 +1237,16 @@ input[type="range"]::-webkit-slider-thumb {
     margin: 0;
     padding: 9px 13px;
     font-size: 13px;
+}
+
+/* LED 亮度：与模式行拉开一档间距；标签左、数值右，滑杆独占一行 */
+#device-control-card .dev-inline + .field { margin-top: var(--sp-3); }
+#device-control-card .field > label { gap: 10px; }
+#device-control-card .field > label .value-chip { margin-left: auto; }
+#device-control-card .field input[type="range"] {
+    display: block;
+    width: 100%;
+    margin: 2px 0 0;
 }
 
 /* 硬件信息：自适应小格 */
