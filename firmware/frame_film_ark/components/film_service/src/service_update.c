@@ -30,8 +30,11 @@
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
+#include "esp_netif.h"
 #include "esp_timer.h"
 #include "cJSON.h"
+#include "lwip/netdb.h"
+#include "lwip/inet.h"
 
 #include "sys_log.h"
 #include "sys_hw.h"
@@ -119,6 +122,20 @@ static esp_err_t manifest_http_event(esp_http_client_event_t *evt)
 {
     manifest_rx_t *rx = (manifest_rx_t *)evt->user_data;
 
+    /* GitHub 会把 Releases 资产 302 到 release-assets.githubusercontent.com：
+       把跳转目标打出来，便于区分是首跳失败还是 CDN 那跳失败 */
+    if(evt->event_id == HTTP_EVENT_ON_HEADER && evt->header_key != NULL && evt->header_value != NULL &&
+       strcasecmp(evt->header_key, "Location") == 0)
+    {
+        char loc[96];
+        uint32_t len = (uint32_t)strlen(evt->header_value);
+        uint32_t n = (len > sizeof(loc) - 1u) ? (sizeof(loc) - 1u) : len;
+
+        memcpy(loc, evt->header_value, n);
+        loc[n] = '\0';
+        sys_logi(UPDATE_TAG, "redirect (%u B) -> %s", (unsigned)len, loc);
+    }
+
     if(evt->event_id == HTTP_EVENT_ON_DATA && evt->data_len > 0 && rx != NULL)
     {
         if(rx->len + (uint32_t)evt->data_len >= rx->cap)
@@ -131,6 +148,42 @@ static esp_err_t manifest_http_event(esp_http_client_event_t *evt)
         rx->buf[rx->len] = '\0';
     }
     return ESP_OK;
+}
+
+/**
+ * @brief 打印设备侧 DNS 与 github.com 的解析结果
+ *
+ * 用来区分"设备解析到错误 IP"和"网络本身连不上"：把这里的 IP 与
+ * 电脑上 `nslookup github.com` 的结果对比即可。
+ */
+static void update_log_net_diag(void)
+{
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_dns_info_t dns;
+    struct addrinfo hints = {0};
+    struct addrinfo *res = NULL;
+
+    if(netif != NULL && esp_netif_get_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns) == ESP_OK &&
+       dns.ip.type == ESP_IPADDR_TYPE_V4)
+    {
+        sys_logi(UPDATE_TAG, "dns main: " IPSTR, IP2STR(&dns.ip.u_addr.ip4));
+    }
+
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if(getaddrinfo("github.com", "443", &hints, &res) == 0 && res != NULL)
+    {
+        char ip[16] = {0};
+        struct sockaddr_in *sa = (struct sockaddr_in *)res->ai_addr;
+
+        inet_ntoa_r(sa->sin_addr, ip, sizeof(ip));
+        sys_logi(UPDATE_TAG, "github.com -> %s", ip);
+        freeaddrinfo(res);
+    }
+    else
+    {
+        sys_logw(UPDATE_TAG, "resolve github.com failed");
+    }
 }
 
 /**
@@ -364,6 +417,8 @@ static void update_run(update_args_t *args)
     memset(&pick, 0, sizeof(pick));
 
     update_publish(SERVICE_UPDATE_CHECKING, SERVICE_UPDATE_ERR_NONE, 0, "", args->notify);
+
+    update_log_net_diag();
 
     /* TLS 握手失败排查：mbedtls 走内部 RAM 时，这里能直接看出空量/碎片是否够 */
     sys_logi(UPDATE_TAG, "heap before TLS: internal free=%u largest=%u, psram free=%u",
