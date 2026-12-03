@@ -30,16 +30,20 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <stdatomic.h>
 
 #include "sys_log.h"
 #include "sys_cfg.h"
+#include "sys_hw.h"
 #include "hal_bat.h"
 #include "hal_epd.h"
 #include "hal_sd.h"
+#include "hal_wifi.h"
 #include "service_file.h"
 #include "service_param.h"
 #include "service_monitor.h"    /* 自动休眠超时下发 */
 #include "service_wifi.h"
+#include "service_update.h"     /* 设备侧 CI 固件检查/升级 */
 #include "service_ble.h"        /* service_ble_apply_enable：蓝牙开关运行期起停 */
 #include "service_ble_gatts.h"  /* 蓝牙连接状态（状态栏第二档） */
 
@@ -174,7 +178,7 @@ typedef struct {
 
 /* 字段编号（避免依赖结构体偏移，页面对快照只读） */
 enum {
-    F_BAT = 0, F_WIFI, F_BT, F_LED, F_PANEL, F_STORAGE, F_FW,
+    F_BAT = 0, F_WIFI, F_BT, F_LED, F_PANEL, F_STORAGE, F_FW, F_ABOUT,
     F_SLEEP, F_AUTOWAKE, F_WIFI_ON, F_BT_ON, F_NFC, F_WAKE_SEL, F_SLEEP_TIMEOUT,
     F_BOOT_PAGE, F_START_APP, F_LANGUAGE, F_SCREENSHOT,
     F_IMG_PLAY, F_IMG_INT, F_ANIM_LOOP, F_ANIM_SPEED,
@@ -189,9 +193,7 @@ static const settings_row_t ROWS[SETTINGS_ROW_NUM] = {
     { 0, "NFC",          SET_KIND_TOGGLE, F_NFC        },
 #endif
     { 0, "指示灯",       SET_KIND_CYCLE,  F_LED        },
-    { 0, "屏幕",         SET_KIND_TEXT,   F_PANEL      },
-    { 0, "存储",         SET_KIND_TEXT,   F_STORAGE    },
-    { 0, "固件",         SET_KIND_TEXT,   F_FW         },
+    { 0, "关于",         SET_KIND_LINK,   F_ABOUT      },
     { 1, "开机画面",     SET_KIND_CYCLE,  F_BOOT_PAGE  },
     { 1, "启动应用",     SET_KIND_CYCLE,  F_START_APP  },
     { 1, "语言 / Language", SET_KIND_CYCLE, F_LANGUAGE },
@@ -212,7 +214,7 @@ static const char *const ROW_KEYS_EN[SETTINGS_ROW_NUM] = {
 #if (SYS_NFC_ENABLE == 1)
     "NFC",
 #endif
-    "LED", "PANEL", "STORAGE", "FIRMWARE",
+    "LED", "ABOUT",
     "BOOT PAGE", "START APP", "LANGUAGE",
 #if CONFIG_ARK_SCREENSHOT
     "SCREENSHOT",
@@ -245,6 +247,28 @@ static settings_snapshot_t m_snap;
 /* 进页面时**不预选**：没有高亮条，第一次 UP/DOWN 才落到第一条可操作行 */
 static uint8_t m_sel = SET_SEL_NONE;
 
+/* ---- 「关于」弹窗（ui_task 创建/销毁；m_modal_active 供 app_task 的双击钩子判断） ---- */
+#define ABOUT_ROW_NUM       (6)
+static lv_obj_t *m_page_root;                 // 页面根容器，弹窗挂在这里
+static lv_obj_t *m_modal;
+static lv_obj_t *m_about_val[ABOUT_ROW_NUM];
+static lv_obj_t *m_upd_btn;                   // 「检查更新」按钮
+static lv_obj_t *m_upd_btn_label;
+static lv_obj_t *m_upd_status;
+static lv_obj_t *m_upd_track;
+static lv_obj_t *m_upd_fill;
+static lv_obj_t *m_modal_hint;
+static app_about_info_t m_about;
+static app_update_status_t m_upd;
+static atomic_uchar m_modal_active;
+
+static const char *const ABOUT_KEYS_ZH[ABOUT_ROW_NUM] = {
+    "屏幕", "存储", "固件", "硬件", "设备名称", "网络"
+};
+static const char *const ABOUT_KEYS_EN[ABOUT_ROW_NUM] = {
+    "PANEL", "STORAGE", "FIRMWARE", "HARDWARE", "DEVICE", "NETWORK"
+};
+
 /*********************************************************************
  * LOCAL FUNCTIONS
  */
@@ -265,6 +289,10 @@ static void set_ui_on_key(input_press_type_t key);
 static void set_ui_on_msg(uint32_t cmd, const void *data, uint8_t len);
 static void settings_tick_request(void);
 static void settings_on_event(const app_event_t *e);
+static void set_modal_open(void);
+static void set_modal_close(void);
+static void settings_about_push(void);
+static void settings_update_begin(void);
 
 static lv_obj_t *set_label(lv_obj_t *parent, const lv_font_t *font,
                            lv_color_t color, const char *txt)
@@ -300,6 +328,7 @@ static const char *row_text(uint8_t idx)
     case F_NFC:        return !m_snap.nfc_on ? app_text("已关闭", "Off") :
                               (m_snap.nfc_emu ? app_text("模拟中", "Emulating") : app_text("无卡", "No card"));
 #endif
+    case F_ABOUT:      return ">";
     case F_PANEL:      return m_snap.panel;
     case F_STORAGE:
     {
@@ -921,6 +950,163 @@ static void settings_snapshot_push(uint8_t force)
     (void)ui_core_post(APP_UI_MSG_SETTINGS_SNAPSHOT, &m_snap, (uint8_t)sizeof(m_snap));
 }
 
+static const char *hw_short_name(const char *target_id)
+{
+    if(target_id != NULL && strstr(target_id, "n16r8") != NULL)
+    {
+        return "N16R8";
+    }
+    return "N4R2";
+}
+
+/**
+ * @brief 采集「关于」弹窗信息并回投页面（app_task 上下文）
+ */
+static void settings_about_push(void)
+{
+    app_about_info_t info;
+    SysHwInfo_t hw;
+    const char *name;
+
+    memset(&info, 0, sizeof(info));
+
+    settings_snapshot_pull();
+    strlcpy(info.panel, m_snap.panel, sizeof(info.panel));
+    strlcpy(info.fw, SYS_FIRMWARE_VERSION, sizeof(info.fw));
+
+    if(hal_sd_get_status() == SD_MOUNT)
+    {
+        uint64_t total = 0;
+        uint64_t free_bytes = 0;
+        unsigned count = (unsigned)service_file_get_count();
+
+        if(hal_sd_get_space(&total, &free_bytes) == 0)
+        {
+            (void)snprintf(info.storage, sizeof(info.storage), "%u FILM / %uM FREE",
+                           count, (unsigned)(free_bytes >> 20));
+        }
+        else
+        {
+            (void)snprintf(info.storage, sizeof(info.storage), "%u FILM", count);
+        }
+    }
+    else
+    {
+        (void)snprintf(info.storage, sizeof(info.storage), "NO SD");
+    }
+
+    sys_hw_get_info(&hw);
+    (void)snprintf(info.hw, sizeof(info.hw), "%s %s", SYS_HAREWARE_VERSION, hw_short_name(hw.target_id));
+
+    name = service_ble_device_name_get();
+    if(name != NULL)
+    {
+        strlcpy(info.dev, name, sizeof(info.dev));
+    }
+
+    if(!g_service_param.network.wifi_enable)
+    {
+        strlcpy(info.net, app_text("WiFi 已关闭", "WiFi OFF"), sizeof(info.net));
+    }
+    else if(!service_wifi_get_connect_status())
+    {
+        strlcpy(info.net, app_text("WiFi 未连接", "WiFi IDLE"), sizeof(info.net));
+    }
+    else if(hal_wifi_get_ip(info.net, sizeof(info.net)) != ESP_OK)
+    {
+        strlcpy(info.net, "NO IP", sizeof(info.net));
+    }
+
+    (void)ui_core_post(APP_UI_MSG_ABOUT_INFO, &info, (uint8_t)sizeof(info));
+}
+
+static void settings_update_post(const app_update_status_t *st)
+{
+    (void)ui_core_post(APP_UI_MSG_UPDATE_STATUS, st, (uint8_t)sizeof(*st));
+}
+
+/* service_update 的回调运行在升级任务里，只做一次非阻塞投递 */
+static void settings_update_notify(const service_update_status_t *s)
+{
+    app_update_status_t st;
+
+    memset(&st, 0, sizeof(st));
+    st.state = s->state;
+    st.progress = s->progress;
+    st.error = s->error;
+    strlcpy(st.version, s->version, sizeof(st.version));
+    settings_update_post(&st);
+}
+
+/**
+ * @brief 检查更新：先判 WiFi，再交给 service_update（app_task 上下文）
+ */
+static void settings_update_begin(void)
+{
+    app_update_status_t st;
+
+    memset(&st, 0, sizeof(st));
+    st.state = SERVICE_UPDATE_ERROR;
+
+    if(service_update_busy())
+    {
+        st.error = SERVICE_UPDATE_ERR_BUSY;
+        settings_update_post(&st);
+        return;
+    }
+
+    if(!g_service_param.network.wifi_enable)
+    {
+        st.error = SERVICE_UPDATE_ERR_WIFI_OFF;
+        settings_update_post(&st);
+        return;
+    }
+    if(!service_wifi_get_connect_status())
+    {
+        st.error = SERVICE_UPDATE_ERR_WIFI_CONN;
+        settings_update_post(&st);
+        return;
+    }
+    if(g_service_param.network.wifi_ssid[0] == '\0')
+    {
+        st.error = SERVICE_UPDATE_ERR_NO_CRED;
+        settings_update_post(&st);
+        return;
+    }
+
+    st.state = SERVICE_UPDATE_CHECKING;
+    settings_update_post(&st);
+
+    {
+        int r = service_update_check_start(g_service_param.network.wifi_ssid,
+                                           g_service_param.network.wifi_password,
+                                           settings_update_notify);
+
+        if(r != 0)
+        {
+            st.state = SERVICE_UPDATE_ERROR;
+            st.error = (r == 1) ? SERVICE_UPDATE_ERR_BUSY : SERVICE_UPDATE_ERR_OTA;
+            settings_update_post(&st);
+        }
+    }
+}
+
+/* 双击 / BACK 先问弹窗：打开时只关弹窗，不退回主菜单（app_task 上下文） */
+static bool settings_modal_on_double(void)
+{
+    if(!atomic_load(&m_modal_active))
+    {
+        return false;
+    }
+    (void)ui_core_post(APP_UI_MSG_MODAL_CLOSE, NULL, 0);
+    return true;
+}
+
+static bool settings_modal_on_back(void)
+{
+    return settings_modal_on_double();
+}
+
 /**
  * @brief 设置 app 的事件处理（app_task 上下文）
  *
@@ -948,6 +1134,18 @@ static void settings_on_event(const app_event_t *e)
            这里 force=1：刚改完必须回投一帧，否则"改回原值"这类操作会因为
            去重被吞掉，页面停在乐观更新的结果上。 */
         settings_snapshot_push(1);
+        return;
+    }
+
+    if(e->cmd == APP_UI_REQ_ABOUT_SYNC)
+    {
+        settings_about_push();
+        return;
+    }
+
+    if(e->cmd == APP_UI_REQ_UPDATE_CHECK)
+    {
+        settings_update_begin();
     }
 }
 
@@ -1116,6 +1314,7 @@ static void set_toggle(void)
 
     switch(r->field)
     {
+    case F_ABOUT:       set_modal_open();   return;
     case F_WIFI_ON:     m_snap.wifi_on    = (uint8_t)!m_snap.wifi_on;    req[1] = m_snap.wifi_on;    break;
     case F_BT_ON:       m_snap.bt_on      = (uint8_t)!m_snap.bt_on;      req[1] = m_snap.bt_on;      break;
 #if (SYS_NFC_ENABLE == 1)
@@ -1162,6 +1361,8 @@ static void set_ui_create(lv_obj_t *root)
     int32_t y = 0;
 
     sys_logi(APP_SET_TAG, "create settings page");
+
+    m_page_root = root;
 
     /* 外壳：顶部状态栏 + 底部提示行（与主菜单同一套版式） */
     app_shell_build(root, app_text("上下选择  确认修改  双击返回  长按休眠",
@@ -1320,6 +1521,12 @@ static void set_ui_create(lv_obj_t *root)
                 m_row_st[i] = st;   // 文字与颜色由 set_apply 按快照刷新
             }
         }
+        else if(r->kind == SET_KIND_LINK)
+        {
+            /* 入口行：行尾一个 ">"，确认键打开弹窗 */
+            m_row_val[i] = set_label(row, app_font_small(), lv_color_black(), ">");
+            lv_obj_align(m_row_val[i], LV_ALIGN_RIGHT_MID, -2, 0);
+        }
         else
         {
             m_row_val[i] = set_label(row, app_font_small(), lv_color_black(), "");
@@ -1356,11 +1563,326 @@ static void set_ui_destroy(void)
     memset(m_sec_label, 0, sizeof(m_sec_label));
     /* 释放外壳：顺带删周期定时器（它不在对象树里，不删会变野指针） */
     app_shell_release(&m_shell);
+
+    /* 页面销毁时同步清掉弹窗状态：对象树由 ui_core 统一删除，这里只复位指针 */
+    if(m_upd.state == SERVICE_UPDATE_CHECKING || m_upd.state == SERVICE_UPDATE_DOWNLOADING)
+    {
+        service_update_cancel();
+    }
+    m_modal = NULL;
+    m_upd_btn = NULL;
+    m_upd_btn_label = NULL;
+    m_upd_status = NULL;
+    m_upd_track = NULL;
+    m_upd_fill = NULL;
+    m_modal_hint = NULL;
+    memset(m_about_val, 0, sizeof(m_about_val));
+    m_page_root = NULL;
+    atomic_store(&m_modal_active, 0);
+
     sys_logi(APP_SET_TAG, "destroy settings page");
+}
+
+/*********************************************************************
+ * 「关于」弹窗
+ *********************************************************************/
+
+static const char *modal_about_value(uint8_t idx)
+{
+    switch(idx)
+    {
+    case 0: return m_about.panel[0]   ? m_about.panel   : "--";
+    case 1: return m_about.storage[0] ? m_about.storage : "--";
+    case 2: return m_about.fw[0]      ? m_about.fw      : SYS_FIRMWARE_VERSION;
+    case 3: return m_about.hw[0]      ? m_about.hw      : "--";
+    case 4: return m_about.dev[0]     ? m_about.dev     : "--";
+    case 5: return m_about.net[0]     ? m_about.net     : "--";
+    default: return "--";
+    }
+}
+
+static const char *modal_update_text(void)
+{
+    static char buf[64];
+    const char *ver = m_upd.version[0] ? m_upd.version : "";
+
+    switch(m_upd.state)
+    {
+    case SERVICE_UPDATE_IDLE:
+        return app_text("从 CI 检查并安装最新固件", "Check and install the latest CI build");
+
+    case SERVICE_UPDATE_CHECKING:
+        return app_text("正在检查 CI 最新构建…", "Checking the latest CI build...");
+
+    case SERVICE_UPDATE_UP_TO_DATE:
+        if(ver[0])
+        {
+            (void)snprintf(buf, sizeof(buf), app_text("已是最新版本 %s", "Up to date: %s"), ver);
+            return buf;
+        }
+        return app_text("已是最新版本", "Already up to date");
+
+    case SERVICE_UPDATE_DOWNLOADING:
+        (void)snprintf(buf, sizeof(buf), app_text("正在下载 %s  %u%%", "Downloading %s  %u%%"),
+                       ver[0] ? ver : "-", (unsigned)m_upd.progress);
+        return buf;
+
+    case SERVICE_UPDATE_APPLYING:
+        return app_text("校验通过，正在重启…", "Verified, restarting...");
+
+    case SERVICE_UPDATE_ERROR:
+    default:
+        switch(m_upd.error)
+        {
+        case SERVICE_UPDATE_ERR_WIFI_OFF:  return app_text("请先开启 WiFi", "Turn on WiFi first");
+        case SERVICE_UPDATE_ERR_WIFI_CONN: return app_text("WiFi 未连接，请先连接网络", "WiFi not connected");
+        case SERVICE_UPDATE_ERR_NO_CRED:   return app_text("未保存 WiFi 账号，请先配网", "No saved WiFi credentials");
+        case SERVICE_UPDATE_ERR_NET:       return app_text("网络请求失败，请检查网络", "Network request failed");
+        case SERVICE_UPDATE_ERR_HTTP:      return app_text("服务器返回异常", "Server returned an error");
+        case SERVICE_UPDATE_ERR_MANIFEST:  return app_text("固件清单无效", "Invalid firmware manifest");
+        case SERVICE_UPDATE_ERR_TARGET:    return app_text("没有匹配本机硬件的固件", "No firmware for this hardware");
+        case SERVICE_UPDATE_ERR_SIZE:      return app_text("固件超出 OTA 分区容量", "Firmware exceeds OTA partition");
+        case SERVICE_UPDATE_ERR_TIMEOUT:   return app_text("升级超时，请重试", "Upgrade timed out");
+        case SERVICE_UPDATE_ERR_CANCEL:    return app_text("已取消", "Cancelled");
+        case SERVICE_UPDATE_ERR_BUSY:      return app_text("设备正在传输其他内容", "Device is busy");
+        case SERVICE_UPDATE_ERR_OTA:
+        default:                           return app_text("写入固件失败", "Failed to write firmware");
+        }
+    }
+}
+
+static void set_modal_refresh_about(void)
+{
+    uint8_t i;
+
+    for(i = 0; i < ABOUT_ROW_NUM; i++)
+    {
+        if(m_about_val[i] != NULL)
+        {
+            lv_label_set_text(m_about_val[i], modal_about_value(i));
+        }
+    }
+}
+
+static void set_modal_refresh_update(void)
+{
+    uint8_t busy;
+    int32_t fill_w;
+
+    if(m_modal == NULL)
+    {
+        return;
+    }
+
+    busy = (m_upd.state == SERVICE_UPDATE_CHECKING ||
+            m_upd.state == SERVICE_UPDATE_DOWNLOADING ||
+            m_upd.state == SERVICE_UPDATE_APPLYING);
+
+    if(m_upd_btn_label != NULL)
+    {
+        if(m_upd.state == SERVICE_UPDATE_APPLYING)
+        {
+            lv_label_set_text(m_upd_btn_label, app_text("即将重启", "RESTARTING"));
+        }
+        else
+        {
+            lv_label_set_text(m_upd_btn_label,
+                              busy ? app_text("处理中…", "WORKING...")
+                                   : app_text("检查更新", "CHECK UPDATE"));
+        }
+    }
+    if(m_upd_status != NULL)
+    {
+        lv_label_set_text(m_upd_status, modal_update_text());
+    }
+    if(m_upd_track != NULL)
+    {
+        lv_obj_set_hidden(m_upd_track, m_upd.state != SERVICE_UPDATE_DOWNLOADING);
+    }
+    if(m_upd_fill != NULL)
+    {
+        fill_w = 0;
+        if(m_upd.state == SERVICE_UPDATE_DOWNLOADING)
+        {
+            fill_w = (m_upd.progress > 100 ? 100 : m_upd.progress);
+        }
+        lv_obj_set_width(m_upd_fill, (int32_t)(390 * fill_w / 100));
+    }
+}
+
+static void set_modal_open(void)
+{
+    lv_obj_t *panel;
+    lv_obj_t *title;
+    lv_obj_t *ver;
+    lv_obj_t *div;
+    uint8_t i;
+
+    if(m_modal != NULL || m_page_root == NULL)
+    {
+        return;
+    }
+
+    /* 整屏白底 + 居中描边面板：1-bit 下不透明遮罩最干净，也不会留下残影 */
+    m_modal = lv_obj_create(m_page_root);
+    lv_obj_remove_style_all(m_modal);
+    lv_obj_set_scrollable(m_modal, false);
+    lv_obj_set_size(m_modal, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_pos(m_modal, 0, 0);
+    lv_obj_set_style_bg_opa(m_modal, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(m_modal, lv_color_white(), LV_PART_MAIN);
+
+    panel = lv_obj_create(m_modal);
+    lv_obj_remove_style_all(panel);
+    lv_obj_set_scrollable(panel, false);
+    lv_obj_set_size(panel, 432, 470);
+    lv_obj_center(panel);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(panel, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_border_width(panel, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(panel, lv_color_black(), LV_PART_MAIN);
+
+    title = set_label(panel, app_font_body(), lv_color_black(), app_text("关于", "ABOUT"));
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 20, 14);
+    ver = set_label(panel, app_font_small(), lv_color_black(), SYS_FIRMWARE_VERSION);
+    lv_obj_align(ver, LV_ALIGN_TOP_RIGHT, -20, 18);
+
+    for(i = 0; i < ABOUT_ROW_NUM; i++)
+    {
+        int32_t y = 52 + (int32_t)i * 26;
+        lv_obj_t *k = set_label(panel, app_font_small(), lv_color_black(),
+                                app_text(ABOUT_KEYS_ZH[i], ABOUT_KEYS_EN[i]));
+        lv_obj_t *v;
+
+        lv_obj_set_pos(k, 20, y);
+        v = set_label(panel, app_font_small(), lv_color_black(), "--");
+        lv_obj_set_width(v, 280);
+        lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+        lv_obj_align(v, LV_ALIGN_TOP_RIGHT, -20, y);
+        m_about_val[i] = v;
+    }
+
+    div = lv_obj_create(panel);
+    lv_obj_remove_style_all(div);
+    lv_obj_set_scrollable(div, false);
+    lv_obj_set_size(div, 392, 2);
+    lv_obj_set_style_bg_opa(div, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(div, lv_color_black(), LV_PART_MAIN);
+    lv_obj_align(div, LV_ALIGN_TOP_MID, 0, 214);
+
+    m_upd_btn = lv_obj_create(panel);
+    lv_obj_remove_style_all(m_upd_btn);
+    lv_obj_set_scrollable(m_upd_btn, false);
+    lv_obj_set_size(m_upd_btn, 392, 38);
+    lv_obj_align(m_upd_btn, LV_ALIGN_TOP_MID, 0, 228);
+    lv_obj_set_style_bg_opa(m_upd_btn, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(m_upd_btn, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_border_width(m_upd_btn, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(m_upd_btn, lv_color_black(), LV_PART_MAIN);
+    m_upd_btn_label = set_label(m_upd_btn, app_font_small(), lv_color_white(),
+                                app_text("检查更新", "CHECK UPDATE"));
+    lv_obj_center(m_upd_btn_label);
+
+    m_upd_status = set_label(panel, app_font_small(), lv_color_black(), "");
+    lv_obj_set_width(m_upd_status, 392);
+    lv_label_set_long_mode(m_upd_status, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(m_upd_status, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_align(m_upd_status, LV_ALIGN_TOP_MID, 0, 278);
+
+    m_upd_track = lv_obj_create(panel);
+    lv_obj_remove_style_all(m_upd_track);
+    lv_obj_set_scrollable(m_upd_track, false);
+    lv_obj_set_size(m_upd_track, 392, 12);
+    lv_obj_set_style_border_width(m_upd_track, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(m_upd_track, lv_color_black(), LV_PART_MAIN);
+    lv_obj_align(m_upd_track, LV_ALIGN_TOP_MID, 0, 326);
+    m_upd_fill = lv_obj_create(m_upd_track);
+    lv_obj_remove_style_all(m_upd_fill);
+    lv_obj_set_scrollable(m_upd_fill, false);
+    lv_obj_set_size(m_upd_fill, 0, 10);
+    lv_obj_set_style_bg_opa(m_upd_fill, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(m_upd_fill, lv_color_black(), LV_PART_MAIN);
+    lv_obj_align(m_upd_fill, LV_ALIGN_LEFT_MID, 0, 0);
+
+    m_modal_hint = set_label(panel, app_font_small(), lv_color_black(),
+                             app_text("确认键：检查更新    双击：返回",
+                                      "ENTER: UPDATE    DBL: BACK"));
+    lv_obj_align(m_modal_hint, LV_ALIGN_BOTTOM_MID, 0, -14);
+
+    m_upd.state = SERVICE_UPDATE_IDLE;
+    m_upd.progress = 0;
+    m_upd.error = SERVICE_UPDATE_ERR_NONE;
+    m_upd.version[0] = '\0';
+
+    atomic_store(&m_modal_active, 1);
+    set_modal_refresh_about();
+    set_modal_refresh_update();
+    lv_obj_move_foreground(m_modal);
+
+    /* 页面（ui_task）不读服务层，信息由 app 任务采集后回投 */
+    (void)app_manager_post_ui_msg(APP_UI_REQ_ABOUT_SYNC, NULL, 0);
+}
+
+static void set_modal_close(void)
+{
+    if(m_modal == NULL)
+    {
+        return;
+    }
+
+    /* 下载中途关闭 → 同步取消，避免用户以为已经退出、设备却在后台重启 */
+    if(m_upd.state == SERVICE_UPDATE_CHECKING || m_upd.state == SERVICE_UPDATE_DOWNLOADING)
+    {
+        service_update_cancel();
+    }
+
+    lv_obj_delete(m_modal);
+    m_modal = NULL;
+    m_upd_btn = NULL;
+    m_upd_btn_label = NULL;
+    m_upd_status = NULL;
+    m_upd_track = NULL;
+    m_upd_fill = NULL;
+    m_modal_hint = NULL;
+    memset(m_about_val, 0, sizeof(m_about_val));
+    atomic_store(&m_modal_active, 0);
+}
+
+static void settings_update_request(void)
+{
+    if(m_modal == NULL)
+    {
+        return;
+    }
+    if(m_upd.state == SERVICE_UPDATE_CHECKING ||
+       m_upd.state == SERVICE_UPDATE_DOWNLOADING ||
+       m_upd.state == SERVICE_UPDATE_APPLYING)
+    {
+        return;
+    }
+
+    m_upd.state = SERVICE_UPDATE_CHECKING;
+    m_upd.progress = 0;
+    m_upd.error = SERVICE_UPDATE_ERR_NONE;
+    m_upd.version[0] = '\0';
+    set_modal_refresh_update();
+
+    (void)app_manager_post_ui_msg(APP_UI_REQ_UPDATE_CHECK, NULL, 0);
 }
 
 static void set_ui_on_key(input_press_type_t key)
 {
+    if(m_modal != NULL)
+    {
+        /* 弹窗打开时吃掉上下键；确认键 = 检查更新，双击由 app 层钩子关闭 */
+        if(key == INPUT_PRESS_SHORT)
+        {
+            settings_update_request();
+        }
+        return;
+    }
+
     switch(key)
     {
     case INPUT_PRESS_UP:    set_move(+1);   break;
@@ -1391,6 +1913,26 @@ static void set_ui_on_msg(uint32_t cmd, const void *data, uint8_t len)
         return;
     }
 
+    if(cmd == APP_UI_MSG_ABOUT_INFO && data != NULL && len == sizeof(app_about_info_t))
+    {
+        memcpy(&m_about, data, sizeof(m_about));
+        set_modal_refresh_about();
+        return;
+    }
+
+    if(cmd == APP_UI_MSG_UPDATE_STATUS && data != NULL && len == sizeof(app_update_status_t))
+    {
+        memcpy(&m_upd, data, sizeof(m_upd));
+        set_modal_refresh_update();
+        return;
+    }
+
+    if(cmd == APP_UI_MSG_MODAL_CLOSE)
+    {
+        set_modal_close();
+        return;
+    }
+
     (void)app_shell_handle_msg(&m_shell, cmd, data, len);
 }
 
@@ -1408,10 +1950,13 @@ const app_entry_t g_app_settings_entry = {
     .id = APP_ID_SETTINGS,
     .name = "settings",
     .data_dir = NULL,
-    .keys = APP_KEY_UP | APP_KEY_DOWN | APP_KEY_SHORT,   // 长按不占用：留给"退出到主菜单"
+    .keys = APP_KEY_UP | APP_KEY_DOWN | APP_KEY_SHORT,   // 长按/双击由 app_manager 消费（休眠 / 返回）
     .tick_ms = 0,
     .events = NULL,
     .on_event = settings_on_event,
     .layer = APP_LAYER_UI,
     .ui_ops = &g_settings_ui_ops,
+    /* 「关于」弹窗打开时，双击/BACK 先关弹窗；否则维持全局语义 */
+    .on_back = settings_modal_on_back,
+    .on_double = settings_modal_on_double,
 };

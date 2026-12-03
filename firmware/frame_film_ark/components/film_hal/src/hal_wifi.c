@@ -176,6 +176,22 @@ void hal_wifi_disconnect(void)
 bool hal_wifi_initialized(void) { return s_initialized; }
 bool hal_wifi_connected(void) { return s_connected; }
 
+esp_err_t hal_wifi_get_ip(char *buf, size_t size)
+{
+    if(!buf || size < 8) return ESP_ERR_INVALID_ARG;
+    if(!s_initialized || !s_connected) return ESP_ERR_INVALID_STATE;
+
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if(netif == NULL) return ESP_ERR_NOT_FOUND;
+
+    esp_netif_ip_info_t info;
+    if(esp_netif_get_ip_info(netif, &info) != ESP_OK || info.ip.addr == 0)
+        return ESP_ERR_NOT_FOUND;
+
+    snprintf(buf, size, IPSTR, IP2STR(&info.ip));
+    return ESP_OK;
+}
+
 /* One netif is retained for reuse, like the existing default STA netif. */
 static esp_netif_t *s_direct_ap_netif;
 

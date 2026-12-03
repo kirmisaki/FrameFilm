@@ -14,6 +14,8 @@ esp_err_t hal_wifi_reconnect(void);
 void hal_wifi_disconnect(void);
 bool hal_wifi_initialized(void);
 bool hal_wifi_connected(void);
+/* 取 STA 当前 IPv4 地址（点分十进制）。未连接/未拿到 IP 时返回错误。 */
+esp_err_t hal_wifi_get_ip(char *buf, size_t size);
 esp_err_t hal_wifi_get_sta_config(wifi_config_t *config);
 esp_err_t hal_wifi_set_sta_config(const wifi_config_t *config);
 esp_err_t hal_wifi_set_ram_storage(bool ram_storage);

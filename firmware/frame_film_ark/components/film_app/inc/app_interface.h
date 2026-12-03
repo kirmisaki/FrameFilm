@@ -146,10 +146,37 @@ typedef struct {
 #define APP_UI_REQ_SETTINGS_SYNC    (0x02)  // 上行：无负载，请求下发起始快照（页面 create 时发出）
 #define APP_UI_REQ_STATUS_SYNC      (0x03)  // 上行：无负载，请求下发状态栏数据（页面 create 时发出）
 #define APP_UI_REQ_BOOT_DONE        (0x04)  // 上行：无负载，开机页进度走完，可以进主菜单了
+#define APP_UI_REQ_ABOUT_SYNC       (0x05)  // 上行：无负载，请求下发「关于」弹窗信息
+#define APP_UI_REQ_UPDATE_CHECK     (0x06)  // 上行：无负载，请求检查并升级最新 CI 固件
 #define APP_UI_MSG_MENU_SEL         (0x11)  // 下行：payload = [选中索引(1)]
 #define APP_UI_MSG_SETTINGS_SNAPSHOT (0x13) // 下行：payload = settings_snapshot_t
 #define APP_UI_MSG_STATUS           (0x14)  // 下行：payload = app_status_t
 #define APP_UI_MSG_MENU_NOTICE      (0x15)  // 下行：payload = ASCII 提示文本（无 '\0'）；空负载 = 清除
+#define APP_UI_MSG_ABOUT_INFO       (0x16)  // 下行：payload = app_about_info_t
+#define APP_UI_MSG_UPDATE_STATUS    (0x17)  // 下行：payload = app_update_status_t
+#define APP_UI_MSG_MODAL_CLOSE      (0x18)  // 下行：无负载，关闭设置页的「关于」弹窗
+
+/**
+ * @brief 「关于」弹窗信息（app_task 采集，ui_task 只渲染）
+ */
+typedef struct {
+    char panel[24];     // "E6 720x480 ID02"
+    char storage[28];   // "23 FILM / 1536M FREE"
+    char fw[20];        // "3.2.5"
+    char hw[28];        // "H1.0 N4R2"
+    char dev[32];       // BLE 完整名称
+    char net[20];       // "192.168.1.23" / "WiFi OFF" / "WiFi IDLE"
+} app_about_info_t;
+
+/**
+ * @brief 在线升级状态（数值与 service_update.h 保持一致）
+ */
+typedef struct {
+    uint8_t state;      // service_update_state_t
+    uint8_t progress;   // 0~100
+    uint8_t error;      // SERVICE_UPDATE_ERR_*
+    char version[24];   // 清单里的版本
+} app_update_status_t;
 
 /**
  * @brief 应用事件

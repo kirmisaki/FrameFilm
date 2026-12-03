@@ -21,15 +21,16 @@ extern "C" {
 #define SET_KIND_TEXT       (1)   // 纯文本（只读）
 #define SET_KIND_TOGGLE     (2)   // 开关：ENTER 切换
 #define SET_KIND_CYCLE      (3)   // 枚举：ENTER 在候选值间循环
+#define SET_KIND_LINK       (4)   // 入口行（行尾 ">"）：ENTER 打开弹窗
 
-/* 行数：设备信息 7 行 + NFC 开关（仅 NFC 机型） + 截图开关（仅支持截图的机型）
-   + 系统参数 7 行 + app 参数 4 行 */
+/* 行数：设备信息 5 行（屏幕/存储/固件合并为「关于」） + NFC 开关（仅 NFC 机型）
+   + 截图开关（仅支持截图的机型） + 系统参数 7 行 + app 参数 4 行 */
 #if (SYS_NFC_ENABLE == 1) && CONFIG_ARK_SCREENSHOT
-#define SETTINGS_ROW_NUM    (20)
-#elif (SYS_NFC_ENABLE == 1) || CONFIG_ARK_SCREENSHOT
-#define SETTINGS_ROW_NUM    (19)
-#else
 #define SETTINGS_ROW_NUM    (18)
+#elif (SYS_NFC_ENABLE == 1) || CONFIG_ARK_SCREENSHOT
+#define SETTINGS_ROW_NUM    (17)
+#else
+#define SETTINGS_ROW_NUM    (16)
 #endif
 
 /*********************************************************************

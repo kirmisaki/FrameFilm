@@ -37,6 +37,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "esp_crt_bundle.h"
 #include "esp_timer.h"
 #include "esp_random.h"
 #include "freertos/portmacro.h"
@@ -339,8 +340,13 @@ static uint8_t wifi_direct_start(const char *ssid, const char *password, const c
     wifi_direct_args_t *args;
     if(!ssid || !password || !url || !ssid[0] ||
        strlen(ssid) > 32 || strlen(password) > 63 || strlen(url) >= 512 ||
-       strncmp(url, "http://", 7) != 0)
+       (strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0))
+    {
+        /* CI 升级链路是 HTTPS（GitHub），本地服务是 HTTP，两种都要放行 */
+        sys_logw(WIFI_SERVICE_TAG, "direct start rejected: invalid args (url=%.48s)",
+                 url ? url : "(null)");
         return 2;
+    }
     if(path && (!service_file_save_path_valid(path) || strlen(path) >= sizeof(args->path)))
         return 2;
 
@@ -383,7 +389,8 @@ static uint8_t wifi_direct_start(const char *ssid, const char *password, const c
     g_direct_status = (wifi_direct_status_t){.state = WIFI_DIRECT_CONNECTING};
     portEXIT_CRITICAL(&g_direct_lock);
 
-    if(xTaskCreate(wifi_direct_task, "wifi_direct", 6144, args, 5, NULL) != pdPASS)
+    /* HTTPS（证书校验 + TLS 握手）比原先的明文下载吃栈，任务栈抬到 8KB */
+    if(xTaskCreate(wifi_direct_task, "wifi_direct", 8192, args, 5, NULL) != pdPASS)
     {
         portENTER_CRITICAL(&g_direct_lock);
         g_direct_status.state = WIFI_DIRECT_ERROR;
@@ -441,7 +448,8 @@ uint8_t service_wifi_softap_prepare(char ssid[33], char password[64])
     g_softap_args = args;
     g_direct_status = (wifi_direct_status_t){.state = WIFI_DIRECT_CONNECTING};
     portEXIT_CRITICAL(&g_direct_lock);
-    if(xTaskCreate(wifi_direct_task, "wifi_direct", 6144, args, 5, NULL) != pdPASS) {
+    /* HTTPS（证书校验 + TLS 握手）比原先的明文下载吃栈，任务栈抬到 8KB */
+    if(xTaskCreate(wifi_direct_task, "wifi_direct", 8192, args, 5, NULL) != pdPASS) {
         portENTER_CRITICAL(&g_direct_lock);
         g_softap_args = NULL;
         g_direct_busy = false;
@@ -467,7 +475,11 @@ uint8_t service_wifi_direct_ota_start(const char *ssid, const char *password, co
                                       const uint8_t sha[32])
 {
     if(!sha || !size || size > service_ota_direct_max())
+    {
+        sys_logw(WIFI_SERVICE_TAG, "OTA start rejected: size=%" PRIu32 " max=%" PRIu32,
+                 size, service_ota_direct_max());
         return 2;
+    }
     return wifi_direct_start(ssid, password, url, NULL, size, sha);
 }
 uint8_t service_wifi_direct_ota_apply(void)
@@ -717,9 +729,56 @@ static uint8_t wifi_direct_download(const wifi_direct_args_t *args, uint32_t *re
     return error;
 }
 
+/* GitHub Releases 的下载地址会 302 到 CDN；手动 open/fetch_headers 模式不会自动
+   跟随跨站重定向，这里逐跳取 Location 重开，最多 4 跳。成功时返回 200 并给出长度。 */
+static int wifi_http_open_follow(esp_http_client_handle_t client, const char *url, int64_t *length)
+{
+    char next[768];
+    const char *target = url;
+
+    for(int hop = 0; hop < 4; hop++)
+    {
+        esp_http_client_set_url(client, target);
+        if(esp_http_client_open(client, 0) != ESP_OK)
+        {
+            return -1;
+        }
+        *length = esp_http_client_fetch_headers(client);
+        int status = esp_http_client_get_status_code(client);
+        if(status == 200)
+        {
+            return 200;
+        }
+        if(status != 301 && status != 302 && status != 303 && status != 307 && status != 308)
+        {
+            return status;
+        }
+
+        char *location = NULL;
+        if(esp_http_client_get_header(client, "Location", &location) != ESP_OK ||
+           location == NULL || strlen(location) >= sizeof(next))
+        {
+            esp_http_client_close(client);
+            return -1;
+        }
+        strlcpy(next, location, sizeof(next));
+        esp_http_client_close(client);
+        target = next;
+    }
+    return -1;
+}
+
 static uint8_t wifi_direct_ota_download(const wifi_direct_args_t *args, uint32_t *received, uint32_t *total)
 {
-    esp_http_client_config_t cfg = {.url = args->url, .timeout_ms = 5000};
+    esp_http_client_config_t cfg = {
+        .url = args->url,
+        .timeout_ms = 5000,
+        /* GitHub 302 到 CDN 的签名 URL 很长：Location 头与重定向后的请求行
+           都可能超过默认 1KB，留 4KB 避免截断 / "Out of buffer" */
+        .buffer_size = 4096,
+        .buffer_size_tx = 4096,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+    };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if(!client)
         return WIFI_DIRECT_ERR_RESOURCE;
@@ -732,10 +791,15 @@ static uint8_t wifi_direct_ota_download(const wifi_direct_args_t *args, uint32_t
     }
     do
     {
-        if(esp_http_client_open(client, 0) != ESP_OK)
+        int64_t length = 0;
+        int status = wifi_http_open_follow(client, args->url, &length);
+
+        if(status != 200)
+        {
+            error = WIFI_DIRECT_ERR_HTTP;
             break;
-        int64_t length = esp_http_client_fetch_headers(client);
-        if(esp_http_client_get_status_code(client) != 200 || length != args->size)
+        }
+        if(length != args->size)
         {
             error = WIFI_DIRECT_ERR_INTEGRITY;
             break;
