@@ -128,6 +128,14 @@ void app_manager_boot_show(const app_ui_ops_t *ops, app_id_t next);
 void app_manager_boot_end(void);
 
 /**
+ * @brief 开机页是否仍占屏
+ *
+ * 给 app_init 的兜底定时器用：页面正常上报后调度器已清掉占屏标志，兜底到点
+ * 只需静默返回，不必再打"页面未上报"的误导性告警。
+ */
+bool app_manager_boot_active(void);
+
+/**
  * @brief 展示休眠卡（手动休眠专用）
  *
  * 与开机画面同理：休眠卡不是 app，但占屏期间必须由调度器托管，否则任何事件

@@ -83,6 +83,7 @@ static int last_app_valid(void)
 void app_boot_cfg_init(void)
 {
     uint8_t legacy[2];
+    uint8_t migrated = 0;
     /* v2 布局（无截图开关） */
     struct {
         uint8_t boot_page;
@@ -100,6 +101,7 @@ void app_boot_cfg_init(void)
             m_cfg.boot_page = v2.boot_page;
             m_cfg.start_app = v2.start_app;
             m_cfg.language = v2.language;
+            migrated = 1;
         }
         /* v1 was two bytes. Keep both boot choices when adding language. */
         else if(service_param_app_load(SERVICE_PARAM_APP_ID_BOOT_CFG, legacy,
@@ -107,6 +109,7 @@ void app_boot_cfg_init(void)
         {
             m_cfg.boot_page = legacy[0];
             m_cfg.start_app = legacy[1];
+            migrated = 1;
         }
     }
 
@@ -126,6 +129,13 @@ void app_boot_cfg_init(void)
     if(m_cfg.screenshot > APP_SCREENSHOT_ON)
     {
         m_cfg.screenshot = APP_SCREENSHOT_OFF;
+    }
+    /* 旧版槽位读取成功后按当前布局回写：否则每次启动都会先报一次
+       "app7 state invalid"（v3 读取失败 → 回落旧版），永远停在旧格式 */
+    if(migrated)
+    {
+        (void)service_param_app_save(SERVICE_PARAM_APP_ID_BOOT_CFG, &m_cfg,
+                                     (uint16_t)sizeof(m_cfg), APP_BOOT_CFG_VER);
     }
     atomic_store(&m_language, m_cfg.language);
 

@@ -1335,6 +1335,11 @@ void app_manager_boot_end(void)
     app_manager_switch(m_boot_next_app);
 }
 
+bool app_manager_boot_active(void)
+{
+    return m_boot_page != 0;
+}
+
 void app_manager_sleep_show(const app_ui_ops_t *ops)
 {
     if(ops == NULL)

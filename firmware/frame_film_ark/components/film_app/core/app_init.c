@@ -277,6 +277,12 @@ static void app_init_boot_start(app_id_t next)
 static void app_init_boot_fallback(TimerHandle_t xTimer)
 {
     (void)xTimer;
+    /* 页面正常上报后调度器已清掉占屏标志；这个单次定时器在 app_init 侧
+       没有取消入口，到点发现已结束就静默退出，不要误报"页面未上报"。 */
+    if(!app_manager_boot_active())
+    {
+        return;
+    }
     sys_logw(APP_INIT_TAG, "boot page did not report done, fallback to menu");
     (void)app_manager_post_ui_msg(APP_UI_REQ_BOOT_DONE, NULL, 0);
 }
