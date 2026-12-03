@@ -1030,8 +1030,8 @@ static esp_err_t wifi_http_event_handler(esp_http_client_event_t *evt)
         if(g_download_state != WIFI_DOWNLOAD_DOWNLOADING || status < 200 || status >= 300 ||
            (content_length >= 0 && g_download_received != content_length))
         {
-            sys_loge(WIFI_SERVICE_TAG, "HTTP download incomplete: status=%d received=%d expected=%" PRId64,
-                     status, g_download_received, content_length);
+            sys_loge(WIFI_SERVICE_TAG, "HTTP download incomplete: status=%d received=%d expected=%ld",
+                     status, g_download_received, (long)content_length);
             if(g_download_buffer) heap_caps_free(g_download_buffer);
             g_download_buffer = NULL;
             g_download_state = WIFI_DOWNLOAD_ERROR;

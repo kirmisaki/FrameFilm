@@ -1,7 +1,10 @@
 # ESP-IDF Partition Table
+# 4MB Flash 变体（n4r2）：ota_0 起点受 app 分区 64K 对齐限制，落在 0x30000，
+# 因此双 OTA 槽最大只能各 1920K（0x30000~0x210000、0x210000~0x3F0000），
+# 尾部 64K 无法再分配给 app 槽。不要再往下加分分区。
 # Name, Type, SubType, Offset, Size, Flags
 nvs,data,nvs,0x9000,128K,,
 otadata,data,ota,,0x2000,,
 phy_init,data,phy,,0x1000,,
-ota_0,app,ota_0,,1900K,
-ota_1,app,ota_1,,1900K,
+ota_0,app,ota_0,,1920K,
+ota_1,app,ota_1,,1920K,

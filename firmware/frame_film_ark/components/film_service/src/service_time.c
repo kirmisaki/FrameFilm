@@ -105,7 +105,8 @@ int service_time_sync(int64_t epoch_s, int16_t tz_min)
 
     if(epoch_s < TIME_EPOCH_MIN || epoch_s > TIME_EPOCH_MAX)
     {
-        sys_logw(TIME_TAG, "time sync rejected: epoch %lld out of range", (long long)epoch_s);
+        /* 已启用 newlib nano 格式化，不支持 64 位整型格式，这里不打印具体值 */
+        sys_logw(TIME_TAG, "time sync rejected: epoch out of range");
         return -1;
     }
     if(tz_min < -TIME_TZ_LIMIT || tz_min > TIME_TZ_LIMIT)
