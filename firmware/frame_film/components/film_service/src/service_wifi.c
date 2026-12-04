@@ -70,6 +70,11 @@
 static bool g_wifi_initialized = false;
 static bool g_wifi_connected = false;
 static bool g_wifi_netif_ready = false;
+/* WiFi 扫描状态与结果（BLE 任务串行读取，扫描任务独占写入） */
+static volatile uint8_t g_scan_state = WIFI_SCAN_IDLE;
+static service_wifi_scan_ap_t g_scan_results[SERVICE_WIFI_SCAN_MAX_AP];
+static uint8_t g_scan_count;
+static TaskHandle_t g_scan_task_hdl;
 
 static wifi_download_state_t g_download_state = WIFI_DOWNLOAD_IDLE;
 static uint8_t g_download_progress = 0;
@@ -89,6 +94,7 @@ static uint8_t *g_download_buffer = NULL;
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data);
 static void wifi_download_task(void *pvParameters);
+static void wifi_scan_task(void *arg);
 static esp_err_t wifi_http_event_handler(esp_http_client_event_t *evt);
 
 
@@ -254,6 +260,127 @@ void service_wifi_clear_config(void)
     service_param_save();
 
     sys_logi(WIFI_SERVICE_TAG, "WiFi config cleared");
+}
+
+/**
+ * [service_wifi_scan_start 启动异步 WiFi 扫描]
+ */
+uint8_t service_wifi_scan_start(void)
+{
+    if(!g_service_param.network.wifi_enable)
+    {
+        return 2;
+    }
+    if(g_scan_state == WIFI_SCAN_RUNNING)
+    {
+        return 1;
+    }
+    if(!g_wifi_initialized)
+    {
+        service_wifi_init();
+    }
+    if(!g_wifi_initialized)
+    {
+        return 2;
+    }
+
+    g_scan_state = WIFI_SCAN_RUNNING;
+    g_scan_count = 0;
+
+    if(xTaskCreate(wifi_scan_task, "wifi_scan", 4096, NULL, 5, &g_scan_task_hdl) != pdPASS)
+    {
+        g_scan_state = WIFI_SCAN_ERROR;
+        return 3;
+    }
+    return 0;
+}
+
+uint8_t service_wifi_scan_get_state(void)
+{
+    return g_scan_state;
+}
+
+uint8_t service_wifi_scan_get_results(service_wifi_scan_ap_t *out, uint8_t max)
+{
+    uint8_t count = g_scan_count < max ? g_scan_count : max;
+
+    if(out != NULL && count > 0)
+    {
+        memcpy(out, g_scan_results, count * sizeof(g_scan_results[0]));
+    }
+    return count;
+}
+
+/**
+ * [wifi_scan_task 阻塞扫描一次，按 RSSI 取最强的几个 AP]
+ */
+static void wifi_scan_task(void *arg)
+{
+    static wifi_ap_record_t records[16];
+    wifi_scan_config_t scan = {0};
+    uint16_t ap_num = 0;
+    uint16_t want = 0;
+    esp_err_t err;
+
+    (void)arg;
+
+    scan.show_hidden = true;
+    err = esp_wifi_scan_start(&scan, true);
+    if(err == ESP_OK)
+    {
+        esp_wifi_scan_get_ap_num(&ap_num);
+        want = ap_num > 16 ? 16 : ap_num;
+        if(want > 0)
+        {
+            err = esp_wifi_scan_get_ap_records(&want, records);
+        }
+    }
+
+    if(err == ESP_OK)
+    {
+        uint8_t count = 0;
+
+        /* 按 RSSI 从强到弱排序，隐藏 SSID 不参与选择 */
+        for(uint16_t i = 0; i < want; i++)
+        {
+            for(uint16_t j = (uint16_t)(i + 1); j < want; j++)
+            {
+                if(records[j].rssi > records[i].rssi)
+                {
+                    wifi_ap_record_t tmp = records[i];
+                    records[i] = records[j];
+                    records[j] = tmp;
+                }
+            }
+        }
+
+        for(uint16_t i = 0; i < want && count < SERVICE_WIFI_SCAN_MAX_AP; i++)
+        {
+            if(records[i].ssid[0] == 0)
+            {
+                continue;
+            }
+            memset(&g_scan_results[count], 0, sizeof(g_scan_results[count]));
+            strncpy(g_scan_results[count].ssid, (const char *)records[i].ssid,
+                    sizeof(g_scan_results[count].ssid) - 1);
+            g_scan_results[count].rssi = records[i].rssi;
+            g_scan_results[count].authmode = records[i].authmode;
+            count++;
+        }
+
+        g_scan_count = count;
+        g_scan_state = WIFI_SCAN_DONE;
+        sys_logi(WIFI_SERVICE_TAG, "scan done: %u AP(s), kept %u", (unsigned)want, (unsigned)count);
+    }
+    else
+    {
+        g_scan_state = WIFI_SCAN_ERROR;
+        sys_logw(WIFI_SERVICE_TAG, "scan failed: %s", esp_err_to_name(err));
+    }
+
+    esp_wifi_clear_ap_list();
+    g_scan_task_hdl = NULL;
+    vTaskDelete(NULL);
 }
 
 /*********************************************************************

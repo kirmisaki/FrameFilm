@@ -1862,6 +1862,43 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             service_ble_send_resp(cmd->ch, &mode, 1);
             break;
         }
+        case BLE_FILM_TRANS_CH_CTRL_WIFI_SCAN_START : // 启动 WiFi 扫描
+        {
+            uint8_t status = service_wifi_scan_start();
+            service_ble_send_resp(cmd->ch, &status, 1);
+            break;
+        }
+        case BLE_FILM_TRANS_CH_CTRL_WIFI_SCAN_RESULT : // 查询 WiFi 扫描结果
+        {
+            uint8_t out[192];
+            uint8_t state = service_wifi_scan_get_state();
+            uint8_t n = 0;
+
+            out[n++] = state;
+            if(state == WIFI_SCAN_DONE)
+            {
+                service_wifi_scan_ap_t aps[SERVICE_WIFI_SCAN_MAX_AP];
+                uint8_t count = service_wifi_scan_get_results(aps, SERVICE_WIFI_SCAN_MAX_AP);
+
+                out[n++] = count;
+                for(uint8_t i = 0; i < count; i++)
+                {
+                    uint8_t len = (uint8_t)strnlen(aps[i].ssid, sizeof(aps[i].ssid) - 1);
+
+                    out[n++] = (uint8_t)aps[i].rssi;
+                    out[n++] = aps[i].authmode;
+                    out[n++] = len;
+                    memcpy(&out[n], aps[i].ssid, len);
+                    n = (uint8_t)(n + len);
+                }
+            }
+            else
+            {
+                out[n++] = 0;
+            }
+            service_ble_send_resp(cmd->ch, out, n);
+            break;
+        }
         case BLE_FILM_TRANS_CH_CTRL_WIFI_ENABLE : // WiFi开关设置
         {
             if(cmd->len == 1 && (cmd->pdata[0] == 0 || cmd->pdata[0] == 1))

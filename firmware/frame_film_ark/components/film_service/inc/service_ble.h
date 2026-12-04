@@ -56,6 +56,8 @@ extern "C"{
 #define BLE_FILM_TRANS_CH_CTRL_SDRESET                 (0x2B) // SD卡格式化
 #define BLE_FILM_TRANS_CH_CTRL_LED_MODE                (0x2C) // LED 模式设置（0=常亮 1=常灭 2=自动）
 #define BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET            (0x2D) // LED 模式查询
+#define BLE_FILM_TRANS_CH_CTRL_WIFI_SCAN_START         (0x2E) // 启动 WiFi 扫描，回 1B 状态（0=开始 1=忙 2=WiFi未启用 3=失败）
+#define BLE_FILM_TRANS_CH_CTRL_WIFI_SCAN_RESULT        (0x2F) // 查询扫描结果：状态+B 数量+AP 列表
 
 /* 系统设置 TLV：0x62 设置（app 层应用后回当前快照），0x6F 查询快照。
    TAG 表与经典固件共用，见 docs/blecmd/blecmd_protocol.md §3.10。 */

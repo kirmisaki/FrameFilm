@@ -113,6 +113,11 @@ static bool g_wifi_shutting_down;
 static bool g_wifi_deinit_running;
 static bool g_legacy_active;
 static TaskHandle_t g_heartbeat_task_hdl;
+/* WiFi 扫描状态与结果（BLE 任务串行读取，扫描任务独占写入） */
+static volatile uint8_t g_scan_state = WIFI_SCAN_IDLE;
+static service_wifi_scan_ap_t g_scan_results[SERVICE_WIFI_SCAN_MAX_AP];
+static uint8_t g_scan_count;
+static TaskHandle_t g_scan_task_hdl;
 
 /*********************************************************************
  * GLOBAL VARIABLES
@@ -125,6 +130,7 @@ static TaskHandle_t g_heartbeat_task_hdl;
 static void wifi_download_task(void *pvParameters);
 static esp_err_t wifi_http_event_handler(esp_http_client_event_t *evt);
 static void wifi_direct_task(void *arg);
+static void wifi_scan_task(void *arg);
 
 
 /*********************************************************************
@@ -160,10 +166,6 @@ void service_wifi_init(void)
     if(hal_wifi_init(false) != ESP_OK) return;
 
     sys_logi(WIFI_SERVICE_TAG, "WiFi initialized");
-
-    /* 临时诊断：启动时扫描一次并打印 SSID/信道/RSSI，用来判断 2.4G 接收链路。
-       定位完毕后连同上一条 hal_wifi_scan_dump() 一起删除。 */
-    (void)hal_wifi_scan_dump();
 
     // 启动心跳任务（内部等待 WiFi 连接后再上报）
     service_wifi_heartbeat_start();
@@ -290,6 +292,107 @@ void service_wifi_clear_config(void)
     service_param_save();
 
     sys_logi(WIFI_SERVICE_TAG, "WiFi config cleared");
+}
+
+/**
+ * [service_wifi_scan_start 启动异步 WiFi 扫描]
+ */
+uint8_t service_wifi_scan_start(void)
+{
+    if(!g_service_param.network.wifi_enable)
+    {
+        return 2;
+    }
+    if(g_scan_state == WIFI_SCAN_RUNNING)
+    {
+        return 1;
+    }
+    if(!hal_wifi_initialized())
+    {
+        service_wifi_init();
+    }
+    if(!hal_wifi_initialized())
+    {
+        return 2;
+    }
+
+    g_scan_state = WIFI_SCAN_RUNNING;
+    g_scan_count = 0;
+
+    if(xTaskCreate(wifi_scan_task, "wifi_scan", 4096, NULL, 5, &g_scan_task_hdl) != pdPASS)
+    {
+        g_scan_state = WIFI_SCAN_ERROR;
+        return 3;
+    }
+    return 0;
+}
+
+uint8_t service_wifi_scan_get_state(void)
+{
+    return g_scan_state;
+}
+
+uint8_t service_wifi_scan_get_results(service_wifi_scan_ap_t *out, uint8_t max)
+{
+    uint8_t count = g_scan_count < max ? g_scan_count : max;
+
+    if(out != NULL && count > 0)
+    {
+        memcpy(out, g_scan_results, count * sizeof(g_scan_results[0]));
+    }
+    return count;
+}
+
+/**
+ * [wifi_scan_task 阻塞扫描一次，按 RSSI 取最强的几个 AP]
+ */
+static void wifi_scan_task(void *arg)
+{
+    static hal_wifi_scan_ap_t aps[16];
+    uint8_t count = 0;
+    esp_err_t err;
+
+    (void)arg;
+
+    err = hal_wifi_scan(aps, 16, &count);
+    if(err == ESP_OK)
+    {
+        uint8_t kept = 0;
+
+        for(uint8_t i = 0; i < count; i++)
+        {
+            for(uint8_t j = (uint8_t)(i + 1); j < count; j++)
+            {
+                if(aps[j].rssi > aps[i].rssi)
+                {
+                    hal_wifi_scan_ap_t tmp = aps[i];
+                    aps[i] = aps[j];
+                    aps[j] = tmp;
+                }
+            }
+        }
+
+        for(uint8_t i = 0; i < count && kept < SERVICE_WIFI_SCAN_MAX_AP; i++)
+        {
+            memset(&g_scan_results[kept], 0, sizeof(g_scan_results[kept]));
+            strncpy(g_scan_results[kept].ssid, aps[i].ssid, sizeof(g_scan_results[kept].ssid) - 1);
+            g_scan_results[kept].rssi = aps[i].rssi;
+            g_scan_results[kept].authmode = aps[i].authmode;
+            kept++;
+        }
+
+        g_scan_count = kept;
+        g_scan_state = WIFI_SCAN_DONE;
+        sys_logi(WIFI_SERVICE_TAG, "scan done: %u AP(s), kept %u", (unsigned)count, (unsigned)kept);
+    }
+    else
+    {
+        g_scan_state = WIFI_SCAN_ERROR;
+        sys_logw(WIFI_SERVICE_TAG, "scan failed: %s", esp_err_to_name(err));
+    }
+
+    g_scan_task_hdl = NULL;
+    vTaskDelete(NULL);
 }
 
 bool service_wifi_direct_busy(void)

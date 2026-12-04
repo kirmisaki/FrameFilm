@@ -5,6 +5,7 @@
 #include "esp_wifi.h"
 #include "hal_wifi.h"
 #include <stdio.h>
+#include <string.h>
 #include "esp_mac.h"
 #include "sys_log.h"
 
@@ -254,6 +255,57 @@ void hal_wifi_softap_status(void)
     esp_wifi_ap_get_sta_list(&list);
     sys_logi(HAL_WIFI_TAG, "softAP status: ch=%u bw=%d stations=%d",
              (unsigned)primary, (int)bw, (int)list.num);
+}
+
+esp_err_t hal_wifi_scan(hal_wifi_scan_ap_t *out, uint8_t max, uint8_t *count)
+{
+    static wifi_ap_record_t s_scan_records[HAL_WIFI_SCAN_MAX_AP];
+    wifi_scan_config_t scan = {0};
+    uint16_t ap_num = 0;
+    uint16_t want = 0;
+    uint8_t kept = 0;
+    esp_err_t err;
+
+    if(!s_initialized) return ESP_ERR_INVALID_STATE;
+    if(out == NULL || count == NULL || max == 0) return ESP_ERR_INVALID_ARG;
+
+    scan.show_hidden = true;
+    err = esp_wifi_scan_start(&scan, true);
+    if(err != ESP_OK)
+    {
+        sys_logw(HAL_WIFI_TAG, "scan start failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    esp_wifi_scan_get_ap_num(&ap_num);
+    want = ap_num > HAL_WIFI_SCAN_MAX_AP ? HAL_WIFI_SCAN_MAX_AP : ap_num;
+    if(want > 0)
+    {
+        err = esp_wifi_scan_get_ap_records(&want, s_scan_records);
+        if(err != ESP_OK)
+        {
+            sys_logw(HAL_WIFI_TAG, "scan get records failed: %s", esp_err_to_name(err));
+            esp_wifi_clear_ap_list();
+            return err;
+        }
+    }
+
+    for(uint16_t i = 0; i < want && kept < max; i++)
+    {
+        if(s_scan_records[i].ssid[0] == 0)
+        {
+            continue;
+        }
+        memset(&out[kept], 0, sizeof(out[kept]));
+        strncpy(out[kept].ssid, (const char *)s_scan_records[i].ssid, sizeof(out[kept].ssid) - 1);
+        out[kept].rssi = s_scan_records[i].rssi;
+        out[kept].authmode = s_scan_records[i].authmode;
+        kept++;
+    }
+
+    *count = kept;
+    esp_wifi_clear_ap_list();
+    return ESP_OK;
 }
 
 /* 临时诊断：阻塞扫描一次并把 SSID/信道/RSSI 打到串口。

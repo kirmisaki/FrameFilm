@@ -25,6 +25,16 @@ esp_err_t hal_wifi_set_power_save(wifi_ps_type_t type);
 esp_err_t hal_wifi_softap_identity(char *ssid, size_t size);
 esp_err_t hal_wifi_softap_start(const char *ssid, const char *password);
 esp_err_t hal_wifi_softap_stop(void);
+/* 阻塞扫描一次，返回前 max 个非隐藏 AP（按驱动原始顺序，调用方自行排序）。 */
+typedef struct
+{
+    char    ssid[33];
+    int8_t  rssi;
+    uint8_t authmode;
+} hal_wifi_scan_ap_t;
+
+esp_err_t hal_wifi_scan(hal_wifi_scan_ap_t *out, uint8_t max, uint8_t *count);
+
 /* 临时诊断：阻塞扫描一次并打印 SSID/信道/RSSI。 */
 esp_err_t hal_wifi_scan_dump(void);
 /* 临时诊断：打印 SoftAP 信道/带宽/已连 station 数。 */

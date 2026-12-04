@@ -61,6 +61,21 @@ typedef struct {
 #define WIFI_DIRECT_ERR_INTEGRITY 8
 #define WIFI_DIRECT_ERR_READY_TIMEOUT 9
 
+/* WiFi 扫描：结果按 RSSI 从强到弱，最多返回 5 个（BLE 单包可容纳） */
+#define SERVICE_WIFI_SCAN_MAX_AP        (5)
+
+typedef struct
+{
+    char    ssid[33];
+    int8_t  rssi;
+    uint8_t authmode;
+} service_wifi_scan_ap_t;
+
+#define WIFI_SCAN_IDLE                  (0)
+#define WIFI_SCAN_RUNNING               (1)
+#define WIFI_SCAN_DONE                  (2)
+#define WIFI_SCAN_ERROR                 (3)
+
 
 /*********************************************************************
  * CONSTANTS
@@ -91,6 +106,11 @@ extern void service_wifi_connect(void);
 extern void service_wifi_disconnect(void);
 extern uint8_t service_wifi_get_connect_status(void);
 extern void service_wifi_clear_config(void);
+
+/* 异步 WiFi 扫描：start 返回 0=已开始 1=正在扫描 2=WiFi未启用/初始化失败 3=任务创建失败 */
+extern uint8_t service_wifi_scan_start(void);
+extern uint8_t service_wifi_scan_get_state(void);
+extern uint8_t service_wifi_scan_get_results(service_wifi_scan_ap_t *out, uint8_t max);
 
 extern void service_wifi_download_start(void);
 extern void service_wifi_download_url(const char *url);
