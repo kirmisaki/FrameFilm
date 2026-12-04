@@ -30,6 +30,7 @@ enum
     MSG_BATTERY_MANAGER,
     MSG_AUTO_SLEEP_MANAGER,
     MSG_ENTER_SLEEP,        // 手动休眠（主菜单长按）：不经过休眠开关判定，直接进低功耗
+    MSG_LED_PREVIEW,        // 灯效/灯色刚改：短时预览实际效果，之后恢复连接状态色
 };
 
 typedef struct
@@ -101,6 +102,14 @@ extern void service_monitor_set_led_brightness(uint8_t percent);
  * 不调用也会在下一个 500ms 心跳生效；设置页和 BLE 写入后调用可获得即时反馈。
  */
 extern void service_monitor_led_notify(void);
+
+/**
+ * @brief 灯效/灯色修改后预览 5 秒
+ *
+ * 蓝牙连接时灯通常固定为纯绿，改完灯效或颜色看不到结果；此接口让实际灯效
+ * 临时显示 5 秒，再恢复正常的连接/低电状态色。常灭与自动熄灯期间不预览。
+ */
+extern void service_monitor_led_preview(void);
 
 #ifdef __cplusplus
 }

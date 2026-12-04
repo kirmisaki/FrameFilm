@@ -119,12 +119,14 @@ static uint32_t m_breath_div;               // 曲线推进分频（每 N 拍推
 static uint32_t m_breath_tick;
 static uint32_t m_breath_acc;               // 时间抖动累加器（8.8 定点，只存小数部分）
 
-/* 渐变：base_hue 为主色起点，phase 每拍推进 step（16 位色相） */
+/* 渐变：base_hue 为主色起点，phase 用 8.8 定点推进，避免整数色相跳档 */
 static uint32_t m_rainbow_base_hue;
-static uint32_t m_rainbow_phase;
-static uint32_t m_rainbow_step;
+static uint32_t m_rainbow_phase_fx;
+static uint32_t m_rainbow_step_fx;
 static uint32_t m_rainbow_max_scale;
-static uint32_t m_rainbow_acc;
+/* 两颗灯各通道的时间抖动累加器（8.8 定点），低亮度下补出更细的颜色过渡 */
+static uint32_t m_rainbow_acc_r0, m_rainbow_acc_g0, m_rainbow_acc_b0;
+static uint32_t m_rainbow_acc_r1, m_rainbow_acc_g1, m_rainbow_acc_b1;
 
 /*********************************************************************
  * GLOBAL VARIABLES
@@ -137,7 +139,8 @@ static uint32_t m_rainbow_acc;
 static led_strip_handle_t configure_led(void);
 static void led_effect_timer_cb(void *arg);
 static void led_apply_scale(uint32_t scale);
-static void led_apply_rainbow(uint32_t hue, uint32_t val);
+static void led_apply_rainbow(uint32_t hue);
+static uint32_t led_dither_channel(uint32_t channel, uint32_t scale, uint32_t *acc);
 
 /* 调用方必须已经持有 m_led_lock，且 m_rgb 有效 */
 static void led_write(uint32_t r, uint32_t g, uint32_t b)
@@ -379,13 +382,28 @@ static void led_apply_scale(uint32_t scale)
     }
 }
 
+/* 把 0~255 的通道按 scale(0~255) 缩放，并用 8.8 累加器在 200Hz 上做时间抖动 */
+static uint32_t led_dither_channel(uint32_t channel, uint32_t scale, uint32_t *acc)
+{
+    uint32_t target_fx = (channel * scale * 256u + 127u) / 255u;
+    uint32_t out;
+
+    *acc += target_fx;
+    out = *acc >> 8;
+    *acc -= (out << 8);
+
+    return (out > 255u) ? 255u : out;
+}
+
 /**
  * @brief 渐变：按当前色相写两颗灯（第二颗错开 120°）
  */
-static void led_apply_rainbow(uint32_t hue, uint32_t val)
+static void led_apply_rainbow(uint32_t hue)
 {
     uint32_t r0, g0, b0;
     uint32_t r1, g1, b1;
+    uint32_t r0f, g0f, b0f;
+    uint32_t r1f, g1f, b1f;
 
     if (m_led_lock != NULL)
     {
@@ -401,13 +419,16 @@ static void led_apply_rainbow(uint32_t hue, uint32_t val)
         return;
     }
 
-    if (val > 255u)
-    {
-        val = 255u;
-    }
+    /* 先按满刻度算色相，再做亮度缩放 + 每通道时间抖动，暗端过渡更细 */
+    led_hue_to_rgb(hue, 255u, &r0f, &g0f, &b0f);
+    led_hue_to_rgb(hue + LED_RAINBOW_LED_OFFSET, 255u, &r1f, &g1f, &b1f);
 
-    led_hue_to_rgb(hue, val, &r0, &g0, &b0);
-    led_hue_to_rgb(hue + LED_RAINBOW_LED_OFFSET, val, &r1, &g1, &b1);
+    r0 = led_dither_channel(r0f, m_rainbow_max_scale, &m_rainbow_acc_r0);
+    g0 = led_dither_channel(g0f, m_rainbow_max_scale, &m_rainbow_acc_g0);
+    b0 = led_dither_channel(b0f, m_rainbow_max_scale, &m_rainbow_acc_b0);
+    r1 = led_dither_channel(r1f, m_rainbow_max_scale, &m_rainbow_acc_r1);
+    g1 = led_dither_channel(g1f, m_rainbow_max_scale, &m_rainbow_acc_g1);
+    b1 = led_dither_channel(b1f, m_rainbow_max_scale, &m_rainbow_acc_b1);
 
     led_strip_set_pixel(m_rgb, 0, r0, g0, b0);
     for (int i = 1; i < RGB_LED_NUMBERS; i++)
@@ -459,16 +480,11 @@ static void led_effect_timer_cb(void *arg)
     else if (m_effect == HAL_LED_EFFECT_RAINBOW)
     {
         uint32_t hue;
-        uint32_t val;
 
-        m_rainbow_phase = (m_rainbow_phase + m_rainbow_step) & 0xFFFFu;
-        hue = (m_rainbow_base_hue + m_rainbow_phase) & 0xFFFFu;
+        m_rainbow_phase_fx += m_rainbow_step_fx;
+        hue = (m_rainbow_base_hue + (m_rainbow_phase_fx >> 8)) & 0xFFFFu;
 
-        m_rainbow_acc += (m_rainbow_max_scale << 8);
-        val = m_rainbow_acc >> 8;
-        m_rainbow_acc -= (val << 8);
-
-        led_apply_rainbow(hue, val);
+        led_apply_rainbow(hue);
     }
 }
 
@@ -542,14 +558,15 @@ void hal_led_effect_start(hal_led_effect_t effect, uint32_t color, uint32_t min_
         }
 
         m_rainbow_base_hue = led_rgb_to_hue(color);
-        m_rainbow_phase    = 0;
-        m_rainbow_step     = (65536u * LED_EFFECT_TICK_MS) / period_ms;
-        if (m_rainbow_step == 0u)
+        m_rainbow_phase_fx = 0;
+        m_rainbow_step_fx  = (65536u * LED_EFFECT_TICK_MS * 256u) / period_ms;
+        if (m_rainbow_step_fx == 0u)
         {
-            m_rainbow_step = 1u;
+            m_rainbow_step_fx = 1u;
         }
         m_rainbow_max_scale = max_brightness * 255u / 100u;
-        m_rainbow_acc       = 0;
+        m_rainbow_acc_r0 = m_rainbow_acc_g0 = m_rainbow_acc_b0 = 0;
+        m_rainbow_acc_r1 = m_rainbow_acc_g1 = m_rainbow_acc_b1 = 0;
     }
 
     if (m_led_lock != NULL)

@@ -518,6 +518,7 @@ void app_settings_ble_set(const uint8_t *tlv, uint8_t len)
 {
     uint8_t off = 0;
     uint8_t led_changed = 0;
+    uint8_t led_preview = 0;
     app_tlv_t item;
     settings_cfg_t *cfg = settings_cfg_get();
 
@@ -567,6 +568,7 @@ void app_settings_ble_set(const uint8_t *tlv, uint8_t len)
             {
                 service_led_cfg_set_effect(item.val[0]);
                 led_changed = 1;
+                led_preview = 1;
             }
             break;
 
@@ -576,6 +578,7 @@ void app_settings_ble_set(const uint8_t *tlv, uint8_t len)
                 service_led_cfg_set_breath_color(((uint32_t)item.val[0] << 16) |
                                                  ((uint32_t)item.val[1] << 8) | item.val[2]);
                 led_changed = 1;
+                led_preview = 1;
             }
             break;
 
@@ -585,6 +588,7 @@ void app_settings_ble_set(const uint8_t *tlv, uint8_t len)
                 service_led_cfg_set_rainbow_color(((uint32_t)item.val[0] << 16) |
                                                   ((uint32_t)item.val[1] << 8) | item.val[2]);
                 led_changed = 1;
+                led_preview = 1;
             }
             break;
 
@@ -689,6 +693,13 @@ void app_settings_ble_set(const uint8_t *tlv, uint8_t len)
     if(led_changed)
     {
         service_led_cfg_save();
+    }
+    if(led_preview)
+    {
+        service_monitor_led_preview();
+    }
+    else if(led_changed)
+    {
         service_monitor_led_notify();
     }
 }
@@ -921,7 +932,7 @@ static void settings_apply(uint8_t row, uint8_t value)
         if(value >= LED_EFFECT_OPT_NUM) { return; }
         service_led_cfg_set_effect(value);
         service_led_cfg_save();
-        service_monitor_led_notify();
+        service_monitor_led_preview();
         break;
 
     case F_SLEEP:

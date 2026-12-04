@@ -60,8 +60,13 @@
    最暗端取上限的 1/10（至少 1%），低亮度时仍能看出呼吸。 */
 #define MONITOR_LED_BREATH_MIN_DIV               (10)
 #define MONITOR_LED_BREATH_PERIOD_MS             (3000)   // 一个完整呼吸周期
+/* 渐变转一圈的时间：比呼吸慢很多，避免颜色跑得太快 */
+#define MONITOR_LED_GRADIENT_PERIOD_MS           (10000)
 // "自动"模式（SERVICE_LED_MODE_AUTO）：这么久没有操作就熄灭
 #define MONITOR_LED_AUTO_OFF_SEC                 (20)
+/* 灯效/灯色修改后预览时长：蓝牙连接时灯固定纯绿，先亮 5s 实际效果 */
+#define MONITOR_LED_PREVIEW_SEC                  (5)
+#define MONITOR_LED_PREVIEW_TICKS                (MONITOR_LED_PREVIEW_SEC * 1000 / MONITOR_LED_UPDATE_INTERVAL_MS)
 /* LED 运行状态（只用于去重，避免每 500ms 重启灯效） */
 #define MONITOR_LED_STATE_OFF                    (0)
 #define MONITOR_LED_STATE_SOLID_RED              (1)
@@ -106,6 +111,7 @@ typedef struct
     /* LED 状态 */
     uint8_t led_conn_last;       // 上次连接状态（变化即视为一次操作）
     uint32_t led_idle_ticks;     // 无操作计数（仅自动模式未连接时推进）
+    uint8_t led_preview_ticks;   // >0 时短时预览实际灯效（灯效/灯色刚改）
     uint8_t led_state;           // MONITOR_LED_STATE_*
     uint8_t led_brightness;      // 当前灯效使用的亮度（变化时重启）
     uint8_t led_effect;          // 当前灯效（变化时重启）
@@ -249,6 +255,14 @@ void service_monitor_led_notify(void)
     monitor_msg_send(&msg, 0);
 }
 
+void service_monitor_led_preview(void)
+{
+    monitor_msg_t msg;
+
+    msg.ID = MSG_LED_PREVIEW;
+    monitor_msg_send(&msg, 0);
+}
+
 static void monitor_task_handle(void *pvParameters)
 {
     m_monitor_msg_hdl = xQueueCreate( MONITOR_MSG_QUEUE_LENGTH, MONITOR_MSG_QUEUE_ITEM_SIZE );
@@ -272,6 +286,10 @@ static void monitor_task_handle(void *pvParameters)
             break;
         case MSG_ENTER_SLEEP :
             monitor_manual_sleep_event();
+            break;
+        case MSG_LED_PREVIEW :
+            m_monitor_state.led_preview_ticks = MONITOR_LED_PREVIEW_TICKS;
+            monitor_led_manage_event();
             break;
         default :
             break;
@@ -361,6 +379,11 @@ static void monitor_led_manage_event(void)
     {
         want_state = MONITOR_LED_STATE_SOLID_RED;
     }
+    else if(m_monitor_state.led_preview_ticks > 0)
+    {
+        /* 刚改灯效/灯色：先亮实际效果，5s 后再回到连接绿 */
+        want_state = MONITOR_LED_STATE_EFFECT;
+    }
     else if(connected)
     {
         want_state = MONITOR_LED_STATE_SOLID_GREEN;
@@ -397,7 +420,9 @@ static void monitor_led_manage_event(void)
             hal_led_effect_start((effect == SERVICE_LED_EFFECT_RAINBOW)
                                      ? HAL_LED_EFFECT_RAINBOW : HAL_LED_EFFECT_BREATH,
                                  effect_color, min_brightness, max_brightness,
-                                 MONITOR_LED_BREATH_PERIOD_MS);
+                                 (effect == SERVICE_LED_EFFECT_RAINBOW)
+                                     ? MONITOR_LED_GRADIENT_PERIOD_MS
+                                     : MONITOR_LED_BREATH_PERIOD_MS);
             m_monitor_state.led_state = MONITOR_LED_STATE_EFFECT;
             m_monitor_state.led_effect = effect;
             m_monitor_state.led_color = effect_color;
@@ -432,6 +457,11 @@ static void monitor_led_manage_event(void)
             m_monitor_state.led_brightness = m_led_brightness;
             m_monitor_state.led_color = solid_color;
         }
+    }
+
+    if(m_monitor_state.led_preview_ticks > 0)
+    {
+        m_monitor_state.led_preview_ticks--;
     }
 }
 

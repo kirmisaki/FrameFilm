@@ -1213,6 +1213,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             uint8_t off = 0;
             uint8_t changed = 0;
             uint8_t led_changed = 0;
+            uint8_t led_preview = 0;
 
             while((uint16_t)off + 2u <= cmd->len)
             {
@@ -1262,6 +1263,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                     {
                         service_led_cfg_set_effect(v[0]);
                         led_changed = 1;
+                        led_preview = 1;
                     }
                     break;
                 case BLE_SETTINGS_TAG_LED_BREATH_COLOR:
@@ -1270,6 +1272,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                         service_led_cfg_set_breath_color(((uint32_t)v[0] << 16) |
                                                          ((uint32_t)v[1] << 8) | v[2]);
                         led_changed = 1;
+                        led_preview = 1;
                     }
                     break;
                 case BLE_SETTINGS_TAG_LED_RAINBOW_COLOR:
@@ -1278,6 +1281,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                         service_led_cfg_set_rainbow_color(((uint32_t)v[0] << 16) |
                                                           ((uint32_t)v[1] << 8) | v[2]);
                         led_changed = 1;
+                        led_preview = 1;
                     }
                     break;
                 case BLE_SETTINGS_TAG_WIFI:
@@ -1338,6 +1342,13 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             if(led_changed)
             {
                 service_led_cfg_save();
+            }
+            if(led_preview)
+            {
+                service_monitor_led_preview();
+            }
+            else if(led_changed)
+            {
                 service_monitor_led_notify();
             }
             {
