@@ -10,3 +10,12 @@ set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/components/film_libs")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(frame_film_ark)
+
+# LVGL 通过 CONFIG_LV_ATTRIBUTE_CUSTOM_INCLUDE 引入 lv_attr_ext_ram.h（在 film_ui/inc），
+# 把它的内置内存池放到 PSRAM。该头只被 lvgl 自身编译时包含，故补到 lvgl 目标的私有
+# include 路径；必须在 project() 之后（组件已处理完）执行。
+idf_component_get_property(lvgl_lib lvgl__lvgl COMPONENT_LIB)
+if(lvgl_lib)
+    target_include_directories(${lvgl_lib} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/components/film_ui/inc")
+endif()
