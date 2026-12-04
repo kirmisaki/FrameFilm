@@ -154,7 +154,16 @@
 
                             <div class="field">
                                 <label for="wifi-ssid-input">SSID</label>
-                                <input type="text" id="wifi-ssid-input" placeholder="输入WiFi名称" onchange="applyWifiSsid()">
+                                <div class="input-row">
+                                    <input type="text" id="wifi-ssid-input" placeholder="输入或选择WiFi名称" onchange="applyWifiSsid()">
+                                    <button type="button" class="secondary-button" onclick="onWifiScan()">
+                                        <svg class="ic" viewBox="0 0 24 24"><use href="#i-refresh"/></svg> 扫描
+                                    </button>
+                                </div>
+                                <select id="wifi-scan-select" style="display:none; margin-top:8px;" onchange="onWifiScanSelect()">
+                                    <option value="">选择扫描到的 WiFi</option>
+                                </select>
+                                <div class="field-hint" id="wifi-scan-hint"></div>
                             </div>
                             <div class="field">
                                 <label for="wifi-password-input">密码</label>

@@ -339,6 +339,8 @@ const BLE_FILM_TRANS_CH_CAPABILITIES_GET = 0x59;
 const BLE_FILM_TRANS_CH_HARDWARE_INFO_GET = 0x5D;
 const BLE_FILM_TRANS_CH_CTRL_LED_MODE = 0x2C;
 const BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET = 0x2D;
+const BLE_FILM_TRANS_CH_CTRL_WIFI_SCAN_START = 0x2E;
+const BLE_FILM_TRANS_CH_CTRL_WIFI_SCAN_RESULT = 0x2F;
 // 系统设置 TLV（经典固件与 Ark 共用）：0x62 写（回快照），0x6F 读快照
 const BLE_FILM_TRANS_CH_CTRL_SETTINGS = 0x62;
 const BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET = 0x6F;
@@ -2687,6 +2689,24 @@ async function setupBluetoothListener() {
             const el = document.getElementById('wifi-password-input');
             if (el) el.value = pwd;
         }
+        else if (data[0] === BLE_CMD_HEAD && cmdType === BLE_FILM_TRANS_CH_CTRL_WIFI_SCAN_START && cmdLen === 1) {
+            const status = data[3];
+            if (status === 2 && wifiScanStartRetry < 3) {
+                wifiScanStartRetry++;
+                stopWifiScanPoll();
+                updateWifiScanHint('WiFi 初始化中，稍后重试...');
+                setTimeout(startWifiScan, 1000);
+            } else if (status === 2) {
+                stopWifiScanPoll();
+                updateWifiScanHint('WiFi 未启用或初始化失败');
+            } else if (status === 3) {
+                stopWifiScanPoll();
+                updateWifiScanHint('扫描启动失败，请重试');
+            }
+        }
+        else if (data[0] === BLE_CMD_HEAD && cmdType === BLE_FILM_TRANS_CH_CTRL_WIFI_SCAN_RESULT) {
+            handleWifiScanResult(data, cmdLen);
+        }
         else if (data[0] === BLE_CMD_HEAD && cmdType === BLE_FILM_TRANS_CH_CTRL_FILM_API_URL_GET) {
             const url = String.fromCharCode.apply(null, data.slice(3, 3 + cmdLen)).replace(/\0.*$/, '');
             const el = document.getElementById('film-api-url-input');
@@ -3187,6 +3207,157 @@ function updateDownloadStatus(state, progress) {
 function updateDownloadStatusText(text) {
     const el = document.getElementById('download-status-text');
     if (el) el.textContent = text;
+}
+
+// ==================== WiFi 扫描（配网用） ====================
+var wifiScanPollTimer = null;
+var wifiScanPollCount = 0;
+var wifiScanPending = false;
+var wifiScanStartRetry = 0;
+const WIFI_SCAN_POLL_MAX = 20; // 20 * 500ms = 10s
+
+function updateWifiScanHint(text) {
+    const el = document.getElementById('wifi-scan-hint');
+    if (el) el.textContent = text || '';
+}
+
+function stopWifiScanPoll() {
+    if (wifiScanPollTimer) {
+        clearTimeout(wifiScanPollTimer);
+        wifiScanPollTimer = null;
+    }
+    wifiScanPending = false;
+}
+
+function onWifiScan() {
+    if (!device || !characteristic) {
+        showMessage('请先连接设备', 'error');
+        return;
+    }
+    wifiScanStartRetry = 0;
+    const sw = document.getElementById('wifi-enable-switch');
+    if (sw && !sw.checked) {
+        sw.checked = true;
+        sendBleWifiEnable(true).catch(function(err) { console.error(err); });
+        updateWifiStatusText('初始化中...');
+        updateWifiScanHint('正在开启 WiFi...');
+        setTimeout(startWifiScan, 1200);
+        return;
+    }
+    startWifiScan();
+}
+
+async function startWifiScan() {
+    stopWifiScanPoll();
+    wifiScanPending = true;
+    wifiScanPollCount = 0;
+
+    const select = document.getElementById('wifi-scan-select');
+    if (select) {
+        select.style.display = 'none';
+        select.innerHTML = '<option value="">选择扫描到的 WiFi</option>';
+    }
+    updateWifiScanHint('正在扫描附近 WiFi...');
+
+    try {
+        await sendBleCmd(BLE_FILM_TRANS_CH_CTRL_WIFI_SCAN_START);
+        pollWifiScan();
+    } catch (err) {
+        stopWifiScanPoll();
+        updateWifiScanHint('扫描失败：' + err.message);
+    }
+}
+
+function pollWifiScan() {
+    if (!wifiScanPending) return;
+    if (wifiScanPollCount++ >= WIFI_SCAN_POLL_MAX) {
+        stopWifiScanPoll();
+        updateWifiScanHint('扫描超时，请重试');
+        return;
+    }
+    sendBleCmd(BLE_FILM_TRANS_CH_CTRL_WIFI_SCAN_RESULT).catch(function(err) {
+        console.error(err);
+    });
+    wifiScanPollTimer = setTimeout(pollWifiScan, 500);
+}
+
+function handleWifiScanResult(data, cmdLen) {
+    if (cmdLen < 2) return;
+
+    const state = data[3];
+    const count = data[4];
+    if (state === 1) {
+        updateWifiScanHint('正在扫描附近 WiFi...');
+        return;
+    }
+    if (state === 3) {
+        stopWifiScanPoll();
+        updateWifiScanHint('扫描失败，请重试');
+        return;
+    }
+    if (state !== 2) return;
+
+    stopWifiScanPoll();
+
+    const select = document.getElementById('wifi-scan-select');
+    if (!select) return;
+    select.innerHTML = '<option value="">选择扫描到的 WiFi</option>';
+
+    const end = 3 + cmdLen;
+    let offset = 5;
+    const decoder = (typeof TextDecoder !== 'undefined') ? new TextDecoder('utf-8') : null;
+
+    for (let i = 0; i < count && offset + 3 <= end; i++) {
+        const rssi = data[offset] > 127 ? data[offset] - 256 : data[offset];
+        const auth = data[offset + 1];
+        const len = data[offset + 2];
+        if (offset + 3 + len > end) break;
+
+        const bytes = data.slice(offset + 3, offset + 3 + len);
+        let ssid = '';
+        if (decoder) {
+            ssid = decoder.decode(new Uint8Array(bytes));
+        } else {
+            ssid = String.fromCharCode.apply(null, bytes);
+        }
+        offset += 3 + len;
+        if (!ssid) continue;
+
+        const option = document.createElement('option');
+        option.value = ssid;
+        option.dataset.auth = String(auth);
+        option.textContent = ssid + ' (' + rssi + ' dBm' + (auth ? '' : ' · 开放') + ')';
+        select.appendChild(option);
+    }
+
+    if (select.options.length <= 1) {
+        select.style.display = 'none';
+        updateWifiScanHint('未扫描到 WiFi，请靠近路由器后重试');
+    } else {
+        select.style.display = '';
+        updateWifiScanHint('选择 WiFi 后自动填入 SSID');
+    }
+}
+
+function onWifiScanSelect() {
+    const select = document.getElementById('wifi-scan-select');
+    const input = document.getElementById('wifi-ssid-input');
+    if (!select || !input) return;
+
+    const ssid = select.value;
+    if (!ssid) return;
+
+    input.value = ssid;
+    applyWifiSsid();
+
+    const auth = select.selectedOptions && select.selectedOptions[0]
+        ? select.selectedOptions[0].dataset.auth
+        : '0';
+    const password = document.getElementById('wifi-password-input');
+    if (auth === '0' && password) {
+        password.value = '';
+    }
+    updateWifiScanHint(auth === '0' ? '已填入开放 WiFi，可直接连接' : '已填入 SSID，请输入密码后连接');
 }
 
 function onWifiConnect() {
