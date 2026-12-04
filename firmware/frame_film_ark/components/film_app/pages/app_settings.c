@@ -107,10 +107,19 @@ static const char *const SLEEP_TO_EN[SLEEP_TO_OPT_NUM] = {
 /* ---- LED 模式（下标 == 落盘值，与 service_param.h 的 SERVICE_LED_MODE_* 同序）---- */
 #define LED_OPT_NUM         (SERVICE_LED_MODE_NUM)
 static const char *const LED_OPTS[LED_OPT_NUM] = {
-    "持续呼吸", "关闭", "自动"               // 常亮 / 关闭 / 闲置自动熄灭
+    "常亮", "常灭", "自动"                   // 下标 == SERVICE_LED_MODE_ALWAYS/OFF/AUTO
 };
 static const char *const LED_EN[LED_OPT_NUM] = {
     "ALWAYS", "OFF", "AUTO"
+};
+
+/* ---- LED 灯效（下标 == SERVICE_LED_EFFECT_*）---- */
+#define LED_EFFECT_OPT_NUM  (SERVICE_LED_EFFECT_NUM)
+static const char *const LED_EFFECT_OPTS[LED_EFFECT_OPT_NUM] = {
+    "呼吸", "渐变"
+};
+static const char *const LED_EFFECT_EN[LED_EFFECT_OPT_NUM] = {
+    "BREATH", "GRADIENT"
 };
 
 /* ---- 开机行为（BOOT PAGE / START APP）----
@@ -178,7 +187,7 @@ typedef struct {
 
 /* 字段编号（避免依赖结构体偏移，页面对快照只读） */
 enum {
-    F_BAT = 0, F_WIFI, F_BT, F_LED, F_PANEL, F_STORAGE, F_FW, F_ABOUT,
+    F_BAT = 0, F_WIFI, F_BT, F_LED, F_LED_EFFECT, F_PANEL, F_STORAGE, F_FW, F_ABOUT,
     F_SLEEP, F_AUTOWAKE, F_WIFI_ON, F_BT_ON, F_NFC, F_WAKE_SEL, F_SLEEP_TIMEOUT,
     F_BOOT_PAGE, F_START_APP, F_LANGUAGE, F_SCREENSHOT,
     F_IMG_PLAY, F_IMG_INT, F_ANIM_LOOP, F_ANIM_SPEED,
@@ -193,6 +202,7 @@ static const settings_row_t ROWS[SETTINGS_ROW_NUM] = {
     { 0, "NFC",          SET_KIND_TOGGLE, F_NFC        },
 #endif
     { 0, "指示灯",       SET_KIND_CYCLE,  F_LED        },
+    { 0, "灯效",         SET_KIND_CYCLE,  F_LED_EFFECT },
     { 0, "关于",         SET_KIND_LINK,   F_ABOUT      },
     { 1, "开机画面",     SET_KIND_CYCLE,  F_BOOT_PAGE  },
     { 1, "启动应用",     SET_KIND_CYCLE,  F_START_APP  },
@@ -214,7 +224,7 @@ static const char *const ROW_KEYS_EN[SETTINGS_ROW_NUM] = {
 #if (SYS_NFC_ENABLE == 1)
     "NFC",
 #endif
-    "LED", "ABOUT",
+    "LED", "LED EFFECT", "ABOUT",
     "BOOT PAGE", "START APP", "LANGUAGE",
 #if CONFIG_ARK_SCREENSHOT
     "SCREENSHOT",
@@ -350,6 +360,8 @@ static const char *row_text(uint8_t idx)
     case F_LANGUAGE:   return m_snap.language_sel ? "English" : "简体中文";
     case F_SCREENSHOT: return m_snap.screenshot_on ? app_text("开", "ON") : app_text("关", "OFF");
     case F_LED:        return app_text(LED_OPTS[m_snap.led_mode_sel % LED_OPT_NUM], LED_EN[m_snap.led_mode_sel % LED_OPT_NUM]);
+    case F_LED_EFFECT: return app_text(LED_EFFECT_OPTS[m_snap.led_effect_sel % LED_EFFECT_OPT_NUM],
+                                       LED_EFFECT_EN[m_snap.led_effect_sel % LED_EFFECT_OPT_NUM]);
     case F_IMG_PLAY:   return app_text(IMG_PLAY_OPTS[m_snap.img_play_sel % IMG_PLAY_OPT_NUM], m_snap.img_play_sel ? "AUTO" : "MANUAL");
     case F_IMG_INT:    return app_text(IMG_INT_OPTS[m_snap.img_interval_sel % IMG_INT_OPT_NUM], IMG_INT_EN[m_snap.img_interval_sel % IMG_INT_OPT_NUM]);
     case F_ANIM_LOOP:  return app_text(ANIM_LOOP_OPTS[m_snap.anim_loop_sel % ANIM_LOOP_OPT_NUM], m_snap.anim_loop_sel ? "LIST" : "SINGLE");
@@ -486,6 +498,17 @@ static uint16_t tlv_get_u16(const uint8_t *tlv, uint8_t len, uint8_t tag, uint16
     return fallback;
 }
 
+/* TLV 组包：3 字节 RGB（R,G,B） */
+static uint8_t settings_tlv_put_rgb(uint8_t *out, uint8_t tag, uint32_t rgb)
+{
+    out[0] = tag;
+    out[1] = 3;
+    out[2] = (uint8_t)(rgb >> 16);
+    out[3] = (uint8_t)(rgb >> 8);
+    out[4] = (uint8_t)rgb;
+    return 5;
+}
+
 /**
  * @brief BLE 系统设置通道写入（app_task 上下文）
  *
@@ -494,6 +517,7 @@ static uint16_t tlv_get_u16(const uint8_t *tlv, uint8_t len, uint8_t tag, uint16
 void app_settings_ble_set(const uint8_t *tlv, uint8_t len)
 {
     uint8_t off = 0;
+    uint8_t led_changed = 0;
     app_tlv_t item;
     settings_cfg_t *cfg = settings_cfg_get();
 
@@ -534,6 +558,33 @@ void app_settings_ble_set(const uint8_t *tlv, uint8_t len)
             {
                 g_service_param.sys.led_mode = item.val[0];
                 service_param_save();
+                led_changed = 1;
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_LED_EFFECT:
+            if(item.len == 1 && item.val[0] < SERVICE_LED_EFFECT_NUM)
+            {
+                service_led_cfg_set_effect(item.val[0]);
+                led_changed = 1;
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_LED_BREATH_COLOR:
+            if(item.len == 3)
+            {
+                service_led_cfg_set_breath_color(((uint32_t)item.val[0] << 16) |
+                                                 ((uint32_t)item.val[1] << 8) | item.val[2]);
+                led_changed = 1;
+            }
+            break;
+
+        case BLE_SETTINGS_TAG_LED_RAINBOW_COLOR:
+            if(item.len == 3)
+            {
+                service_led_cfg_set_rainbow_color(((uint32_t)item.val[0] << 16) |
+                                                  ((uint32_t)item.val[1] << 8) | item.val[2]);
+                led_changed = 1;
             }
             break;
 
@@ -634,6 +685,12 @@ void app_settings_ble_set(const uint8_t *tlv, uint8_t len)
             break;
         }
     }
+
+    if(led_changed)
+    {
+        service_led_cfg_save();
+        service_monitor_led_notify();
+    }
 }
 
 /**
@@ -654,11 +711,19 @@ uint8_t app_settings_ble_get(uint8_t *out, uint8_t max)
         if((uint16_t)n + 4u > max) { return n; }                               \
         n = (uint8_t)(n + app_tlv_put_u16(&out[n], (tag), (uint16_t)(value))); \
     } while(0)
+#define SETTINGS_PUT_RGB(tag, value)                                           \
+    do {                                                                       \
+        if((uint16_t)n + 5u > max) { return n; }                               \
+        n = (uint8_t)(n + settings_tlv_put_rgb(&out[n], (tag), (uint32_t)(value))); \
+    } while(0)
 
     SETTINGS_PUT_U16(BLE_SETTINGS_TAG_SLEEP_TIMEOUT,
                      SLEEP_TO_OPTS_SEC[cfg->sleep_timeout_sel % SLEEP_TO_OPT_NUM]);
     SETTINGS_PUT_U8(BLE_SETTINGS_TAG_LED_BRIGHTNESS, cfg->led_brightness);
     SETTINGS_PUT_U8(BLE_SETTINGS_TAG_LED_MODE, g_service_param.sys.led_mode);
+    SETTINGS_PUT_U8(BLE_SETTINGS_TAG_LED_EFFECT, g_service_param_led_cfg.effect);
+    SETTINGS_PUT_RGB(BLE_SETTINGS_TAG_LED_BREATH_COLOR, g_service_param_led_cfg.breath_color);
+    SETTINGS_PUT_RGB(BLE_SETTINGS_TAG_LED_RAINBOW_COLOR, g_service_param_led_cfg.rainbow_color);
     SETTINGS_PUT_U8(BLE_SETTINGS_TAG_LANGUAGE, app_language_get());
     SETTINGS_PUT_U8(BLE_SETTINGS_TAG_BOOT_PAGE, app_boot_cfg_get()->boot_page);
     SETTINGS_PUT_U8(BLE_SETTINGS_TAG_START_APP, app_boot_cfg_get()->start_app);
@@ -676,6 +741,7 @@ uint8_t app_settings_ble_get(uint8_t *out, uint8_t max)
 
 #undef SETTINGS_PUT_U8
 #undef SETTINGS_PUT_U16
+#undef SETTINGS_PUT_RGB
     return n;
 }
 
@@ -761,6 +827,7 @@ static void settings_snapshot_pull(void)
     m_snap.sleep_mode = g_service_param.sleep.sleep_mode ? 1 : 0;
     m_snap.sleep_auto = g_service_param.sleep.sleep_auto ? 1 : 0;
     m_snap.led_mode_sel = g_service_param.sys.led_mode % LED_OPT_NUM;
+    m_snap.led_effect_sel = g_service_param_led_cfg.effect % LED_EFFECT_OPT_NUM;
     m_snap.wake_sel   = idx_of_u16(WAKE_OPTS_MIN, WAKE_OPT_NUM, g_service_param.sleep.sleep_time);
     m_snap.sleep_timeout_sel = settings_cfg_get()->sleep_timeout_sel % SLEEP_TO_OPT_NUM;
 
@@ -842,11 +909,19 @@ static void settings_apply(uint8_t row, uint8_t value)
         break;
 #endif
 
-    /* LED 模式：只落参数，运行期由 monitor 的 LED 事件按它决定亮/不亮（最迟 500ms 生效） */
+    /* LED 模式：落参数后立即让 monitor 重新评估（最迟 500ms，主动通知可即时生效） */
     case F_LED:
         if(value >= LED_OPT_NUM) { return; }
         g_service_param.sys.led_mode = value;
         service_param_save();
+        service_monitor_led_notify();
+        break;
+
+    case F_LED_EFFECT:
+        if(value >= LED_EFFECT_OPT_NUM) { return; }
+        service_led_cfg_set_effect(value);
+        service_led_cfg_save();
+        service_monitor_led_notify();
         break;
 
     case F_SLEEP:
@@ -1324,6 +1399,8 @@ static void set_toggle(void)
     case F_AUTOWAKE:    m_snap.sleep_auto = (uint8_t)!m_snap.sleep_auto; req[1] = m_snap.sleep_auto; break;
     case F_LED:         m_snap.led_mode_sel = (uint8_t)((m_snap.led_mode_sel + 1) % LED_OPT_NUM);
                         req[1] = m_snap.led_mode_sel;  break;
+    case F_LED_EFFECT:  m_snap.led_effect_sel = (uint8_t)((m_snap.led_effect_sel + 1) % LED_EFFECT_OPT_NUM);
+                        req[1] = m_snap.led_effect_sel;  break;
     case F_WAKE_SEL:    m_snap.wake_sel   = (uint8_t)((m_snap.wake_sel + 1) % WAKE_OPT_NUM);
                         req[1] = m_snap.wake_sel;   break;
     case F_SLEEP_TIMEOUT: m_snap.sleep_timeout_sel = (uint8_t)((m_snap.sleep_timeout_sel + 1) % SLEEP_TO_OPT_NUM);

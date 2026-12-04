@@ -26,11 +26,11 @@ extern "C" {
 /* 行数：设备信息 5 行（屏幕/存储/固件合并为「关于」） + NFC 开关（仅 NFC 机型）
    + 截图开关（仅支持截图的机型） + 系统参数 7 行 + app 参数 4 行 */
 #if (SYS_NFC_ENABLE == 1) && CONFIG_ARK_SCREENSHOT
-#define SETTINGS_ROW_NUM    (18)
+#define SETTINGS_ROW_NUM    (19)
 #elif (SYS_NFC_ENABLE == 1) || CONFIG_ARK_SCREENSHOT
-#define SETTINGS_ROW_NUM    (17)
+#define SETTINGS_ROW_NUM    (18)
 #else
-#define SETTINGS_ROW_NUM    (16)
+#define SETTINGS_ROW_NUM    (17)
 #endif
 
 /*********************************************************************
@@ -63,6 +63,7 @@ typedef struct {
     uint8_t nfc_on;         // NFC 总开关 0/1（无 NFC 机型恒 0）
     uint8_t nfc_emu;        // NFC 正在模拟卡片 0/1
     uint8_t led_mode_sel;   // LED 模式候选下标（0=ALWAYS 1=OFF 2=AUTO）
+    uint8_t led_effect_sel; // LED 灯效候选下标（0=呼吸 1=渐变）
     uint8_t wake_sel;       // WAKE INTERVAL 候选下标
     uint8_t sleep_timeout_sel; // 自动休眠超时候选下标
     uint8_t boot_page_sel;  // BOOT PAGE 候选下标（0=SHOW 1=SKIP）
