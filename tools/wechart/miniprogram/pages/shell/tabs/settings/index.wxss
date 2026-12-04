@@ -27,6 +27,92 @@ button.btn {
   min-width: 0;
 }
 
+/* LED 色盘：奶油底卡片 + 圆形色块 + 墨线描边 + 偏移投影 */
+.led-color-block {
+  margin: 10rpx 0 16rpx;
+  padding: 14px;
+  background: var(--cream-2);
+  border: var(--line) solid var(--ink);
+  border-radius: var(--r-sm);
+  box-shadow: 5px 5px 0 var(--ink);
+}
+
+.led-color-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.led-color-title {
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.led-color-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.led-color-preview {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: #FFFFFF;
+}
+
+.led-color-value {
+  font-family: monospace;
+  font-size: 12px;
+  color: var(--ink-soft);
+  letter-spacing: 0.5px;
+}
+
+.led-wheel-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 14px 0 6px;
+}
+
+/* 无极色盘：角度选色相，半径选饱和度；渐变模式中心挖空，只取色相 */
+.led-wheel {
+  position: relative;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  border: var(--line) solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+  background:
+    radial-gradient(circle, #FFFFFF 0%, rgba(255, 255, 255, 0.94) 14%, rgba(255, 255, 255, 0) 70%),
+    conic-gradient(from 0deg,
+      #FF0000 0deg, #FFFF00 60deg, #00FF00 120deg,
+      #00FFFF 180deg, #0000FF 240deg, #FF00FF 300deg, #FF0000 360deg);
+}
+
+.led-wheel.is-hue {
+  background:
+    radial-gradient(circle, var(--cream-2) 0 51%, rgba(255, 255, 255, 0) 52%),
+    conic-gradient(from 0deg,
+      #FF0000 0deg, #FFFF00 60deg, #00FF00 120deg,
+      #00FFFF 180deg, #0000FF 240deg, #FF00FF 300deg, #FF0000 360deg);
+}
+
+.led-wheel-cursor {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 3px solid var(--paper);
+  box-shadow: 0 0 0 2px var(--ink);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
 .wake-min,
 .wake-max {
   flex: none;

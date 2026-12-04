@@ -104,6 +104,53 @@
     <view class="divider"></view>
     <view class="action-header">RGB 指示灯</view>
     <ff-select label="LED 模式" value="{{ledModeValue}}" options="{{ledModeOptions}}" bindchange="onLedModeChange" />
+    <ff-select wx:if="{{settingsSupported && ledExtendedSupported && ledModeValue !== '1'}}" label="灯效" value="{{ledEffectValue}}" options="{{ledEffectOptions}}" bindchange="onLedEffectChange" />
+    <view class="led-color-block" wx:if="{{settingsSupported && ledExtendedSupported && ledModeValue !== '1' && ledEffectValue === '0'}}">
+      <view class="led-color-head">
+        <text class="led-color-title">呼吸颜色</text>
+        <view class="led-color-meta">
+          <view class="led-color-preview" style="background-color:{{ledBreathColorCss}}"></view>
+          <text class="led-color-value">{{ledBreathColorCss}}</text>
+        </view>
+      </view>
+      <view class="led-wheel-wrap">
+        <view
+          class="led-wheel"
+          id="led-breath-wheel"
+          data-kind="breath"
+          data-mode="hsv"
+          bindtouchstart="onLedWheelStart"
+          catchtouchmove="onLedWheelTouch"
+          bindtouchend="onLedWheelEnd"
+          bindtouchcancel="onLedWheelEnd"
+        >
+          <view class="led-wheel-cursor" style="left:{{ledBreathWheelX}}%; top:{{ledBreathWheelY}}%;"></view>
+        </view>
+      </view>
+    </view>
+    <view class="led-color-block" wx:if="{{settingsSupported && ledExtendedSupported && ledModeValue !== '1' && ledEffectValue === '1'}}">
+      <view class="led-color-head">
+        <text class="led-color-title">渐变主色</text>
+        <view class="led-color-meta">
+          <view class="led-color-preview" style="background-color:{{ledRainbowColorCss}}"></view>
+          <text class="led-color-value">{{ledRainbowColorCss}}</text>
+        </view>
+      </view>
+      <view class="led-wheel-wrap">
+        <view
+          class="led-wheel is-hue"
+          id="led-rainbow-wheel"
+          data-kind="rainbow"
+          data-mode="hue"
+          bindtouchstart="onLedWheelStart"
+          catchtouchmove="onLedWheelTouch"
+          bindtouchend="onLedWheelEnd"
+          bindtouchcancel="onLedWheelEnd"
+        >
+          <view class="led-wheel-cursor" style="left:{{ledRainbowWheelX}}%; top:{{ledRainbowWheelY}}%;"></view>
+        </view>
+      </view>
+    </view>
     <ff-slider label="亮度" value="{{ledBrightness}}" min="{{1}}" max="{{100}}" step="{{1}}" unit="%" bindchange="onLedBrightnessChange" />
   </block>
 

@@ -697,6 +697,9 @@ function applySettingsSnapshot(data, len) {
     if (i + 2 + size > end) break;
     if (size === 1) values[tag] = data[i + 2];
     else if (size === 2) values[tag] = (data[i + 2] << 8) | data[i + 3];
+    else if (size === 3) {
+      values[tag] = (data[i + 2] << 16) | (data[i + 3] << 8) | data[i + 4];
+    }
     i += 2 + size;
   }
 
@@ -709,6 +712,15 @@ function applySettingsSnapshot(data, len) {
   }
   if (values[U.BLE_SETTINGS_TAG_LED_MODE] !== undefined) {
     patch.ledMode = values[U.BLE_SETTINGS_TAG_LED_MODE];
+  }
+  if (values[U.BLE_SETTINGS_TAG_LED_EFFECT] !== undefined) {
+    patch.ledEffect = values[U.BLE_SETTINGS_TAG_LED_EFFECT];
+  }
+  if (values[U.BLE_SETTINGS_TAG_LED_BREATH_COLOR] !== undefined) {
+    patch.ledBreathColor = values[U.BLE_SETTINGS_TAG_LED_BREATH_COLOR];
+  }
+  if (values[U.BLE_SETTINGS_TAG_LED_RAINBOW_COLOR] !== undefined) {
+    patch.ledRainbowColor = values[U.BLE_SETTINGS_TAG_LED_RAINBOW_COLOR];
   }
   if (values[U.BLE_SETTINGS_TAG_LANGUAGE] !== undefined) {
     patch.language = values[U.BLE_SETTINGS_TAG_LANGUAGE];

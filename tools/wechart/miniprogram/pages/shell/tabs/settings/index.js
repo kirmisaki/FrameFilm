@@ -17,9 +17,13 @@ const SLEEP_TIMEOUT_OPTIONS = [
   { label: '30分钟', value: '1800' }
 ];
 const LED_MODE_OPTIONS = [
-  { label: '常亮呼吸', value: '0' },
-  { label: '关闭', value: '1' },
-  { label: '自动熄灭', value: '2' }
+  { label: '常亮', value: '0' },
+  { label: '常灭', value: '1' },
+  { label: '自动', value: '2' }
+];
+const LED_EFFECT_OPTIONS = [
+  { label: '呼吸', value: '0' },
+  { label: '渐变', value: '1' }
 ];
 const LANGUAGE_OPTIONS = [
   { label: '简体中文', value: '0' },
@@ -44,8 +48,67 @@ const START_APP_OPTIONS = [
 const CAP_LABELS = [
   [0, '8bpp 彩色'], [1, 'WiFi 传图'], [2, '目录清单'], [3, '原子打开'],
   [4, 'SoftAP'], [5, 'ABC9'], [6, '硬件识别'], [7, 'NFC'],
-  [8, '文件管理'], [9, '截图'], [10, '全屏通行证'], [12, '校验 OTA']
+  [8, '文件管理'], [9, '截图'], [10, '全屏通行证'], [12, '校验 OTA'],
+  [16, '灯效设置']
 ];
+
+function rgbToCss(rgb) {
+  const value = Number(rgb) & 0xFFFFFF;
+  return '#' + ('000000' + value.toString(16)).slice(-6).toUpperCase();
+}
+
+function hsvToRgb(h, s, v) {
+  h = ((h % 360) + 360) % 360;
+  s = Math.max(0, Math.min(1, s));
+  v = Math.max(0, Math.min(1, v));
+  const c = v * s;
+  const hp = h / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  let r = 0, g = 0, b = 0;
+  if (hp < 1) { r = c; g = x; }
+  else if (hp < 2) { r = x; g = c; }
+  else if (hp < 3) { g = c; b = x; }
+  else if (hp < 4) { g = x; b = c; }
+  else if (hp < 5) { r = x; b = c; }
+  else { r = c; b = x; }
+  const m = v - c;
+  return ((Math.round((r + m) * 255) << 16) |
+          (Math.round((g + m) * 255) << 8) |
+          Math.round((b + m) * 255)) >>> 0;
+}
+
+function rgbToHsv(rgb) {
+  const value = Number(rgb) & 0xFFFFFF;
+  const r = ((value >> 16) & 0xFF) / 255;
+  const g = ((value >> 8) & 0xFF) / 255;
+  const b = (value & 0xFF) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  let h = 0;
+  if (delta !== 0) {
+    if (max === r) h = ((g - b) / delta) % 6;
+    else if (max === g) h = (b - r) / delta + 2;
+    else h = (r - g) / delta + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { h: h, s: max === 0 ? 0 : delta / max, v: max };
+}
+
+function wheelPosFromHsv(hue, sat) {
+  const angle = (hue - 90) * Math.PI / 180;
+  return {
+    x: 50 + Math.cos(angle) * sat * 43.3,
+    y: 50 + Math.sin(angle) * sat * 43.3
+  };
+}
+
+function wheelPos(rgb, hueOnly) {
+  const hsv = rgbToHsv(rgb);
+  const hue = hueOnly && hsv.s < 0.05 ? 180 : hsv.h;
+  return wheelPosFromHsv(hue, hueOnly ? 1 : hsv.s);
+}
 
 function formatMB(bytes) {
   if (!bytes) return '未知';
@@ -100,6 +163,17 @@ Component({
     sleepTimeoutOptions: SLEEP_TIMEOUT_OPTIONS,
     ledModeValue: '0',
     ledModeOptions: LED_MODE_OPTIONS,
+    ledEffectValue: '0',
+    ledEffectOptions: LED_EFFECT_OPTIONS,
+    ledBreathColorValue: '16777215',
+    ledRainbowColorValue: '65535',
+    ledBreathColorCss: '#FFFFFF',
+    ledRainbowColorCss: '#00FFFF',
+    ledBreathWheelX: 50,
+    ledBreathWheelY: 50,
+    ledRainbowWheelX: 50,
+    ledRainbowWheelY: 93.3,
+    ledExtendedSupported: false,
     ledBrightness: 10,
     languageValue: '0',
     languageOptions: LANGUAGE_OPTIONS,
@@ -174,6 +248,10 @@ Component({
       const upper = String(state.name || '').toUpperCase();
       const sleepSec = state.sleepTimeoutSec || 60;
       const ledBrightness = state.ledBrightness === undefined ? 10 : state.ledBrightness;
+      const ledBreathColor = state.ledBreathColor === undefined ? 16777215 : state.ledBreathColor;
+      const ledRainbowColor = state.ledRainbowColor === undefined ? 65535 : state.ledRainbowColor;
+      const breathPos = wheelPos(ledBreathColor, false);
+      const rainbowPos = wheelPos(ledRainbowColor, true);
       const fwElf = state.fwElfSha || '';
       const fwText = [state.fwVersion, state.fwProject].filter(Boolean).join(' · ');
       const hwChipText = state.hardwareInfoSupported
@@ -198,6 +276,16 @@ Component({
         settingsSupported: !!state.settingsSupported,
         sleepTimeoutValue: String(sleepSec),
         ledModeValue: String(state.ledMode || 0),
+        ledEffectValue: String(state.ledEffect || 0),
+        ledBreathColorValue: String(ledBreathColor),
+        ledRainbowColorValue: String(ledRainbowColor),
+        ledBreathColorCss: rgbToCss(ledBreathColor),
+        ledRainbowColorCss: rgbToCss(ledRainbowColor),
+        ledBreathWheelX: breathPos.x,
+        ledBreathWheelY: breathPos.y,
+        ledRainbowWheelX: rainbowPos.x,
+        ledRainbowWheelY: rainbowPos.y,
+        ledExtendedSupported: !!(state.capsFlags & (1 << 16)),
         ledBrightness: ledBrightness,
         languageValue: String(state.language || 0),
         bootPageValue: String(state.bootPage || 0),
@@ -391,6 +479,15 @@ Component({
       return ble.send(U.BLE_FILM_TRANS_CH_CTRL_SETTINGS, new Uint8Array(bytes));
     },
 
+    _sendRgbSetting: function (tag, rgb, effect) {
+      let bytes = [tag, 3, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF];
+      /* 应用颜色时把当前灯效一起写入，避免设备回包的旧灯效把界面切回去 */
+      if (effect !== undefined && effect !== null) {
+        bytes = [U.BLE_SETTINGS_TAG_LED_EFFECT, 1, effect & 0xFF].concat(bytes);
+      }
+      return ble.send(U.BLE_FILM_TRANS_CH_CTRL_SETTINGS, new Uint8Array(bytes));
+    },
+
     onRefreshSettings: function () {
       if (!this._requireConnected()) return;
       ble.send(U.BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET).then(function () {
@@ -423,6 +520,129 @@ Component({
         this.setData({ ledModeValue: previous });
         toast.show('设置失败', 'error');
       }.bind(this));
+    },
+
+    onLedEffectChange: function (e) {
+      if (!this._requireConnected()) return;
+      const effect = Number(e.detail.value);
+      const previous = this.data.ledEffectValue;
+      this.setData({ ledEffectValue: String(effect) });
+      store.patch({ ledEffect: effect });
+      this._sendSetting(U.BLE_SETTINGS_TAG_LED_EFFECT, effect, false).catch(function () {
+        this.setData({ ledEffectValue: previous });
+        toast.show('设置失败', 'error');
+      }.bind(this));
+    },
+
+    onLedWheelStart: function (e) {
+      const touch = e.touches && e.touches[0];
+      if (!touch) return;
+      const id = e.currentTarget.id;
+      const kind = e.currentTarget.dataset.kind;
+      const mode = e.currentTarget.dataset.mode;
+
+      this._wheelGesture = {
+        id: id, kind: kind, mode: mode,
+        lastX: touch.clientX, lastY: touch.clientY
+      };
+      this._wheelPending = null;
+      this._wheelEnded = false;
+      this._wheelRects = this._wheelRects || {};
+      delete this._wheelRects[id];
+
+      this.createSelectorQuery().select('#' + id).boundingClientRect(function (rect) {
+        if (!rect) return;
+        this._wheelRects[id] = rect;
+        if (this._wheelGesture && this._wheelGesture.id === id) {
+          this._applyLedWheel(kind, mode, rect,
+            this._wheelGesture.lastX, this._wheelGesture.lastY);
+        }
+      }.bind(this)).exec();
+    },
+
+    onLedWheelTouch: function (e) {
+      const touch = e.touches && e.touches[0];
+      const gesture = this._wheelGesture;
+      if (!touch || !gesture) return;
+      gesture.lastX = touch.clientX;
+      gesture.lastY = touch.clientY;
+      const rect = this._wheelRects && this._wheelRects[gesture.id];
+      if (rect) {
+        this._applyLedWheel(gesture.kind, gesture.mode, rect,
+          touch.clientX, touch.clientY);
+      }
+    },
+
+    onLedWheelEnd: function () {
+      this._wheelEnded = true;
+      this._flushLedWheel();
+    },
+
+    _flushLedWheel: function () {
+      if (!this._wheelEnded || !this._wheelPending) return;
+
+      const pending = this._wheelPending;
+      this._wheelPending = null;
+      this._wheelEnded = false;
+      this._wheelGesture = null;
+
+      const isRainbow = pending.kind === 'rainbow';
+      const tag = isRainbow ? U.BLE_SETTINGS_TAG_LED_RAINBOW_COLOR : U.BLE_SETTINGS_TAG_LED_BREATH_COLOR;
+      const effect = Number(this.data.ledEffectValue);
+      store.patch(isRainbow ? { ledRainbowColor: pending.rgb } : { ledBreathColor: pending.rgb });
+      this._sendRgbSetting(tag, pending.rgb, isNaN(effect) ? undefined : effect).catch(function () {
+        toast.show('设置失败', 'error');
+      });
+    },
+
+    _applyLedWheel: function (kind, mode, rect, clientX, clientY) {
+      const dx = clientX - (rect.left + rect.width / 2);
+      const dy = clientY - (rect.top + rect.height / 2);
+      const radius = rect.width / 2;
+      const dist = Math.min(Math.sqrt(dx * dx + dy * dy), radius);
+      const hue = (Math.atan2(dy, dx) * 180 / Math.PI + 90 + 360) % 360;
+      const sat = mode === 'hue' ? 1 : Math.min(1, dist / radius);
+      const rgb = hsvToRgb(hue, sat, 1);
+
+      this._wheelPending = { kind: kind, rgb: rgb };
+      this._setLedWheelColor(kind, rgb);
+      this._flushLedWheel();
+    },
+
+    _setLedWheelColor: function (kind, rgb) {
+      const hsv = rgbToHsv(rgb);
+      let hue = hsv.h;
+      let sat = hsv.s;
+      let value = (Number(rgb) & 0xFFFFFF) >>> 0;
+
+      if (kind === 'rainbow') {
+        hue = hsv.s < 0.05 ? 180 : hsv.h;
+        sat = 1;
+        value = hsvToRgb(hue, 1, 1);
+      }
+
+      const pos = wheelPosFromHsv(hue, sat);
+      const css = rgbToCss(value);
+
+      if (kind === 'rainbow') {
+        this.setData({
+          ledRainbowColorValue: String(value),
+          ledRainbowColorCss: css,
+          ledRainbowWheelX: pos.x,
+          ledRainbowWheelY: pos.y
+        });
+      } else {
+        this.setData({
+          ledBreathColorValue: String(value),
+          ledBreathColorCss: css,
+          ledBreathWheelX: pos.x,
+          ledBreathWheelY: pos.y
+        });
+      }
+
+      if (this._wheelPending) {
+        this._wheelPending.rgb = value;
+      }
     },
 
     onLedBrightnessChange: function (e) {
