@@ -52,7 +52,7 @@ extern "C"{
 #define BLE_FILM_TRANS_CH_CTRL_SLEEPMODE_TIME          (0x29) // 定时唤醒开关时间设置（单位分钟）
 #define BLE_FILM_TRANS_CH_CTRL_SLEEPMODE_TIME_GET      (0x2A) // 定时唤醒开关时间查询（单位分钟）
 #define BLE_FILM_TRANS_CH_CTRL_SDRESET                 (0x2B) // SD卡格式化
-#define BLE_FILM_TRANS_CH_CTRL_LED_MODE                (0x2C) // LED 模式设置（0=常亮 1=关闭 2=自动熄灭）
+#define BLE_FILM_TRANS_CH_CTRL_LED_MODE                (0x2C) // LED 模式设置（0=常亮 1=常灭 2=自动）
 #define BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET            (0x2D) // LED 模式查询
 
 /* 系统设置 TLV：0x62 设置（设备回当前快照），0x6F 查询快照。
@@ -74,6 +74,9 @@ extern "C"{
 #define BLE_SETTINGS_TAG_SLEEP_MODE                    (0x0B) // u8 0/1
 #define BLE_SETTINGS_TAG_AUTO_WAKE                     (0x0C) // u8 0/1
 #define BLE_SETTINGS_TAG_WAKE_INTERVAL                 (0x0D) // u16 分钟
+#define BLE_SETTINGS_TAG_LED_EFFECT                    (0x0E) // u8 0=呼吸 1=渐变
+#define BLE_SETTINGS_TAG_LED_BREATH_COLOR              (0x0F) // u8[3] RGB
+#define BLE_SETTINGS_TAG_LED_RAINBOW_COLOR             (0x10) // u8[3] RGB（渐变主色）
 // 网络控制
 #define BLE_FILM_TRANS_CH_CTRL_WIFI_ENABLE             (0x30) // WiFi开关设置
 #define BLE_FILM_TRANS_CH_CTRL_WIFI_ENABLE_GET         (0x31) // WiFi开关查询

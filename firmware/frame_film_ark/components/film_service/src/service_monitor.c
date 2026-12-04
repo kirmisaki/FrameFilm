@@ -71,6 +71,11 @@
 // "自动"模式（SERVICE_LED_MODE_AUTO）：这么久没有操作就熄灭。
 // 有操作（按键 / 蓝牙连接状态变化）即重新计时，见 monitor_encoder_activity_cb()。
 #define MONITOR_LED_AUTO_OFF_SEC                 (20)
+/* LED 运行状态（只用于去重，避免每 500ms 重启灯效） */
+#define MONITOR_LED_STATE_OFF                    (0)
+#define MONITOR_LED_STATE_SOLID_RED              (1)
+#define MONITOR_LED_STATE_SOLID_GREEN            (2)
+#define MONITOR_LED_STATE_EFFECT                 (3)
 // 电池管理参数     
 #define MONITOR_BAT_CHECK_INTERVAL_MS            (30000)  // 电池检测间隔 30s
 #define MONITOR_BAT_LOW_THRESHOLD                (10)     // 低电量阈值 10%
@@ -96,9 +101,10 @@ typedef struct
     uint8_t ble_connected;
     uint8_t ble_connected_prev;  // 用于把"连接状态变化"也算成一次操作
     uint8_t bat_level;
-    uint8_t led_on;              // LED 当前是否点着（关闭模式 / 自动熄灯都会置 0）
-    uint8_t led_brightness;      // 当前呼吸使用的亮度（变化时重启呼吸）
-    uint32_t led_color;          // 当前呼吸的颜色（0 = 未点着）
+    uint8_t led_state;           // MONITOR_LED_STATE_*
+    uint8_t led_brightness;      // 当前灯效使用的亮度（变化时重启）
+    uint8_t led_effect;          // 当前灯效（变化时重启）
+    uint32_t led_color;          // 当前灯效颜色（变化时重启）
     uint32_t led_idle_ticks;     // "自动"模式下距上次操作的节拍数
     uint32_t sleep_counter;
     uint8_t last_encoder_state;
@@ -230,6 +236,14 @@ void service_monitor_set_led_brightness(uint8_t percent)
     sys_logi(MONITOR_TAG, "led brightness: %u%%", (unsigned)percent);
 }
 
+void service_monitor_led_notify(void)
+{
+    monitor_msg_t msg;
+
+    msg.ID = MSG_LED_MANAGER;
+    monitor_msg_send(&msg, 0);
+}
+
 static void monitor_task_handle(void *pvParameters)
 {
     m_monitor_msg_hdl = xQueueCreate( MONITOR_MSG_QUEUE_LENGTH, MONITOR_MSG_QUEUE_ITEM_SIZE );
@@ -306,57 +320,61 @@ static void monitor_timer_callback(TimerHandle_t xTimer)
 static void monitor_led_manage_event(void)
 {
     uint8_t mode = g_service_param.sys.led_mode;
-    uint32_t led_color;
-    uint8_t want_on;
+    uint8_t want_state;
+    uint8_t effect;
+    uint32_t effect_color;
+    uint8_t connected;
 
-    m_monitor_state.ble_connected = service_ble_gatts_get_connect();
+    connected = service_ble_gatts_get_connect() ? 1u : 0u;
+    m_monitor_state.ble_connected = connected;
 
-    /* 连接状态变化也算一次"操作"：插上手机时灯要立刻亮起来报状态 */
-    if(m_monitor_state.ble_connected != m_monitor_state.ble_connected_prev)
+    /* 连接状态变化也算一次"操作"：插上手机时灯要立刻切到状态色 */
+    if(connected != m_monitor_state.ble_connected_prev)
     {
-        m_monitor_state.ble_connected_prev = m_monitor_state.ble_connected;
+        m_monitor_state.ble_connected_prev = connected;
         m_monitor_state.led_idle_ticks = 0;
     }
 
-    if(m_monitor_state.bat_level < MONITOR_BAT_LOW_THRESHOLD)
+    /* 自动模式只在"未连接"时计时：连接期间保持纯色指示，断开后重新开始闲置计时 */
+    if(mode == SERVICE_LED_MODE_AUTO && !connected &&
+       m_monitor_state.led_idle_ticks < MONITOR_LED_AUTO_OFF_TICKS)
     {
-        led_color = LED_COLOR_RED;
+        m_monitor_state.led_idle_ticks++;
     }
-    else if(m_monitor_state.ble_connected)
+
+    /* ---- 状态优先级：常灭 > 自动闲置 > 低电红 > 连接绿 > 灯效 ---- */
+    if(mode == SERVICE_LED_MODE_OFF)
     {
-        led_color = LED_COLOR_GREEN;
+        want_state = MONITOR_LED_STATE_OFF;
+    }
+    else if(mode == SERVICE_LED_MODE_AUTO && !connected &&
+            m_monitor_state.led_idle_ticks >= MONITOR_LED_AUTO_OFF_TICKS)
+    {
+        want_state = MONITOR_LED_STATE_OFF;
+    }
+    else if(m_monitor_state.bat_level < MONITOR_BAT_LOW_THRESHOLD)
+    {
+        want_state = MONITOR_LED_STATE_SOLID_RED;
+    }
+    else if(connected)
+    {
+        want_state = MONITOR_LED_STATE_SOLID_GREEN;
     }
     else
     {
-        led_color = LED_COLOR_WHITE;
+        want_state = MONITOR_LED_STATE_EFFECT;
     }
 
-    /* ---- 先判"该不该亮"（关闭模式 / 自动模式闲置超时） ---- */
-    want_on = 1;
-    if(mode == SERVICE_LED_MODE_OFF)
+    effect = g_service_param_led_cfg.effect;
+    if(effect >= SERVICE_LED_EFFECT_NUM)
     {
-        want_on = 0;
+        effect = SERVICE_LED_EFFECT_BREATH;
     }
-    else if(mode == SERVICE_LED_MODE_AUTO
-            && m_monitor_state.led_idle_ticks >= MONITOR_LED_AUTO_OFF_TICKS)
-    {
-        want_on = 0;
-    }
+    effect_color = (effect == SERVICE_LED_EFFECT_RAINBOW)
+                 ? g_service_param_led_cfg.rainbow_color
+                 : g_service_param_led_cfg.breath_color;
 
-    if(!want_on)
-    {
-        if(m_monitor_state.led_on)
-        {
-            hal_led_breath_stop();
-            hal_led_set_color(LED_COLOR_BLACK);
-            m_monitor_state.led_on = 0;
-            m_monitor_state.led_color = 0;
-        }
-    }
-    /* 这里只决定"亮什么色"，呼吸的明暗节拍由 hal_led 自己跑。
-       颜色没变就不重启：重启会把相位拉回 0，看着像闪了一下。 */
-    else if(!m_monitor_state.led_on || led_color != m_monitor_state.led_color ||
-            m_led_brightness != m_monitor_state.led_brightness)
+    if(want_state == MONITOR_LED_STATE_EFFECT)
     {
         uint32_t max_brightness = m_led_brightness;
         uint32_t min_brightness = max_brightness / MONITOR_LED_BREATH_MIN_DIV;
@@ -365,17 +383,51 @@ static void monitor_led_manage_event(void)
         {
             min_brightness = 1u;
         }
-        m_monitor_state.led_on = 1;
-        m_monitor_state.led_color = led_color;
-        m_monitor_state.led_brightness = m_led_brightness;
-        hal_led_breath_start(led_color, min_brightness, max_brightness,
-                             MONITOR_LED_BREATH_PERIOD_MS);
-    }
 
-    /* 自动模式：没操作就把闲置计数往前推（其它模式不需要计时） */
-    if(mode == SERVICE_LED_MODE_AUTO && m_monitor_state.led_idle_ticks < MONITOR_LED_AUTO_OFF_TICKS)
+        /* 状态、灯效、颜色、亮度都没变就不重启：重启会把相位拉回 0，看着像闪了一下 */
+        if(m_monitor_state.led_state != MONITOR_LED_STATE_EFFECT ||
+           m_monitor_state.led_effect != effect ||
+           m_monitor_state.led_color != effect_color ||
+           m_monitor_state.led_brightness != m_led_brightness)
+        {
+            hal_led_effect_start((effect == SERVICE_LED_EFFECT_RAINBOW)
+                                     ? HAL_LED_EFFECT_RAINBOW : HAL_LED_EFFECT_BREATH,
+                                 effect_color, min_brightness, max_brightness,
+                                 MONITOR_LED_BREATH_PERIOD_MS);
+            m_monitor_state.led_state = MONITOR_LED_STATE_EFFECT;
+            m_monitor_state.led_effect = effect;
+            m_monitor_state.led_color = effect_color;
+            m_monitor_state.led_brightness = m_led_brightness;
+        }
+    }
+    else
     {
-        m_monitor_state.led_idle_ticks++;
+        uint32_t solid_color;
+        uint32_t solid_brightness = m_led_brightness;
+
+        if(want_state == MONITOR_LED_STATE_OFF)
+        {
+            solid_color = LED_COLOR_BLACK;
+            solid_brightness = 0;
+        }
+        else if(want_state == MONITOR_LED_STATE_SOLID_RED)
+        {
+            solid_color = LED_COLOR_RED;
+        }
+        else
+        {
+            solid_color = LED_COLOR_GREEN;
+        }
+
+        if(m_monitor_state.led_state != want_state ||
+           m_monitor_state.led_brightness != m_led_brightness)
+        {
+            hal_led_effect_stop();
+            hal_led_set_solid(solid_color, solid_brightness);
+            m_monitor_state.led_state = want_state;
+            m_monitor_state.led_brightness = m_led_brightness;
+            m_monitor_state.led_color = solid_color;
+        }
     }
 }
 

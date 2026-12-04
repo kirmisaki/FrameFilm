@@ -83,10 +83,30 @@ typedef struct
 
 /* LED 模式（ServiceSys_Def_t.led_mode）。
    候选顺序即设置页候选表顺序（"LED" 行），改这里要同步 app_settings.c。 */
-#define SERVICE_LED_MODE_ALWAYS    (0)   // 常亮：一直呼吸
-#define SERVICE_LED_MODE_OFF       (1)   // 关闭：不亮
-#define SERVICE_LED_MODE_AUTO      (2)   // 闲置自动熄灭：无操作超时后熄灯，见 service_monitor.c
+#define SERVICE_LED_MODE_ALWAYS    (0)   // 常亮：灯效持续运行
+#define SERVICE_LED_MODE_OFF       (1)   // 常灭：不亮
+#define SERVICE_LED_MODE_AUTO      (2)   // 自动：断开且闲置超时后熄灭，见 service_monitor.c
 #define SERVICE_LED_MODE_NUM       (3)
+
+/* LED 灯效（与模式正交：模式管"什么时候亮"，灯效管"怎么亮"）。
+   存值顺序即 BLE TLV / 设置页候选顺序，改动需同步客户端与协议文档。 */
+#define SERVICE_LED_EFFECT_BREATH   (0)   // 呼吸：单色明暗往复
+#define SERVICE_LED_EFFECT_RAINBOW  (1)   // 渐变：以主色为起点的全色相流动
+#define SERVICE_LED_EFFECT_NUM      (2)
+
+/* 灯效/灯色独立持久化（版本化 blob，单独 NVS key）。
+   不并入 ServiceParam_Def_t —— 改布局会触发整体重置，连带清掉 WiFi 配网与时区。 */
+#define SERVICE_LED_CFG_VER         (1)
+#define SERVICE_LED_DEFAULT_BREATH_COLOR    (0xFFFFFF)  // 白
+#define SERVICE_LED_DEFAULT_RAINBOW_COLOR   (0x00FFFF)  // 青
+
+typedef struct
+{
+    uint8_t ver;
+    uint8_t effect;            // SERVICE_LED_EFFECT_*
+    uint32_t breath_color;     // 0xRRGGBB
+    uint32_t rainbow_color;    // 0xRRGGBB，渐变主色（色相起点）
+} ServiceLedCfg_Def_t;
 
 typedef struct
 {
@@ -121,6 +141,7 @@ typedef struct
  * GLOBAL VARIABLES
  */
 extern ServiceParam_Def_t g_service_param;
+extern ServiceLedCfg_Def_t g_service_param_led_cfg;
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -134,6 +155,14 @@ extern void service_param_init(void);
 extern void service_param_save(void);
 extern void service_param_reset(void);
 extern void service_param_ensure_device_id(void);
+
+/* LED 灯效配置：读取/写入（RAM），落盘由 service_led_cfg_save() 完成。
+   多个 TLV 一起下发时建议先改完再统一保存，避免多次写 NVS。 */
+extern void service_led_cfg_save(void);
+extern void service_led_cfg_get(ServiceLedCfg_Def_t *out);
+extern void service_led_cfg_set_effect(uint8_t effect);
+extern void service_led_cfg_set_breath_color(uint32_t rgb);
+extern void service_led_cfg_set_rainbow_color(uint32_t rgb);
 
 /* ---------------- app 状态持久化（blob = 6B 头 + app 数据） ----------------
  * app 侧只声明结构体指针/大小/版本/默认值，NVS 读写全部由这里的接口完成。

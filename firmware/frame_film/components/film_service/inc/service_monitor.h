@@ -83,6 +83,13 @@ extern void service_monitor_set_auto_sleep_timeout(uint32_t sec);
  */
 extern void service_monitor_set_led_brightness(uint8_t percent);
 
+/**
+ * @brief 立即触发一次 LED 重新评估（灯效/灯色/模式刚被修改时调用）
+ *
+ * 不调用也会在下一个 500ms 心跳生效；设置页和 BLE 写入后调用可获得即时反馈。
+ */
+extern void service_monitor_led_notify(void);
+
 #ifdef __cplusplus
 }
 #endif

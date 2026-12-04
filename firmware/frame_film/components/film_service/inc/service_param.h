@@ -58,10 +58,15 @@ typedef struct
 /* ---- 附加设置：故意放在独立 NVS 键，不并入 ServiceParam_Def_t ----
  * 改主结构体布局会触发整体重置，连带清掉 WiFi 配网等既有配置；
  * 这里只放"新增的、与配网无关"的设置。 */
-#define SERVICE_LED_MODE_ALWAYS    (0)   // 常亮：一直呼吸
-#define SERVICE_LED_MODE_OFF       (1)   // 关闭：不亮
-#define SERVICE_LED_MODE_AUTO      (2)   // 闲置自动熄灭：无操作超时后熄灯
+#define SERVICE_LED_MODE_ALWAYS    (0)   // 常亮：灯效持续运行
+#define SERVICE_LED_MODE_OFF       (1)   // 常灭：不亮
+#define SERVICE_LED_MODE_AUTO      (2)   // 自动：断开且闲置超时后熄灭
 #define SERVICE_LED_MODE_NUM       (3)
+
+/* LED 灯效（与模式正交：模式管"什么时候亮"，灯效管"怎么亮"）。 */
+#define SERVICE_LED_EFFECT_BREATH   (0)   // 呼吸：单色明暗往复
+#define SERVICE_LED_EFFECT_RAINBOW  (1)   // 渐变：以主色为起点的全色相流动
+#define SERVICE_LED_EFFECT_NUM      (2)
 
 /* 蓝牙名后缀缓冲（不含机型前缀与 "-"）：1..16 字节 UTF-8 + NUL（缓冲 17B） */
 #define SERVICE_BLE_NAME_SUFFIX_MAX                                (16)
@@ -88,6 +93,20 @@ typedef struct
     uint16_t auto_sleep_sec;                                // 自动休眠超时（秒），0 = 未设置
     uint8_t led_brightness;                                 // LED 亮度百分比 1~100
 } ServiceSetting_Def_t;
+
+/* ---- LED 灯效/灯色：独立 NVS key ----
+ * 不并入 ServiceExtra_Def_t：改它的尺寸/版本会把 LED 模式与蓝牙名一起重置。 */
+#define SERVICE_LED_CFG_VER                                        (1)
+#define SERVICE_LED_DEFAULT_BREATH_COLOR                           (0xFFFFFF)  // 白
+#define SERVICE_LED_DEFAULT_RAINBOW_COLOR                          (0x00FFFF)  // 青
+
+typedef struct
+{
+    uint8_t ver;                                            // 版本不符则重建默认值
+    uint8_t effect;                                         // SERVICE_LED_EFFECT_*
+    uint32_t breath_color;                                  // 0xRRGGBB
+    uint32_t rainbow_color;                                 // 0xRRGGBB，渐变主色
+} ServiceLedCfg_Def_t;
 
 #pragma pack(4)
 typedef struct
@@ -116,6 +135,7 @@ typedef struct
 extern ServiceParam_Def_t g_service_param;
 extern ServiceExtra_Def_t g_service_param_extra;
 extern ServiceSetting_Def_t g_service_param_setting;
+extern ServiceLedCfg_Def_t g_service_param_led_cfg;
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -131,6 +151,13 @@ extern void service_param_reset(void);
 extern void service_param_ensure_device_id(void);
 extern void service_param_extra_save(void);
 extern void service_param_setting_save(void);
+
+/* LED 灯效配置：读取/写入（RAM），落盘由 service_led_cfg_save() 完成。 */
+extern void service_led_cfg_save(void);
+extern void service_led_cfg_get(ServiceLedCfg_Def_t *out);
+extern void service_led_cfg_set_effect(uint8_t effect);
+extern void service_led_cfg_set_breath_color(uint32_t rgb);
+extern void service_led_cfg_set_rainbow_color(uint32_t rgb);
 
 
 #ifdef __cplusplus

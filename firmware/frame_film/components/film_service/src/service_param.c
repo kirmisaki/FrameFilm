@@ -51,6 +51,8 @@
 #define SERVICE_FACTORY_DEFAULT_FLAG                            (0x22)
 /* 运行期设置独立键：与 FILMEXTRA 分开，升级后不会重置 LED 模式 / 蓝牙名 */
 #define SERVICE_SETTING_NVS_KEY                                 "FILMSET"
+/* LED 灯效/灯色独立键：不参与主参数与 EXTRA 布局 */
+#define SERVICE_LED_CFG_NVS_KEY                                 "FILMLED"
 
 /*********************************************************************
 * TYPEDEFS
@@ -74,6 +76,9 @@ static void nvs_extra_save(void);
 static void service_param_setting_set_default(void);
 static void nvs_setting_load(void);
 static void nvs_setting_save(void);
+static void service_led_cfg_set_default(void);
+static void nvs_led_cfg_load(void);
+static void nvs_led_cfg_save(void);
 
 /*********************************************************************
  * GLOBAL VARIABLES
@@ -81,6 +86,7 @@ static void nvs_setting_save(void);
 ServiceParam_Def_t g_service_param = {0};
 ServiceExtra_Def_t g_service_param_extra = {0};
 ServiceSetting_Def_t g_service_param_setting = {0};
+ServiceLedCfg_Def_t g_service_param_led_cfg = {0};
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -100,6 +106,7 @@ void service_param_init(void)
     nvs_init();
     nvs_extra_load();
     nvs_setting_load();
+    nvs_led_cfg_load();
     service_param_ensure_device_id();
 }
 
@@ -146,6 +153,8 @@ void service_param_reset(void)
     nvs_extra_save();
     service_param_setting_set_default();
     nvs_setting_save();
+    service_led_cfg_set_default();
+    nvs_led_cfg_save();
 }
 
 /**
@@ -242,6 +251,116 @@ static void nvs_setting_save(void)
     }
 
     nvs_close(my_nvs_handle);
+}
+
+/**
+ * [service_led_cfg_set_default LED 灯效默认值]
+ */
+static void service_led_cfg_set_default(void)
+{
+    memset(&g_service_param_led_cfg, 0, sizeof(g_service_param_led_cfg));
+    g_service_param_led_cfg.ver = SERVICE_LED_CFG_VER;
+    g_service_param_led_cfg.effect = SERVICE_LED_EFFECT_BREATH;
+    g_service_param_led_cfg.breath_color = SERVICE_LED_DEFAULT_BREATH_COLOR;
+    g_service_param_led_cfg.rainbow_color = SERVICE_LED_DEFAULT_RAINBOW_COLOR;
+}
+
+/**
+ * [nvs_led_cfg_load 读取 LED 灯效配置；缺失/版本不符/长度不符时重建默认值]
+ */
+static void nvs_led_cfg_load(void)
+{
+    esp_err_t err;
+    nvs_handle_t my_nvs_handle;
+
+    err = nvs_open(SYS_M_NVS_NAMESPACE, NVS_READWRITE, &my_nvs_handle);
+    if(err != ESP_OK)
+    {
+        sys_loge("param", "led cfg nvs open failed: %s", esp_err_to_name(err));
+        service_led_cfg_set_default();
+        return;
+    }
+
+    size_t required_size = sizeof(g_service_param_led_cfg);
+    err = nvs_get_blob(my_nvs_handle, SERVICE_LED_CFG_NVS_KEY,
+                       &g_service_param_led_cfg, &required_size);
+
+    if(err != ESP_OK || required_size != sizeof(g_service_param_led_cfg) ||
+       g_service_param_led_cfg.ver != SERVICE_LED_CFG_VER)
+    {
+        service_led_cfg_set_default();
+        err = nvs_set_blob(my_nvs_handle, SERVICE_LED_CFG_NVS_KEY,
+                           &g_service_param_led_cfg, sizeof(g_service_param_led_cfg));
+        SYS_ERROR_CHECK(err);
+        if(err == ESP_OK)
+        {
+            err = nvs_commit(my_nvs_handle);
+            SYS_ERROR_CHECK(err);
+        }
+    }
+
+    if(g_service_param_led_cfg.effect >= SERVICE_LED_EFFECT_NUM)
+    {
+        g_service_param_led_cfg.effect = SERVICE_LED_EFFECT_BREATH;
+    }
+
+    nvs_close(my_nvs_handle);
+}
+
+/**
+ * [nvs_led_cfg_save 保存 LED 灯效配置]
+ */
+static void nvs_led_cfg_save(void)
+{
+    esp_err_t err;
+    nvs_handle_t my_nvs_handle;
+
+    err = nvs_open(SYS_M_NVS_NAMESPACE, NVS_READWRITE, &my_nvs_handle);
+    SYS_ERROR_CHECK(err);
+    if(err == ESP_OK)
+    {
+        err = nvs_set_blob(my_nvs_handle, SERVICE_LED_CFG_NVS_KEY,
+                           &g_service_param_led_cfg, sizeof(g_service_param_led_cfg));
+        SYS_ERROR_CHECK(err);
+        if(err == ESP_OK)
+        {
+            err = nvs_commit(my_nvs_handle);
+            SYS_ERROR_CHECK(err);
+        }
+    }
+
+    nvs_close(my_nvs_handle);
+}
+
+void service_led_cfg_save(void)
+{
+    nvs_led_cfg_save();
+}
+
+void service_led_cfg_get(ServiceLedCfg_Def_t *out)
+{
+    if(out != NULL)
+    {
+        *out = g_service_param_led_cfg;
+    }
+}
+
+void service_led_cfg_set_effect(uint8_t effect)
+{
+    if(effect < SERVICE_LED_EFFECT_NUM)
+    {
+        g_service_param_led_cfg.effect = effect;
+    }
+}
+
+void service_led_cfg_set_breath_color(uint32_t rgb)
+{
+    g_service_param_led_cfg.breath_color = rgb & 0xFFFFFFu;
+}
+
+void service_led_cfg_set_rainbow_color(uint32_t rgb)
+{
+    g_service_param_led_cfg.rainbow_color = rgb & 0xFFFFFFu;
 }
 
 /**

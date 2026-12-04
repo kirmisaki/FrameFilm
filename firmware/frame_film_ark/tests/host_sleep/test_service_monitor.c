@@ -5,6 +5,7 @@
 #include "../../components/film_service/src/service_monitor.c"
 
 ServiceParam_Def_t g_service_param;
+ServiceLedCfg_Def_t g_service_param_led_cfg;
 static bool direct_busy;
 static bool wake_pressed;
 static int cancel_count;
@@ -251,10 +252,12 @@ BaseType_t xTimerStart(TimerHandle_t timer, TickType_t wait)
 BaseType_t xTimerStop(TimerHandle_t timer, TickType_t wait)
 { (void)timer; (void)wait; ++timer_stop_count; return pdPASS; }
 void hal_input_register_cb(int press, void (*cb)(void)) { (void)press; (void)cb; }
-void hal_led_breath_stop(void) {}
+void hal_led_effect_stop(void) {}
 void hal_led_set_color(uint32_t color) { (void)color; }
-void hal_led_breath_start(uint32_t color, int min, int max, int period)
-{ (void)color; (void)min; (void)max; (void)period; }
+void hal_led_set_solid(uint32_t color, uint32_t brightness) { (void)color; (void)brightness; }
+void hal_led_effect_start(hal_led_effect_t effect, uint32_t color, uint32_t min,
+                          uint32_t max, uint32_t period)
+{ (void)effect; (void)color; (void)min; (void)max; (void)period; }
 int hal_bat_get_level(void) { return 100; }
 void hal_pwr_set_timer_wakeup(uint16_t minutes) { (void)minutes; ++timer_wakeup_count; }
 bool hal_pwr_wake_condition_met(void) { return wake_pressed; }

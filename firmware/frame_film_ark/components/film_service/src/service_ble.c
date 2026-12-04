@@ -1201,7 +1201,9 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                bit12 = 校验式 BLE OTA（0x6A–0x6E）
                bit13 = 需设备确认的 BLE SD 文件上传
                bit14 = native student ColorFast profile.bin
-               bit15 = FFUI v3 compact operator I006 + ColorFast */
+               bit15 = FFUI v3 compact operator I006 + ColorFast
+               bit16 = LED 灯效 / 呼吸色 / 渐变主色设置（0x62 TLV 0x0E~0x10） */
+            capabilities[2] |= 0x01; /* bit16: extended LED settings */
 #if SYS_UI_ENABLE
             capabilities[3] |= 0x40; /* bit14: exact native Format 0x03 student pass. */
 #endif
@@ -1848,6 +1850,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             {
                 g_service_param.sys.led_mode = cmd->pdata[0];
                 service_param_save();
+                service_monitor_led_notify();
             }
             uint8_t mode = g_service_param.sys.led_mode;
             service_ble_send_resp(cmd->ch, &mode, 1);

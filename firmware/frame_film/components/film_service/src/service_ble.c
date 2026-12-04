@@ -78,6 +78,16 @@ static uint8_t settings_tlv_put_u16(uint8_t *out, uint8_t tag, uint16_t v)
     return 4;
 }
 
+static uint8_t settings_tlv_put_rgb(uint8_t *out, uint8_t tag, uint32_t rgb)
+{
+    out[0] = tag;
+    out[1] = 3;
+    out[2] = (uint8_t)(rgb >> 16);
+    out[3] = (uint8_t)(rgb >> 8);
+    out[4] = (uint8_t)rgb;
+    return 5;
+}
+
 /* 经典固件支持的设置快照（TAG 与 Ark 共用） */
 static uint8_t settings_snapshot_build(uint8_t *out, uint8_t max)
 {
@@ -101,6 +111,21 @@ static uint8_t settings_snapshot_build(uint8_t *out, uint8_t max)
     {
         n += settings_tlv_put_u8(&out[n], BLE_SETTINGS_TAG_LED_MODE,
                                  g_service_param_extra.led_mode);
+    }
+    if((uint16_t)(n + 3u) <= max)
+    {
+        n += settings_tlv_put_u8(&out[n], BLE_SETTINGS_TAG_LED_EFFECT,
+                                 g_service_param_led_cfg.effect);
+    }
+    if((uint16_t)(n + 5u) <= max)
+    {
+        n += settings_tlv_put_rgb(&out[n], BLE_SETTINGS_TAG_LED_BREATH_COLOR,
+                                  g_service_param_led_cfg.breath_color);
+    }
+    if((uint16_t)(n + 5u) <= max)
+    {
+        n += settings_tlv_put_rgb(&out[n], BLE_SETTINGS_TAG_LED_RAINBOW_COLOR,
+                                  g_service_param_led_cfg.rainbow_color);
     }
     if((uint16_t)(n + 3u) <= max)
     {
@@ -1171,6 +1196,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             {
                 g_service_param_extra.led_mode = cmd->pdata[0];
                 service_param_extra_save();
+                service_monitor_led_notify();
             }
             uint8_t mode = g_service_param_extra.led_mode;
             service_ble_send_resp(cmd->ch, &mode, 1);
@@ -1186,6 +1212,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
         {
             uint8_t off = 0;
             uint8_t changed = 0;
+            uint8_t led_changed = 0;
 
             while((uint16_t)off + 2u <= cmd->len)
             {
@@ -1227,6 +1254,30 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                         g_service_param_extra.led_mode = v[0];
                         service_param_extra_save();
                         changed = 1;
+                        led_changed = 1;
+                    }
+                    break;
+                case BLE_SETTINGS_TAG_LED_EFFECT:
+                    if(vlen == 1 && v[0] < SERVICE_LED_EFFECT_NUM)
+                    {
+                        service_led_cfg_set_effect(v[0]);
+                        led_changed = 1;
+                    }
+                    break;
+                case BLE_SETTINGS_TAG_LED_BREATH_COLOR:
+                    if(vlen == 3)
+                    {
+                        service_led_cfg_set_breath_color(((uint32_t)v[0] << 16) |
+                                                         ((uint32_t)v[1] << 8) | v[2]);
+                        led_changed = 1;
+                    }
+                    break;
+                case BLE_SETTINGS_TAG_LED_RAINBOW_COLOR:
+                    if(vlen == 3)
+                    {
+                        service_led_cfg_set_rainbow_color(((uint32_t)v[0] << 16) |
+                                                          ((uint32_t)v[1] << 8) | v[2]);
+                        led_changed = 1;
                     }
                     break;
                 case BLE_SETTINGS_TAG_WIFI:
@@ -1284,8 +1335,13 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             {
                 service_param_setting_save();
             }
+            if(led_changed)
             {
-                uint8_t out[48];
+                service_led_cfg_save();
+                service_monitor_led_notify();
+            }
+            {
+                uint8_t out[64];
                 uint8_t n = settings_snapshot_build(out, (uint8_t)sizeof(out));
                 service_ble_send_resp(cmd->ch, out, n);
             }
@@ -1293,7 +1349,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
         }
         case BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET : // 系统设置 TLV（读）
         {
-            uint8_t out[48];
+            uint8_t out[64];
             uint8_t n = settings_snapshot_build(out, (uint8_t)sizeof(out));
             service_ble_send_resp(cmd->ch, out, n);
             break;
@@ -1330,8 +1386,10 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                 break;
             }
             /* version(1) + flags(4，大端)。flags 位定义与 Ark 对齐：
-               bit1=WiFi 文件传输，bit6=硬件识别。本固件暂不支持 8bpp / 目录 / 校验 OTA。 */
+               bit1=WiFi 文件传输，bit6=硬件识别，bit16=灯效/灯色设置。
+               本固件暂不支持 8bpp / 目录 / 校验 OTA。 */
             uint8_t caps[5] = {1, 0, 0, 0x00, 0x42};
+            caps[2] |= 0x01;   /* bit16：支持 LED 灯效 / 呼吸色 / 渐变主色 */
             service_ble_send_resp(cmd->ch, caps, sizeof(caps));
             break;
         }

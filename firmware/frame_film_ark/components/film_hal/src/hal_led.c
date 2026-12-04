@@ -54,18 +54,16 @@
 #define LED_STRIP_MEMORY_BLOCK_WORDS   (0)
 #endif
 
-/* 呼吸灯：亮度在 min~max 之间沿"升余弦"曲线往复，周期由调用方给定。
-
-   两个节拍**必须分开**（这是暗端丝滑的关键）：
-     · TICK  ：抖动刷新节拍。抖动靠"两相邻档位快速交替 + 人眼时间积分"补出亚级精度，
-               交替频率必须远高于闪烁融合频率（~60Hz），否则看到的就是低频闪烁（毛糙）。
-               它是**固定的**，不随呼吸周期变 —— 调周期只能动 PHASE 分频，别动这里。
-     · PHASE ：曲线推进节拍 = TICK x 分频，分频由 hal_led_breath_start() 的 period_ms 反推。
-   若把两者合成一个节拍（分频=1 且 TICK 调大），抖动会掉到几 Hz，暗端必然一格一格闪。 */
-#define LED_BREATH_TICK_MS             (5)
+/* 灯效节拍：呼吸抖动与渐变色相推进共用 5ms 定时器。
+   呼吸的平滑度靠固定抖动节拍保证，周期只决定曲线推进的分频；
+   渐变的 period_ms 只决定色相每拍前进多少。 */
+#define LED_EFFECT_TICK_MS             (5)
 #define LED_BREATH_STEPS               (64)
 /* 分频=1 时的周期（最快档）：64 x 5ms = 320ms */
-#define LED_BREATH_BASE_MS             (LED_BREATH_STEPS * LED_BREATH_TICK_MS)
+#define LED_BREATH_BASE_MS             (LED_BREATH_STEPS * LED_EFFECT_TICK_MS)
+/* 渐变两颗灯错开 120° 色相，形成渐变；想要同步变色就改成 0 */
+#define LED_RAINBOW_LED_OFFSET         (21845u)
+#define LED_RAINBOW_PERIOD_MIN_MS      (300u)
 
 /*********************************************************************
 * TYPEDEFS
@@ -105,20 +103,28 @@ static led_t m_led =
     .initialized = false
 };
 
-/* RMT 刷新不是线程安全的：呼吸在 esp_timer 任务里 5ms 一次，而变色/熄灯/deinit
+/* RMT 刷新不是线程安全的：灯效在 esp_timer 任务里 5ms 一次，而变色/熄灯/deinit
    来自 monitor 任务。两边同时走 enable->transmit->wait->disable 会把通道状态搞乱
    （表现为 "channel not in init state"，之后每次刷新都失败）。用互斥量串行化。 */
 static SemaphoreHandle_t m_led_lock;
 
-static esp_timer_handle_t m_breath_timer;   // 呼吸节拍（惰性创建，只创建一次）
-/* 呼吸亮度两端，单位是 **8 位通道刻度 0~255**，不是百分比。
-   百分比是整数，MIN~MAX=1~10 这种小范围只剩 10 档可分辨，暗端会一格一格跳。 */
-static uint32_t m_breath_min_scale;         // 最暗（0~255）
-static uint32_t m_breath_max_scale;         // 最亮（0~255）
-static uint32_t m_breath_phase;             // 当前相位（0 ~ LED_BREATH_STEPS-1）
+static esp_timer_handle_t m_effect_timer;   // 灯效节拍（惰性创建，只创建一次）
+static hal_led_effect_t m_effect = HAL_LED_EFFECT_BREATH;
+
+/* 呼吸：亮度两端是 8 位通道刻度 0~255，不是百分比（避免暗端跳档） */
+static uint32_t m_breath_min_scale;
+static uint32_t m_breath_max_scale;
+static uint32_t m_breath_phase;
 static uint32_t m_breath_div;               // 曲线推进分频（每 N 拍推进一档相位）
-static uint32_t m_breath_tick;              // 抖动拍计数（每 m_breath_div 拍推进一档相位）
+static uint32_t m_breath_tick;
 static uint32_t m_breath_acc;               // 时间抖动累加器（8.8 定点，只存小数部分）
+
+/* 渐变：base_hue 为主色起点，phase 每拍推进 step（16 位色相） */
+static uint32_t m_rainbow_base_hue;
+static uint32_t m_rainbow_phase;
+static uint32_t m_rainbow_step;
+static uint32_t m_rainbow_max_scale;
+static uint32_t m_rainbow_acc;
 
 /*********************************************************************
  * GLOBAL VARIABLES
@@ -129,8 +135,9 @@ static uint32_t m_breath_acc;               // 时间抖动累加器（8.8 定�
  * LOCAL FUNCTIONS
  */
 static led_strip_handle_t configure_led(void);
-static void led_breath_timer_cb(void *arg);
+static void led_effect_timer_cb(void *arg);
 static void led_apply_scale(uint32_t scale);
+static void led_apply_rainbow(uint32_t hue, uint32_t val);
 
 /* 调用方必须已经持有 m_led_lock，且 m_rgb 有效 */
 static void led_write(uint32_t r, uint32_t g, uint32_t b)
@@ -140,6 +147,67 @@ static void led_write(uint32_t r, uint32_t g, uint32_t b)
         led_strip_set_pixel(m_rgb, i, r, g, b);
     }
     led_strip_refresh(m_rgb);
+}
+
+static uint32_t led_rgb_to_hue(uint32_t color)
+{
+    int32_t r = (int32_t)((color >> 16) & 0xffu);
+    int32_t g = (int32_t)((color >> 8) & 0xffu);
+    int32_t b = (int32_t)(color & 0xffu);
+    int32_t max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    int32_t min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    int32_t delta = max - min;
+    int32_t hue;
+
+    /* 白色/灰色没有有效色相：回落到青色，避免渐变变成纯白闪烁 */
+    if (delta < 32)
+    {
+        return 32768u;
+    }
+
+    if (max == r)
+    {
+        hue = (g - b) * 10923 / delta;
+        if (hue < 0)
+        {
+            hue += 65536;
+        }
+    }
+    else if (max == g)
+    {
+        hue = 21846 + (b - r) * 10923 / delta;
+    }
+    else
+    {
+        hue = 43691 + (r - g) * 10923 / delta;
+    }
+
+    return (uint32_t)hue & 0xFFFFu;
+}
+
+/* hue: 0~65535, val: 0~255，饱和度固定 255（渐变用高饱和色） */
+static void led_hue_to_rgb(uint32_t hue, uint32_t val, uint32_t *r, uint32_t *g, uint32_t *b)
+{
+    uint32_t region;
+    uint32_t rem;
+    uint32_t q;
+    uint32_t t;
+
+    hue &= 0xFFFFu;
+    region = hue / 10923u;          // 0..5
+    rem = hue - region * 10923u;    // 0..10922
+    q = val * (10923u - rem) / 10923u;
+    t = val * rem / 10923u;
+
+    switch (region)
+    {
+    case 0:  *r = val; *g = t;   *b = 0;   break;
+    case 1:  *r = q;   *g = val; *b = 0;   break;
+    case 2:  *r = 0;   *g = val; *b = t;   break;
+    case 3:  *r = 0;   *g = q;   *b = val; break;
+    case 4:  *r = t;   *g = 0;   *b = val; break;
+    default: *r = val; *g = 0;   *b = q;   break;
+    }
 }
 
 /*********************************************************************
@@ -163,6 +231,7 @@ void hal_led_init(void)
 
     m_rgb = configure_led();
     m_led.initialized = true;
+    m_effect = HAL_LED_EFFECT_BREATH;
 
     hal_led_set_color(m_led.color);
     hal_led_set_brightness(m_led.brightness);
@@ -277,7 +346,7 @@ static void led_apply_scale(uint32_t scale)
         xSemaphoreTake(m_led_lock, portMAX_DELAY);
     }
 
-    /* 呼吸定时器不跟随 deinit 一起消失，必须在这里挡住"已卸载"的句柄 */
+    /* 定时器不跟随 deinit 一起消失，必须在这里挡住"已卸载"的句柄 */
     if (!m_led.initialized || m_rgb == NULL)
     {
         if (m_led_lock != NULL)
@@ -311,43 +380,102 @@ static void led_apply_scale(uint32_t scale)
 }
 
 /**
- * @brief 呼吸节拍：按曲线取下一档亮度重画
- *
- * 两个节拍分开跑（见文件头的说明）：
- *   · 每拍（5ms）做一次"时间上的四舍五入"：目标亮度按 8.8 定点累加，
- *     只输出整数部分、余数留到下一拍补，于是两相邻档位在 200Hz 上交替，
- *     时间平均恰好等于目标值 —— 等效精度远高于 8 位通道。
- *   · 每 m_breath_div 拍才推进一档曲线，呼吸快慢由它决定，和抖动互不牵连。
+ * @brief 渐变：按当前色相写两颗灯（第二颗错开 120°）
  */
-static void led_breath_timer_cb(void *arg)
+static void led_apply_rainbow(uint32_t hue, uint32_t val)
 {
-    uint32_t span_fx;
-    uint32_t target_fx;
-    uint32_t scale;
+    uint32_t r0, g0, b0;
+    uint32_t r1, g1, b1;
 
-    (void)arg;
-
-    if (++m_breath_tick >= m_breath_div)
+    if (m_led_lock != NULL)
     {
-        m_breath_tick  = 0;
-        m_breath_phase = (m_breath_phase + 1u) % LED_BREATH_STEPS;
+        xSemaphoreTake(m_led_lock, portMAX_DELAY);
     }
 
-    span_fx   = (m_breath_max_scale - m_breath_min_scale) << 8;
-    target_fx = (m_breath_min_scale << 8)
-              + span_fx * m_breath_curve[m_breath_phase] / 100u;
+    if (!m_led.initialized || m_rgb == NULL)
+    {
+        if (m_led_lock != NULL)
+        {
+            xSemaphoreGive(m_led_lock);
+        }
+        return;
+    }
 
-    m_breath_acc += target_fx;
-    scale = m_breath_acc >> 8;
-    m_breath_acc -= (scale << 8);
+    if (val > 255u)
+    {
+        val = 255u;
+    }
 
-    led_apply_scale(scale);
+    led_hue_to_rgb(hue, val, &r0, &g0, &b0);
+    led_hue_to_rgb(hue + LED_RAINBOW_LED_OFFSET, val, &r1, &g1, &b1);
+
+    led_strip_set_pixel(m_rgb, 0, r0, g0, b0);
+    for (int i = 1; i < RGB_LED_NUMBERS; i++)
+    {
+        led_strip_set_pixel(m_rgb, i, r1, g1, b1);
+    }
+    led_strip_refresh(m_rgb);
+
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreGive(m_led_lock);
+    }
 }
 
-void hal_led_breath_start(uint32_t color, uint32_t min_brightness, uint32_t max_brightness,
-                          uint32_t period_ms)
+/**
+ * @brief 灯效节拍：呼吸按曲线取亮度；渐变按色相轮推进
+ *
+ * 呼吸每拍（5ms）做一次"时间上的四舍五入"：目标亮度按 8.8 定点累加，
+ * 只输出整数部分、余数留到下一拍补，于是两相邻档位在 200Hz 上交替，
+ * 时间平均恰好等于目标值 —— 等效精度远高于 8 位通道。
+ * 渐变同样用累加器对亮度做时间抖动，避免低亮度下渐变出现色带。
+ */
+static void led_effect_timer_cb(void *arg)
 {
-    if (!m_led.initialized)
+    (void)arg;
+
+    if (m_effect == HAL_LED_EFFECT_BREATH)
+    {
+        uint32_t span_fx;
+        uint32_t target_fx;
+        uint32_t scale;
+
+        if (++m_breath_tick >= m_breath_div)
+        {
+            m_breath_tick  = 0;
+            m_breath_phase = (m_breath_phase + 1u) % LED_BREATH_STEPS;
+        }
+
+        span_fx   = (m_breath_max_scale - m_breath_min_scale) << 8;
+        target_fx = (m_breath_min_scale << 8)
+                  + span_fx * m_breath_curve[m_breath_phase] / 100u;
+
+        m_breath_acc += target_fx;
+        scale = m_breath_acc >> 8;
+        m_breath_acc -= (scale << 8);
+
+        led_apply_scale(scale);
+    }
+    else if (m_effect == HAL_LED_EFFECT_RAINBOW)
+    {
+        uint32_t hue;
+        uint32_t val;
+
+        m_rainbow_phase = (m_rainbow_phase + m_rainbow_step) & 0xFFFFu;
+        hue = (m_rainbow_base_hue + m_rainbow_phase) & 0xFFFFu;
+
+        m_rainbow_acc += (m_rainbow_max_scale << 8);
+        val = m_rainbow_acc >> 8;
+        m_rainbow_acc -= (val << 8);
+
+        led_apply_rainbow(hue, val);
+    }
+}
+
+void hal_led_effect_start(hal_led_effect_t effect, uint32_t color, uint32_t min_brightness,
+                          uint32_t max_brightness, uint32_t period_ms)
+{
+    if (!m_led.initialized || effect >= HAL_LED_EFFECT_NUM)
     {
         return;   // Max 版无 LED
     }
@@ -368,47 +496,154 @@ void hal_led_breath_start(uint32_t color, uint32_t min_brightness, uint32_t max_
         max_brightness = tmp;
     }
 
-    /* 周期 → 曲线推进分频（四舍五入到最接近的可达周期）。
-       下限 1 拍一档 = LED_BREATH_BASE_MS，再快抖动就来不及做时间平均了 */
-    m_breath_div = (period_ms + (LED_BREATH_BASE_MS / 2u)) / LED_BREATH_BASE_MS;
-    if (m_breath_div == 0u)
+    /* 先停旧节拍，避免配置改到一半被回调读到 */
+    if (m_effect_timer != NULL)
     {
-        m_breath_div = 1u;
+        (void)esp_timer_stop(m_effect_timer);
     }
 
-    /* 百分比 → 8 位刻度（对外仍是 0~100，保持接口语义不变） */
-    m_breath_min_scale = min_brightness * 255u / 100u;
-    m_breath_max_scale = max_brightness * 255u / 100u;
-    m_breath_phase     = 0;
-    m_breath_tick      = 0;
-    m_breath_acc       = 0;
-    hal_led_set_color(color);
+    if (effect == HAL_LED_EFFECT_RAINBOW)
+    {
+        /* 渐变固定亮度，不参与呼吸明暗曲线 */
+        hal_led_set_solid(color, max_brightness);
+    }
+    else
+    {
+        hal_led_set_color(color);
+    }
 
-    if (m_breath_timer == NULL)
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreTake(m_led_lock, portMAX_DELAY);
+    }
+
+    m_effect = effect;
+
+    if (effect == HAL_LED_EFFECT_BREATH)
+    {
+        /* 周期 → 曲线推进分频（四舍五入到最接近的可达周期） */
+        m_breath_div = (period_ms + (LED_BREATH_BASE_MS / 2u)) / LED_BREATH_BASE_MS;
+        if (m_breath_div == 0u)
+        {
+            m_breath_div = 1u;
+        }
+
+        m_breath_min_scale = min_brightness * 255u / 100u;
+        m_breath_max_scale = max_brightness * 255u / 100u;
+        m_breath_phase     = 0;
+        m_breath_tick      = 0;
+        m_breath_acc       = 0;
+    }
+    else
+    {
+        if (period_ms < LED_RAINBOW_PERIOD_MIN_MS)
+        {
+            period_ms = LED_RAINBOW_PERIOD_MIN_MS;
+        }
+
+        m_rainbow_base_hue = led_rgb_to_hue(color);
+        m_rainbow_phase    = 0;
+        m_rainbow_step     = (65536u * LED_EFFECT_TICK_MS) / period_ms;
+        if (m_rainbow_step == 0u)
+        {
+            m_rainbow_step = 1u;
+        }
+        m_rainbow_max_scale = max_brightness * 255u / 100u;
+        m_rainbow_acc       = 0;
+    }
+
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreGive(m_led_lock);
+    }
+
+    if (m_effect_timer == NULL)
     {
         const esp_timer_create_args_t args =
         {
-            .callback = led_breath_timer_cb,
-            .name     = "led_breath",
+            .callback = led_effect_timer_cb,
+            .name     = "led_effect",
         };
 
-        if (esp_timer_create(&args, &m_breath_timer) != ESP_OK)
+        if (esp_timer_create(&args, &m_effect_timer) != ESP_OK)
         {
-            sys_loge(LED_TAG, "create breath timer failed");
+            sys_loge(LED_TAG, "create effect timer failed");
             return;
         }
     }
 
-    (void)esp_timer_stop(m_breath_timer);   // 未启动时返回错误码，忽略
-    (void)esp_timer_start_periodic(m_breath_timer, (uint64_t)LED_BREATH_TICK_MS * 1000u);
+    (void)esp_timer_start_periodic(m_effect_timer, (uint64_t)LED_EFFECT_TICK_MS * 1000u);
+}
+
+void hal_led_effect_stop(void)
+{
+    if (m_effect_timer != NULL)
+    {
+        (void)esp_timer_stop(m_effect_timer);
+    }
+
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreTake(m_led_lock, portMAX_DELAY);
+    }
+    m_effect = HAL_LED_EFFECT_NUM;
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreGive(m_led_lock);
+    }
+}
+
+void hal_led_set_solid(uint32_t color, uint32_t brightness)
+{
+    uint32_t r = 0, g = 0, b = 0;
+
+    if (brightness > 100u)
+    {
+        brightness = 100u;
+    }
+
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreTake(m_led_lock, portMAX_DELAY);
+    }
+
+    if (!m_led.initialized || m_rgb == NULL)
+    {
+        if (m_led_lock != NULL)
+        {
+            xSemaphoreGive(m_led_lock);
+        }
+        return;
+    }
+
+    m_led.color = color;
+    m_led.brightness = brightness;
+
+    if (brightness > 0u)
+    {
+        r = (((color >> 16) & 0xffu) * brightness) / 100u;
+        g = (((color >> 8) & 0xffu) * brightness) / 100u;
+        b = ((color & 0xffu) * brightness) / 100u;
+    }
+
+    led_write(r, g, b);
+
+    if (m_led_lock != NULL)
+    {
+        xSemaphoreGive(m_led_lock);
+    }
+}
+
+/* 兼容旧接口：呼吸只是灯效的一种 */
+void hal_led_breath_start(uint32_t color, uint32_t min_brightness, uint32_t max_brightness,
+                          uint32_t period_ms)
+{
+    hal_led_effect_start(HAL_LED_EFFECT_BREATH, color, min_brightness, max_brightness, period_ms);
 }
 
 void hal_led_breath_stop(void)
 {
-    if (m_breath_timer != NULL)
-    {
-        (void)esp_timer_stop(m_breath_timer);
-    }
+    hal_led_effect_stop();
 }
 
 void hal_led_deinit(void)
@@ -418,8 +653,8 @@ void hal_led_deinit(void)
         return;
     }
 
-    /* 先停呼吸：定时器不在对象树里，不停的话它会继续往已经删掉的 strip 写 */
-    hal_led_breath_stop();
+    /* 先停灯效：定时器不在对象树里，不停的话它会继续往已经删掉的 strip 写 */
+    hal_led_effect_stop();
 
     /* esp_timer_stop 不等待正在执行的回调，卸载必须放在锁里，与回调互斥 */
     if (m_led_lock != NULL)
@@ -484,4 +719,3 @@ led_strip_handle_t configure_led(void)
     sys_logi(LED_TAG, "Created LED strip object with RMT backend");
     return led_strip;
 }
-
