@@ -1238,9 +1238,100 @@ input[type="range"]::-webkit-slider-thumb {
     padding: 9px 13px;
     font-size: 13px;
 }
+/* LED 色盘：圆形色块 + 墨线描边 + 偏移投影，选中时加一圈强调色 */
+#device-control-card .led-color-block {
+    margin-top: var(--sp-3);
+    padding: var(--sp-3);
+    background: var(--cream-2);
+    border: var(--line) solid var(--ink);
+    border-radius: var(--r-sm);
+    box-shadow: var(--sh-1);
+}
+
+#device-control-card .led-color-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+#device-control-card .led-color-value {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-soft);
+    letter-spacing: 0.5px;
+}
+
+#device-control-card .led-color-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+
+#device-control-card .led-color-preview {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid var(--ink);
+    background: #ffffff;
+}
+
+#device-control-card .led-wheel-wrap {
+    display: flex;
+    justify-content: center;
+    margin: var(--sp-3) 0;
+}
+
+/* 无极色盘：角度选色相，半径选饱和度；渐变模式中心挖空，只取色相 */
+#device-control-card .led-wheel {
+    position: relative;
+    width: 150px;
+    height: 150px;
+    border-radius: 50%;
+    border: var(--line) solid var(--ink);
+    box-shadow: var(--sh-1);
+    cursor: crosshair;
+    touch-action: none;
+    background:
+        radial-gradient(circle, #ffffff 0%, rgba(255, 255, 255, 0.94) 14%, rgba(255, 255, 255, 0) 70%),
+        conic-gradient(from 0deg,
+            #ff0000 0deg, #ffff00 60deg, #00ff00 120deg,
+            #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+}
+
+#device-control-card .led-wheel[data-mode="hue"] {
+    background:
+        radial-gradient(circle, var(--cream-2) 0 51%, rgba(255, 255, 255, 0) 52%),
+        conic-gradient(from 0deg,
+            #ff0000 0deg, #ffff00 60deg, #00ff00 120deg,
+            #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+}
+
+#device-control-card .led-wheel-cursor {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 3px solid var(--paper);
+    box-shadow: 0 0 0 2px var(--ink);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+
+#device-control-card .led-color-block > .secondary-button {
+    width: auto;
+    margin: 0;
+}
 
 /* LED 亮度：与模式行拉开一档间距；标签左、数值右，滑杆独占一行 */
 #device-control-card .dev-inline + .field { margin-top: var(--sp-3); }
+/* 亮度独立成段：与上面的模式/灯效控件拉开距离，避免贴在一起 */
+#device-control-card .led-brightness-field { margin-top: var(--sp-4); }
 #device-control-card .field > label { gap: 10px; }
 #device-control-card .field > label .value-chip { margin-left: auto; }
 #device-control-card .field input[type="range"] {

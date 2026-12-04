@@ -355,6 +355,12 @@ const BLE_SETTINGS_TAG_WIFI = 0x0A;            // u8
 const BLE_SETTINGS_TAG_SLEEP_MODE = 0x0B;      // u8
 const BLE_SETTINGS_TAG_AUTO_WAKE = 0x0C;       // u8
 const BLE_SETTINGS_TAG_WAKE_INTERVAL = 0x0D;   // u16 分钟
+const BLE_SETTINGS_TAG_LED_EFFECT = 0x0E;      // u8 0=呼吸 1=渐变
+const BLE_SETTINGS_TAG_LED_BREATH_COLOR = 0x0F; // u8[3] RGB
+const BLE_SETTINGS_TAG_LED_RAINBOW_COLOR = 0x10; // u8[3] RGB
+
+// LED 色盘候选色：与固件 LED_COLOR_* 对齐，按色相顺序排列
+
 
 // 蓝牙实时日志（经典固件与 Ark）：0x5E 开关/查询（1B：0=关 1=开；空=查询，设备回 1B 状态），
 // 0x5F 设备→连接端的日志流（DATA 为原始日志文本，按 192B 分块可能半行）
@@ -1700,6 +1706,7 @@ function describeCapabilities(caps) {
     if (flags & (1 << 1)) names.push('WiFi 传图');
     if (flags & (1 << 6)) names.push('硬件识别');
     if (flags & (1 << 13)) names.push('确认上传');
+    if (flags & (1 << 16)) names.push('灯效设置');
     return names.length ? names.join(' / ') : '基础';
 }
 
@@ -1760,6 +1767,7 @@ async function loadClassicLedMode() {
         var reply = await requestClassic(BLE_FILM_TRANS_CH_CTRL_LED_MODE_GET, null, 2500);
         if (!reply || reply.length < 1) throw new Error('回包无效');
         select.value = String(reply[0]);
+        syncLedVisibility();
         if (status) status.textContent = '当前模式：' + select.options[select.selectedIndex].text;
     } catch (error) {
         if (status) status.textContent = '读取失败：' + error.message;
@@ -1776,6 +1784,7 @@ async function saveClassicLedMode() {
     try {
         var reply = await requestClassic(BLE_FILM_TRANS_CH_CTRL_LED_MODE, new Uint8Array([value]), 3000);
         if (reply && reply.length >= 1) select.value = String(reply[0]);
+        syncLedVisibility();
         if (status) status.textContent = '已保存：' + select.options[select.selectedIndex].text;
     } catch (error) {
         if (status) status.textContent = '保存失败：' + error.message;
@@ -1791,6 +1800,10 @@ function settingsTlvU16(tag, value) {
     return [tag, 2, (value >> 8) & 0xFF, value & 0xFF];
 }
 
+function settingsTlvRgb(tag, rgb) {
+    return [tag, 3, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF];
+}
+
 function parseSettingsTlv(bytes) {
     var out = {};
     var i = 0;
@@ -1800,6 +1813,7 @@ function parseSettingsTlv(bytes) {
         if (i + 2 + len > bytes.length) break;
         if (len === 1) out[tag] = bytes[i + 2];
         else if (len === 2) out[tag] = (bytes[i + 2] << 8) | bytes[i + 3];
+        else if (len === 3) out[tag] = (bytes[i + 2] << 16) | (bytes[i + 3] << 8) | bytes[i + 4];
         i += 2 + len;
     }
     return out;
@@ -1824,6 +1838,135 @@ function updateLedBrightnessDisplay(percent) {
     if (value) value.textContent = percent + '%';
 }
 
+function hsvToRgb(h, s, v) {
+    h = ((h % 360) + 360) % 360;
+    s = Math.max(0, Math.min(1, s));
+    v = Math.max(0, Math.min(1, v));
+    var c = v * s;
+    var hp = h / 60;
+    var x = c * (1 - Math.abs((hp % 2) - 1));
+    var r = 0, g = 0, b = 0;
+    if (hp < 1) { r = c; g = x; }
+    else if (hp < 2) { r = x; g = c; }
+    else if (hp < 3) { g = c; b = x; }
+    else if (hp < 4) { g = x; b = c; }
+    else if (hp < 5) { r = x; b = c; }
+    else { r = c; b = x; }
+    var m = v - c;
+    return ((Math.round((r + m) * 255) << 16) |
+            (Math.round((g + m) * 255) << 8) |
+            Math.round((b + m) * 255)) >>> 0;
+}
+
+function rgbToHsv(rgb) {
+    var value = (Number(rgb) & 0xFFFFFF) >>> 0;
+    var r = ((value >> 16) & 0xFF) / 255;
+    var g = ((value >> 8) & 0xFF) / 255;
+    var b = (value & 0xFF) / 255;
+    var max = Math.max(r, g, b);
+    var min = Math.min(r, g, b);
+    var delta = max - min;
+    var h = 0;
+
+    if (delta !== 0) {
+        if (max === r) h = ((g - b) / delta) % 6;
+        else if (max === g) h = (b - r) / delta + 2;
+        else h = (r - g) / delta + 4;
+        h *= 60;
+        if (h < 0) h += 360;
+    }
+    return { h: h, s: max === 0 ? 0 : delta / max, v: max };
+}
+
+// 无极色盘：角度选色相，半径选饱和度；渐变模式只取色相环
+function ledWheelInit(wheelId, defaultRgb) {
+    var wheel = document.getElementById(wheelId);
+    if (!wheel || wheel.dataset.ready) return;
+    wheel.dataset.ready = '1';
+
+    function applyFromPointer(event) {
+        var rect = wheel.getBoundingClientRect();
+        var cx = rect.left + rect.width / 2;
+        var cy = rect.top + rect.height / 2;
+        var dx = event.clientX - cx;
+        var dy = event.clientY - cy;
+        var radius = rect.width / 2;
+        var dist = Math.min(Math.sqrt(dx * dx + dy * dy), radius);
+        var hue = (Math.atan2(dy, dx) * 180 / Math.PI + 90 + 360) % 360;
+        var sat = wheel.dataset.mode === 'hue' ? 1 : Math.min(1, dist / radius);
+        ledWheelSetColor(wheelId, hsvToRgb(hue, sat, 1));
+    }
+
+    function onMove(event) {
+        if (!wheel.dataset.dragging) return;
+        event.preventDefault();
+        applyFromPointer(event);
+    }
+
+    function onUp() {
+        wheel.dataset.dragging = '';
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+    }
+
+    wheel.addEventListener('pointerdown', function (event) {
+        event.preventDefault();
+        wheel.dataset.dragging = '1';
+        applyFromPointer(event);
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+    });
+
+    ledWheelSetColor(wheelId, defaultRgb);
+}
+
+// 设置色盘颜色并同步光标、预览色块和十六进制值
+function ledWheelSetColor(wheelId, rgb) {
+    var wheel = document.getElementById(wheelId);
+    if (!wheel || rgb === undefined || rgb === null || isNaN(Number(rgb))) return null;
+
+    var value = (Number(rgb) & 0xFFFFFF) >>> 0;
+    var hsv = rgbToHsv(value);
+    var hue = hsv.h;
+    var sat = hsv.s;
+
+    if (wheel.dataset.mode === 'hue') {
+        hue = hsv.s < 0.05 ? 180 : hsv.h;
+        sat = 1;
+        value = hsvToRgb(hue, 1, 1);
+    }
+
+    /* 色盘固定 150px，光标留 10px 边距，用百分比定位，隐藏时也能算对 */
+    var innerPct = 43.3;
+    var angle = (hue - 90) * Math.PI / 180;
+    var x = 50 + Math.cos(angle) * sat * innerPct;
+    var y = 50 + Math.sin(angle) * sat * innerPct;
+
+    var cursor = document.getElementById(wheelId + '-cursor');
+    if (cursor) {
+        cursor.style.left = x + '%';
+        cursor.style.top = y + '%';
+    }
+
+    wheel.dataset.value = String(value);
+
+    var hex = '#' + ('000000' + value.toString(16)).slice(-6).toUpperCase();
+    var valueEl = document.getElementById(wheelId.replace('-wheel', '-color-value'));
+    if (valueEl) valueEl.textContent = hex;
+    var preview = document.getElementById(wheelId.replace('-wheel', '-color-preview'));
+    if (preview) preview.style.backgroundColor = hex;
+
+    return value;
+}
+
+function ledWheelGetColor(wheelId) {
+    var wheel = document.getElementById(wheelId);
+    if (!wheel || wheel.dataset.value === undefined) return null;
+    return parseInt(wheel.dataset.value, 10);
+}
+
 function applyDeviceSettings(settings) {
     if (!settings || Object.keys(settings).length === 0) return;
     var fields = document.getElementById('ark-settings-fields');
@@ -1837,6 +1980,24 @@ function applyDeviceSettings(settings) {
     if (settings[BLE_SETTINGS_TAG_LED_MODE] !== undefined) {
         var led = document.getElementById('classic-led-mode');
         if (led) led.value = String(settings[BLE_SETTINGS_TAG_LED_MODE]);
+        syncLedVisibility();
+    }
+    var ledExt = document.getElementById('led-extended');
+    if (settings[BLE_SETTINGS_TAG_LED_EFFECT] !== undefined) {
+        if (ledExt) ledExt.style.display = '';
+        var effect = document.getElementById('led-effect');
+        if (effect) effect.value = String(settings[BLE_SETTINGS_TAG_LED_EFFECT]);
+        syncLedColorBlocks();
+        ledWheelInit('led-breath-wheel', 0xFFFFFF);
+        ledWheelInit('led-rainbow-wheel', 0x00FFFF);
+        if (settings[BLE_SETTINGS_TAG_LED_BREATH_COLOR] !== undefined) {
+            ledWheelSetColor('led-breath-wheel', settings[BLE_SETTINGS_TAG_LED_BREATH_COLOR]);
+        }
+        if (settings[BLE_SETTINGS_TAG_LED_RAINBOW_COLOR] !== undefined) {
+            ledWheelSetColor('led-rainbow-wheel', settings[BLE_SETTINGS_TAG_LED_RAINBOW_COLOR]);
+        }
+    } else if (ledExt) {
+        ledExt.style.display = 'none';
     }
     if (settings[BLE_SETTINGS_TAG_LANGUAGE] !== undefined) {
         var lang = document.getElementById('ark-language-select');
@@ -1929,6 +2090,35 @@ function sendDeviceSetting(tag, value, wide) {
     return settingsWriteChain;
 }
 
+function sendDeviceSettingRgb(tag, rgb, effect) {
+    if (!device || !characteristic) {
+        showMessage('请先连接设备', 'error');
+        return Promise.resolve(null);
+    }
+    var payload = settingsTlvRgb(tag, rgb);
+    /* 应用颜色时把当前灯效一起写入：否则设备回包里的旧灯效会把下拉框切回去 */
+    if (effect !== undefined && effect !== null) {
+        payload = settingsTlvU8(BLE_SETTINGS_TAG_LED_EFFECT, effect).concat(payload);
+    }
+    var task = async function () {
+        try {
+            var reply = await requestClassic(BLE_FILM_TRANS_CH_CTRL_SETTINGS, new Uint8Array(payload), 3000);
+            if (reply && reply.length >= 3) {
+                applyDeviceSettings(parseSettingsTlv(reply));
+                return reply;
+            }
+            showMessage('设备未确认设置（可能正忙或固件不支持）', 'error');
+            return null;
+        } catch (error) {
+            showMessage('设置失败：' + error.message, 'error');
+            debugLog('系统设置写入失败: ' + error.message, 'error');
+            return null;
+        }
+    };
+    settingsWriteChain = settingsWriteChain.then(task, task);
+    return settingsWriteChain;
+}
+
 function updateLedBrightnessLabel() {
     var slider = document.getElementById('led-brightness');
     var value = document.getElementById('led-brightness-value');
@@ -1943,6 +2133,68 @@ async function applySleepTimeout() {
     if (value) value.textContent = formatSleepTimeout(seconds);
     var reply = await sendDeviceSetting(BLE_SETTINGS_TAG_SLEEP_TIMEOUT, seconds, true);
     if (reply) showMessage('自动休眠时长已设为 ' + formatSleepTimeout(seconds), 'success');
+}
+
+// 常灭时灯效和颜色都无关，整块折叠
+function ledModeIsOff() {
+    var mode = document.getElementById('classic-led-mode');
+    return !!mode && mode.value === '1';
+}
+
+function syncLedVisibility() {
+    var off = ledModeIsOff();
+    var effectRow = document.getElementById('led-effect-row');
+    if (effectRow) effectRow.style.display = off ? 'none' : '';
+
+    if (off) {
+        var breath = document.getElementById('led-breath-color-block');
+        var rainbow = document.getElementById('led-rainbow-color-block');
+        if (breath) breath.style.display = 'none';
+        if (rainbow) rainbow.style.display = 'none';
+    } else {
+        syncLedColorBlocks();
+    }
+}
+
+// 只展开当前灯效对应的颜色设置：呼吸 -> 呼吸色，渐变 -> 渐变主色
+function syncLedColorBlocks() {
+    if (ledModeIsOff()) {
+        var breathOff = document.getElementById('led-breath-color-block');
+        var rainbowOff = document.getElementById('led-rainbow-color-block');
+        if (breathOff) breathOff.style.display = 'none';
+        if (rainbowOff) rainbowOff.style.display = 'none';
+        return;
+    }
+
+    var effect = document.getElementById('led-effect');
+    var value = effect ? effect.value : '0';
+    var breath = document.getElementById('led-breath-color-block');
+    var rainbow = document.getElementById('led-rainbow-color-block');
+    if (breath) breath.style.display = (value === '0') ? '' : 'none';
+    if (rainbow) rainbow.style.display = (value === '1') ? '' : 'none';
+}
+
+function applyLedEffect() {
+    var el = document.getElementById('led-effect');
+    if (!el) return;
+    syncLedColorBlocks();
+    sendDeviceSetting(BLE_SETTINGS_TAG_LED_EFFECT, parseInt(el.value, 10), false);
+}
+
+function applyLedBreathColor() {
+    var rgb = ledWheelGetColor('led-breath-wheel');
+    if (rgb === null) return;
+    var effect = document.getElementById('led-effect');
+    sendDeviceSettingRgb(BLE_SETTINGS_TAG_LED_BREATH_COLOR, rgb,
+        effect ? parseInt(effect.value, 10) : 0);
+}
+
+function applyLedRainbowColor() {
+    var rgb = ledWheelGetColor('led-rainbow-wheel');
+    if (rgb === null) return;
+    var effect = document.getElementById('led-effect');
+    sendDeviceSettingRgb(BLE_SETTINGS_TAG_LED_RAINBOW_COLOR, rgb,
+        effect ? parseInt(effect.value, 10) : 1);
 }
 
 async function applyLedBrightness() {
@@ -1995,6 +2247,18 @@ function syncSettingsAvailability() {
     if (sleep) sleep.disabled = !(connected && supportsDeviceSettings());
     var led = document.getElementById('classic-led-section');
     if (led) led.style.display = (connected && supportsLedControls()) ? '' : 'none';
+    if (connected && supportsLedControls()) {
+        /* 未读到设备设置前先给默认色盘，避免面板展开是空的 */
+        ledWheelInit('led-breath-wheel', 0xFFFFFF);
+        ledWheelInit('led-rainbow-wheel', 0x00FFFF);
+        if (ledWheelGetColor('led-breath-wheel') === null) {
+            ledWheelSetColor('led-breath-wheel', 0xFFFFFF);
+        }
+        if (ledWheelGetColor('led-rainbow-wheel') === null) {
+            ledWheelSetColor('led-rainbow-wheel', 0x00FFFF);
+        }
+        syncLedVisibility();
+    }
 }
 
 function syncClassicControlsAvailability() {

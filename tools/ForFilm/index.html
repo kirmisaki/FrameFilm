@@ -1286,17 +1286,56 @@
                 </div>
                 <div class="action-item" id="classic-led-section" style="display:none;">
                     <div class="action-header"><span>RGB 指示灯</span></div>
-                    <div class="switch-row__hint">常亮呼吸 / 关闭 / 闲置 20 秒自动熄灭；亮度为实际 WS2812 亮度，100% 即满亮度（Max 版无 LED）。</div>
+                    <div class="switch-row__hint">模式：常亮 / 常灭 / 自动（断开闲置 20 秒熄灭）；灯效：呼吸 / 渐变。亮度为实际 WS2812 亮度，100% 即满亮度（Max 版无 LED）。</div>
                     <div class="dev-inline">
-                        <select id="classic-led-mode" aria-label="LED 模式">
-                            <option value="0">常亮呼吸</option>
-                            <option value="1">关闭</option>
-                            <option value="2">自动熄灭</option>
+                        <select id="classic-led-mode" aria-label="LED 模式" onchange="syncLedVisibility()">
+                            <option value="0">常亮</option>
+                            <option value="1">常灭</option>
+                            <option value="2">自动</option>
                         </select>
                         <button class="secondary-button" type="button" onclick="saveClassicLedMode()">应用</button>
                         <button class="secondary-button" type="button" onclick="loadClassicLedMode()">读取</button>
                     </div>
-                    <div class="field">
+                    <div id="led-extended" style="display:none;">
+                        <div class="dev-inline" id="led-effect-row">
+                            <select id="led-effect" aria-label="LED 灯效" onchange="syncLedColorBlocks()">
+                                <option value="0">呼吸</option>
+                                <option value="1">渐变</option>
+                            </select>
+                            <button class="secondary-button" type="button" onclick="applyLedEffect()">应用灯效</button>
+                        </div>
+                        <div class="led-color-block" id="led-breath-color-block">
+                            <div class="led-color-head">
+                                <span>呼吸颜色</span>
+                                <span class="led-color-meta">
+                                    <span class="led-color-preview" id="led-breath-color-preview"></span>
+                                    <span id="led-breath-color-value" class="led-color-value">#FFFFFF</span>
+                                </span>
+                            </div>
+                            <div class="led-wheel-wrap">
+                                <div class="led-wheel" id="led-breath-wheel" data-mode="hsv" role="slider" aria-label="呼吸颜色色盘">
+                                    <span class="led-wheel-cursor" id="led-breath-wheel-cursor"></span>
+                                </div>
+                            </div>
+                            <button class="secondary-button" type="button" onclick="applyLedBreathColor()">应用呼吸色</button>
+                        </div>
+                        <div class="led-color-block" id="led-rainbow-color-block">
+                            <div class="led-color-head">
+                                <span>渐变主色</span>
+                                <span class="led-color-meta">
+                                    <span class="led-color-preview" id="led-rainbow-color-preview"></span>
+                                    <span id="led-rainbow-color-value" class="led-color-value">#00FFFF</span>
+                                </span>
+                            </div>
+                            <div class="led-wheel-wrap">
+                                <div class="led-wheel" id="led-rainbow-wheel" data-mode="hue" role="slider" aria-label="渐变主色色盘">
+                                    <span class="led-wheel-cursor" id="led-rainbow-wheel-cursor"></span>
+                                </div>
+                            </div>
+                            <button class="secondary-button" type="button" onclick="applyLedRainbowColor()">应用渐变主色</button>
+                        </div>
+                    </div>
+                    <div class="field led-brightness-field">
                         <label for="led-brightness">亮度<span id="led-brightness-value" class="value-chip">10%</span></label>
                         <input type="range" id="led-brightness" min="1" max="100" step="1" value="10" oninput="updateLedBrightnessLabel()" onchange="applyLedBrightness()">
                     </div>
