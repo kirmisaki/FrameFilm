@@ -612,7 +612,10 @@ int service_update_check_start(const char *ssid, const char *password, service_u
 
     if(xTaskCreate(update_task, "svc_update", UPDATE_TASK_STACK, args, UPDATE_TASK_PRIO, NULL) != pdPASS)
     {
-        sys_loge(UPDATE_TAG, "check start failed: task create");
+        sys_loge(UPDATE_TAG, "check start failed: task create (stack=%u, internal free=%u largest=%u)",
+                 (unsigned)UPDATE_TASK_STACK,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         free(args);
         portENTER_CRITICAL(&s_lock);
         s_busy = false;

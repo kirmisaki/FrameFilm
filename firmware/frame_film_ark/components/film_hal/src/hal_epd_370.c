@@ -39,6 +39,7 @@
 #include <stdint.h>
 #include "sdkconfig.h"
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
 
 #ifdef CONFIG_ARK_EPD_PROFILE
 #include "esp_timer.h"
@@ -619,7 +620,10 @@ static bool m_busy_active_low = true;   // JD7601 BUSY 低电平表示忙（极�
 static bool m_ignore_busy = false;      // BUSY 极性检测失败后忽略等待
 static uint8_t m_spectra_state = 0;     // 48色状态机：0 native/qual, 1 clear, 2 mono, 3 fast-color
 static bool m_mono_inited = false;      // 黑白快刷会话是否已初始化（跨调用保持上一帧）
-static uint8_t m_mono_prev[EPD_MONO_BYTES];  // 黑白快刷上一帧（bit-reversed 存储）
+/* 黑白快刷上一帧（bit-reversed 存储）。43KB 放在 .bss 会长期挤占内部 DRAM，
+ * 而内部堆本就只剩几十 KB（WiFi/BLE 与升级任务栈都要用），故改到 PSRAM；
+ * PSRAM 不可用时退回内部 RAM，仍失败则置 NULL，mono 路径按"上一帧全黑"降级。 */
+static uint8_t *m_mono_prev = NULL;
 static bool m_panel_powered = false;         // 面板 DC/DC 是否上电（PON 后、POF 前）；硬复位/深睡会清掉
 static bool m_mono_session = false;          // 黑白快刷会话：打开时帧间保持上电（见 hal_epd_mono_session_begin）
 
@@ -1618,7 +1622,7 @@ static void epd_spectra_full_clear(void)
     EPD_PROFILE_PREPARE();
     epd_spectra_wave(full_clear);
     epd_spectra_fill(0x00);
-    memset(m_mono_prev, MONO_CODE_INIT_BYTE, EPD_MONO_BYTES);   // 清屏后面板为黑，上一帧按黑复位
+    if (m_mono_prev != NULL) memset(m_mono_prev, MONO_CODE_INIT_BYTE, EPD_MONO_BYTES);   // 清屏后面板为黑，上一帧按黑复位
     m_spectra_state = 1;
 }
 
@@ -1743,6 +1747,34 @@ void hal_epd_init(void)
         if(m_epd_mutex == NULL)
         {
             sys_loge(EPD_TAG, "epd session mutex create failed");
+        }
+    }
+
+    /* 43KB 上一帧优先放 PSRAM：内部 DRAM 要留给 WiFi/BLE、任务栈与 TLS */
+    if(m_mono_prev == NULL)
+    {
+        m_mono_prev = (uint8_t *)heap_caps_malloc(EPD_MONO_BYTES, MALLOC_CAP_SPIRAM);
+        if(m_mono_prev != NULL)
+        {
+            sys_logi(EPD_TAG, "mono prev frame: %u bytes from PSRAM", (unsigned)EPD_MONO_BYTES);
+        }
+        else
+        {
+            m_mono_prev = (uint8_t *)heap_caps_malloc(EPD_MONO_BYTES,
+                                                      MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            if(m_mono_prev != NULL)
+            {
+                sys_logw(EPD_TAG, "mono prev frame: %u bytes from internal RAM (PSRAM unavailable)",
+                         (unsigned)EPD_MONO_BYTES);
+            }
+            else
+            {
+                sys_loge(EPD_TAG, "mono prev frame alloc failed, mono refresh degraded");
+            }
+        }
+        if(m_mono_prev != NULL)
+        {
+            memset(m_mono_prev, MONO_CODE_INIT_BYTE, EPD_MONO_BYTES);
         }
     }
 
@@ -2020,6 +2052,12 @@ void hal_epd_deinit(void)
     m_mono_inited = false;   // 释放后需重新初始化 spectra
     m_panel_powered = false; // SPI 已释放，上电状态不再成立
 
+    if(m_mono_prev != NULL)
+    {
+        heap_caps_free(m_mono_prev);
+        m_mono_prev = NULL;
+    }
+
     sys_logi(EPD_TAG, "EPD deinit, SPI and GPIOs released");
     epd_unlock();
 }
@@ -2080,7 +2118,7 @@ static void epd_spectra_prepare(void)
         // fast-color → 恢复：未写 mono 帧，按“清屏为黑”复位上一帧
         epd_spectra_wave(restore_after_fast_color);
         epd_spectra_refresh(true, false);
-        memset(m_mono_prev, MONO_CODE_INIT_BYTE, EPD_MONO_BYTES);
+        if (m_mono_prev != NULL) memset(m_mono_prev, MONO_CODE_INIT_BYTE, EPD_MONO_BYTES);
     }
     m_spectra_state = 1;
 }
@@ -2105,12 +2143,12 @@ static void epd_spectra_mono_write(const uint8_t *mono_bitmap)
             uint8_t *line = batch + batch_row * EPD_INPUT_LINE;
             const int y = row + batch_row;
             const uint8_t *src = mono_bitmap ? (mono_bitmap + y * EPD_MONO_LINE) : NULL;
-            uint8_t *prev = m_mono_prev + y * EPD_MONO_LINE;
+            uint8_t *prev = (m_mono_prev != NULL) ? (m_mono_prev + y * EPD_MONO_LINE) : NULL;
             for (int x = 0; x < EPD_MONO_LINE; x++)
             {
-                uint8_t old = prev[x];
+                uint8_t old = (prev != NULL) ? prev[x] : (uint8_t)MONO_CODE_INIT_BYTE;
                 uint8_t next = epd_spectra_mono_code_byte(src ? src[x] : 0x00);
-                prev[x] = next;   // 更新上一帧（码位域）
+                if (prev != NULL) prev[x] = next;   // 更新上一帧（码位域）
                 for (int j = 0; j < 4; j++)
                 {
                     line[x * 4 + j] = (uint8_t)(((old << 5) & 0x20) | ((next << 4) & 0x10)
