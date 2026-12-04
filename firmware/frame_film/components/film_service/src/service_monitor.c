@@ -61,7 +61,7 @@
 #define MONITOR_LED_BREATH_MIN_DIV               (10)
 #define MONITOR_LED_BREATH_PERIOD_MS             (3000)   // 一个完整呼吸周期
 /* 渐变转一圈的时间：比呼吸慢很多，避免颜色跑得太快 */
-#define MONITOR_LED_GRADIENT_PERIOD_MS           (10000)
+#define MONITOR_LED_GRADIENT_PERIOD_MS           (5000)
 // "自动"模式（SERVICE_LED_MODE_AUTO）：这么久没有操作就熄灭
 #define MONITOR_LED_AUTO_OFF_SEC                 (20)
 /* 灯效/灯色修改后预览时长：蓝牙连接时灯固定纯绿，先亮 5s 实际效果 */

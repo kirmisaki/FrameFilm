@@ -69,7 +69,7 @@
 // 觉得太快就调大这个值，不会变粗糙。
 #define MONITOR_LED_BREATH_PERIOD_MS             (3000)
 /* 渐变转一圈的时间：比呼吸慢很多，避免颜色跑得太快 */
-#define MONITOR_LED_GRADIENT_PERIOD_MS           (10000)
+#define MONITOR_LED_GRADIENT_PERIOD_MS           (5000)
 // "自动"模式（SERVICE_LED_MODE_AUTO）：这么久没有操作就熄灭。
 // 有操作（按键 / 蓝牙连接状态变化）即重新计时，见 monitor_encoder_activity_cb()。
 #define MONITOR_LED_AUTO_OFF_SEC                 (20)
