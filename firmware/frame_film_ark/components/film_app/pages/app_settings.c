@@ -91,9 +91,9 @@ static const uint16_t WAKE_OPTS_MIN[WAKE_OPT_NUM] = {
     10, 30, 60, 120, 360, 720, 1440, 2880       // 与 WAKE_OPTS 一一对应的分钟值
 };
 
-/* ---- 自动休眠超时：无操作多久后进入休眠（默认 1 分钟，与旧常量一致）---- */
+/* ---- 自动休眠超时：无操作多久后进入休眠（默认 5 分钟）---- */
 #define SLEEP_TO_OPT_NUM    (6)
-#define SLEEP_TO_DEFAULT    (1)                     // 下标 1 == 60 秒
+#define SLEEP_TO_DEFAULT    (3)                     // 下标 3 == 5 分钟
 static const char *const SLEEP_TO_OPTS[SLEEP_TO_OPT_NUM] = {
     "30秒", "1分钟", "2分钟", "5分钟", "10分钟", "30分钟"
 };
