@@ -504,6 +504,181 @@ static void film_show_file_frame(uint32_t file_id, uint32_t frame_idx)
 }
 
 /*********************************************************************
+ * 黑白快刷预览（图片 app 手动翻页）
+ *
+ * 彩色面板没有窗口/局部刷新，手动翻页若每次走完整彩色波形太慢。
+ * 这里把首帧压成 1bpp（亮度 + 4x4 Bayer 抖动），走 MonoFast 差分快刷，
+ * 单帧约 200~400ms；用户确认后再由 service_film_display() 做完整彩色刷新。
+ *********************************************************************/
+#define FILM_PREVIEW_BYTES      ((EPD_WIDTH * EPD_HEIGHT) / 8)
+#define FILM_PREVIEW_LINE       (EPD_WIDTH / 8)
+
+/* 4x4 Bayer 阈值（0-255）：把亮度量化成黑白点阵，避免简单阈值把照片压成色块 */
+static const uint8_t m_preview_bayer[16] = {
+      0, 128,  32, 160,
+    192,  64, 224,  96,
+     48, 176,  16, 144,
+    240, 112, 208,  80,
+};
+
+/* 8bpp 物理索引 → 感知亮度（Rec.601）。取自 ForFilm convert.js 的
+   CF_PALETTE_FAST / CF_PALETTE_QUAL，仅用于预览，不影响实际显示。 */
+static const uint8_t m_preview_luma_fast[64] = {
+      0,   0,   0,  29,  47,  77,  76, 115,  45,  64,  73,  81, 117, 136, 150, 174,
+     59, 116, 164, 196,   0, 255, 255, 255,  40,  43,  44,  46,  69,  96, 116, 155,
+     57,  75,  81,  85, 112, 136, 151, 177,  36,  44,  45,  47,  59,  70,  78,  99,
+     53,  90, 105, 115, 137, 151, 162, 179,  59, 130, 162, 179,   0,   0,   0, 188,
+};
+static const uint8_t m_preview_luma_qual[64] = {
+      0,   0,   0,  29,  39,  54,  61, 109,  92, 162, 206, 223, 255, 255, 255, 255,
+     55,  67,  71,  77, 111, 139, 159, 191,  64,  81,  86,  93, 117, 137, 155, 179,
+     49,  53,  54,  56,  62,  69,  70,  89,  43,  49,  52,  55,  77,  97, 112, 153,
+     56,  84, 100, 112, 124, 133, 149, 168,  67, 142, 172, 196,   0,   0,   0, 199,
+};
+
+static uint8_t *m_preview_buf = NULL;
+
+/* v1 颜色编码值（ColorTable 里存的实际值）→ 亮度 */
+static uint8_t preview_luma_v1(uint8_t color)
+{
+    switch(color)
+    {
+    case 0x00: return 0;      // 黑
+    case 0xFF: return 255;    // 白
+    case 0xFC: return 226;    // 黄
+    case 0xE0: return 76;     // 红
+    case 0x03: return 29;     // 蓝
+    case 0x1C: return 134;    // 绿 (41,204,20)
+    default:   return 255;
+    }
+}
+
+static int preview_buf_ensure(void)
+{
+    if(m_preview_buf != NULL)
+    {
+        return 0;
+    }
+    m_preview_buf = (uint8_t *)heap_caps_malloc(FILM_PREVIEW_BYTES, MALLOC_CAP_SPIRAM);
+    if(m_preview_buf == NULL)
+    {
+        m_preview_buf = (uint8_t *)heap_caps_malloc(FILM_PREVIEW_BYTES,
+                                                    MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    if(m_preview_buf == NULL)
+    {
+        sys_loge(FILM_TAG, "preview buffer alloc failed");
+        return -1;
+    }
+    return 0;
+}
+
+/* 亮度低于 Bayer 阈值 → 黑点（1bpp 约定：1=黑，0=白，MSB 在前） */
+static inline uint8_t preview_is_black(uint8_t luma, int x, int y)
+{
+    return (luma < m_preview_bayer[((y & 3) << 2) | (x & 3)]) ? 1 : 0;
+}
+
+static void preview_from_v1(const uint8_t *body, const uint8_t *hdr)
+{
+    const uint8_t *table = hdr + 0x10;   // ColorTable
+    for(int y = 0; y < EPD_HEIGHT; y++)
+    {
+        const uint8_t *src = body + (uint32_t)y * (EPD_WIDTH / 2);
+        uint8_t *dst = m_preview_buf + (uint32_t)y * FILM_PREVIEW_LINE;
+        memset(dst, 0, FILM_PREVIEW_LINE);
+        for(int x = 0; x < EPD_WIDTH; x += 2)
+        {
+            uint8_t b = src[x / 2];
+            if(preview_is_black(preview_luma_v1(table[(b >> 4) & 0x0F]), x, y))
+            {
+                dst[x >> 3] |= (uint8_t)(0x80u >> (x & 7));
+            }
+            if(preview_is_black(preview_luma_v1(table[b & 0x0F]), x + 1, y))
+            {
+                dst[(x + 1) >> 3] |= (uint8_t)(0x80u >> ((x + 1) & 7));
+            }
+        }
+    }
+}
+
+static void preview_from_8bpp(const uint8_t *frame, uint8_t format)
+{
+    const uint8_t *lut = (format == 0x02) ? m_preview_luma_qual : m_preview_luma_fast;
+    for(int y = 0; y < EPD_HEIGHT; y++)
+    {
+        const uint8_t *src = frame + (uint32_t)y * EPD_WIDTH;
+        uint8_t *dst = m_preview_buf + (uint32_t)y * FILM_PREVIEW_LINE;
+        memset(dst, 0, FILM_PREVIEW_LINE);
+        for(int x = 0; x < EPD_WIDTH; x++)
+        {
+            uint8_t idx = src[x];
+            uint8_t luma = (idx < 64) ? lut[idx] : 255;
+            if(preview_is_black(luma, x, y))
+            {
+                dst[x >> 3] |= (uint8_t)(0x80u >> (x & 7));
+            }
+        }
+    }
+}
+
+static void film_preview_event(uint32_t file_id)
+{
+    film_info_t info;
+    if(film_read_header(file_id, &info) != 0)
+    {
+        return;
+    }
+
+    /* MonoFast 文件本身就是 1bpp，直接透传，不复制 */
+    if(info.format == 0x01)
+    {
+        const uint8_t *mono = film_frame_ptr(file_id, 0, &info);
+        if(mono != NULL)
+        {
+            hal_epd_display_mono(mono);
+        }
+        return;
+    }
+
+    if(preview_buf_ensure() != 0)
+    {
+        return;
+    }
+
+    if(info.format == 0x00)
+    {
+        if(film_ensure_loaded(file_id) != 0)
+        {
+            return;
+        }
+        const uint8_t *buf = service_file_get_buffer();
+        if(buf == NULL)
+        {
+            return;
+        }
+        preview_from_v1(buf + FILM_HDR_SIZE, buf);
+    }
+    else if(info.format == 0x02 || info.format == 0x03)
+    {
+        const uint8_t *frame = film_frame_ptr(file_id, 0, &info);
+        if(frame == NULL)
+        {
+            return;
+        }
+        preview_from_8bpp(frame, info.format);
+    }
+    else
+    {
+        /* 其它格式（如实验 ABC9）没有可靠的 1bpp 预览，退回完整刷新 */
+        film_show_file_frame(file_id, 0);
+        return;
+    }
+
+    hal_epd_display_mono(m_preview_buf);
+}
+
+/*********************************************************************
  * GLOBAL FUNCTIONS
  */
 
@@ -546,6 +721,13 @@ static void film_task_handle(void *pvParameters)
             {
             case MSG_FILM_DISPLAY:
                 film_display_event(msg.file_id);
+                if(m_display_pending > 0)
+                {
+                    m_display_pending--;
+                }
+                break;
+            case MSG_FILM_PREVIEW:
+                film_preview_event(msg.file_id);
                 if(m_display_pending > 0)
                 {
                     m_display_pending--;
@@ -623,6 +805,24 @@ void service_film_display(uint32_t file_id)
     msg.ID = MSG_FILM_DISPLAY;
     msg.file_id = file_id;
     msg.frame_idx = 0;
+
+    m_display_pending++;
+    film_msg_send(&msg, 0);
+}
+
+void service_film_preview(uint32_t file_id)
+{
+    if(m_film_msg_hdl == NULL)
+    {
+        return;
+    }
+
+    film_msg_t msg;
+    msg.ID = MSG_FILM_PREVIEW;
+    msg.file_id = file_id;
+    msg.frame_idx = 0;
+
+    /* 与整图显示共用 pending 计数：图片 app 用它丢弃刷新期间的翻页/确认按键 */
     m_display_pending++;
     film_msg_send(&msg, 0);
 }
@@ -674,7 +874,8 @@ void service_film_cancel_pending(void)
         {
             m_render_pending--;
         }
-        else if(msg.ID == MSG_FILM_DISPLAY && m_display_pending > 0)
+        else if((msg.ID == MSG_FILM_DISPLAY || msg.ID == MSG_FILM_PREVIEW) &&
+                m_display_pending > 0)
         {
             m_display_pending--;
         }

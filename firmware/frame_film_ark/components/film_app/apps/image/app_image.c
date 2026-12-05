@@ -76,6 +76,10 @@ static bool m_first_draw_pending = false;
 static uint32_t m_open_file_id = FILE_ID_NONE;
 static bool m_skip_boot_advance = false;
 static uint32_t m_elapsed_s = 0;   // 定时切换累计秒数（RAM，不持久化）
+/* 手动翻页预览：屏幕上显示的是 m_preview_id 的黑白快刷，尚未确认；
+   m_image.file_id 仍是上一次完整彩色显示的图，只有确认才回写。 */
+static uint32_t m_preview_id = FILE_ID_NONE;
+static bool m_preview_active = false;
 
 static const app_image_state_t m_image_default = {
     .play_mode = APP_IMAGE_PLAY_MANUAL,
@@ -100,6 +104,7 @@ static void app_image_on_tick(void);
 static void app_image_param_set(const uint8_t *tlv, uint8_t len);
 static uint8_t app_image_param_get(uint8_t *out, uint8_t max);
 static void image_show(uint32_t file_id);
+static void image_preview(uint32_t file_id);
 static void image_show_next(void);
 static const char *app_image_enter_block_reason(void);
 static bool app_image_prepare_open(const char *filename);
@@ -166,6 +171,10 @@ static void image_show(uint32_t file_id)
         app_state_save();   // 进度类：变更即写（按键/自动切换均为低频）
     }
 
+    /* 完整显示（确认/上传落盘/自动切换）总是结束预览态 */
+    m_preview_id = file_id;
+    m_preview_active = false;
+
     /* 任意一张图上屏后，"最新落盘图"标记就算用过：否则用户翻看别的图、
        退出再进来又会被强制拉回上传的那张 */
     (void)service_file_take_last_saved_film(NULL, 0);
@@ -173,6 +182,32 @@ static void image_show(uint32_t file_id)
     m_elapsed_s = 0;   // 手动或自动换图都重新计时
     m_first_draw_pending = false;
     service_film_display(file_id);
+}
+
+/**
+ * @brief 黑白快刷预览（手动翻页用）
+ *
+ * 只上屏不落盘：m_image.file_id 保持上次完整显示的图，按确认键才提交。
+ *
+ * @param file_id 文件下标
+ */
+static void image_preview(uint32_t file_id)
+{
+    uint32_t count = service_file_get_count();
+    if(count == 0)
+    {
+        sys_logw(APP_IMAGE_TAG, "no file to preview");
+        return;
+    }
+    if(file_id >= count)
+    {
+        file_id = 0;
+    }
+
+    m_preview_id = file_id;
+    m_preview_active = true;
+    m_elapsed_s = 0;
+    service_film_preview(file_id);
 }
 
 /**
@@ -232,6 +267,8 @@ static bool app_image_prepare_open(const char *filename)
 static void app_image_on_enter(void)
 {
     m_first_draw_pending = true;
+    m_preview_active = false;
+    m_preview_id = m_image.file_id;
 
     /* 进入时要显示哪张：
        ① 0x4B 指定文件名（连接端"打开这张"）；
@@ -312,13 +349,21 @@ static void app_image_on_event(const app_event_t *e)
             return;
         }
 
+        /* 手动翻页只做黑白快刷预览，确认键才做完整彩色刷新 */
+        uint32_t base = m_preview_active ? m_preview_id : m_image.file_id;
         switch(e->input)
         {
         case INPUT_PRESS_UP:   // 下一张（循环）
-            image_show((m_image.file_id + 1) % count);
+            image_preview((base + 1) % count);
             break;
         case INPUT_PRESS_DOWN: // 上一张（循环）
-            image_show((m_image.file_id + count - 1) % count);
+            image_preview((base + count - 1) % count);
+            break;
+        case INPUT_PRESS_SHORT: // 确认：把预览的这张做完整刷新并落盘
+            if(m_preview_active)
+            {
+                image_show(m_preview_id);
+            }
             break;
         default:
             break;
@@ -388,9 +433,9 @@ static void app_image_on_event(const app_event_t *e)
  */
 static void app_image_on_tick(void)
 {
-    if(m_image.play_mode != APP_IMAGE_PLAY_AUTO)
+    if(m_image.play_mode != APP_IMAGE_PLAY_AUTO || m_preview_active)
     {
-        return;
+        return;   // 手动预览期间不自动换图
     }
     if(g_service_param.sleep.sleep_mode != 0)
     {

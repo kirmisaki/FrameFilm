@@ -1972,6 +1972,9 @@ void hal_epd_display_film(const unsigned char *filmData)
     }
 
     epd_display_refresh_seq();
+    /* v1 彩色原图后回归 native 状态：下一次黑白预览必须先做清理过渡，
+       否则驱动会沿用 mono 状态直接差分，把未变化的彩色像素留在屏上。 */
+    m_spectra_state = 0;
     epd_unlock();
     sys_logi(EPD_TAG, "Film display completed");
 }
