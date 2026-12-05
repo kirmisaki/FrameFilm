@@ -403,7 +403,8 @@ const BLE_KEY_SHORT = 0x00;   // 确认键单击
 const BLE_KEY_LONG = 0x01;    // 确认键长按（= 手动休眠）
 const BLE_KEY_UP = 0x02;      // 上
 const BLE_KEY_DOWN = 0x03;    // 下
-const BLE_KEY_DOUBLE = 0x04;  // 确认键双击（= 退回主菜单）
+const BLE_KEY_DOUBLE = 0x04;  // 确认键双击（n16r8 起不再代表退回主菜单）
+const BLE_KEY_BACK = 0x05;    // 显式返回（n16r8 的 BACK 键）
 
 const BLE_CMD_LEN_MIN = 4;
 
@@ -471,6 +472,7 @@ async function onDeviceConnected(deviceName) {
     clearConnectionTimers();
     if(window.Ark512) window.Ark512.resetCapabilities();
     window.NfcWallet?.setCapabilities(null);
+    remoteWalletCapable = false;
     const initEpoch = connectionEpoch;
     // 根据设备名称检测设备类型（USB 无名称时，随后会由屏幕参数查询纠正）
     var upperName = (deviceName || '').toUpperCase();
@@ -650,6 +652,7 @@ function initBluetooth() {
 function onDisconnected(event) {
     if(window.Ark512) window.Ark512.resetCapabilities();
     window.NfcWallet?.setCapabilities(null);
+    remoteWalletCapable = false;
     clearConnectionTimers();
     stopDownloadPoll();
     stopWifiStatusPoll();
@@ -2322,19 +2325,20 @@ async function sendBleAnimParams(playMode, frameMs, loopSeconds) {
 }
 
 // ==================== 蓝牙遥控（0x4E 远程按键注入） ====================
-// 与设备本机按键同构：上/下 = 菜单导航，确认 = 进入，返回 = 双击退回主菜单，
-// 休眠 = 长按（画休眠卡后进低功耗）。设备应用后按来源链路回显 1 字节键值。
+// 与设备本机按键同构：上/下 = 菜单导航，确认 = 进入，返回 = 退回主菜单（BACK；
+// 旧固件退回双击），休眠 = 长按（画休眠卡后进低功耗）。设备应用后按来源链路回显 1 字节键值。
 const KEY_INJECT_TIMEOUT_MS = 2000;
 let keyInjectPending = null; // { resolve, timer }：等待设备回显期间的回调
+let remoteWalletCapable = false; // 设备宣告 NFC 卡包能力（0x59 bit7）才显示「读卡」
 
-var KEY_INJECT_NAMES = { 0: '确认', 1: '休眠', 2: '上', 3: '下', 4: '返回' };
+var KEY_INJECT_NAMES = { 0: '确认', 1: '休眠', 2: '上', 3: '下', 4: '双击', 5: '返回' };
 
 function keyInjectName(key) {
     return KEY_INJECT_NAMES[key] || ('未知(' + key + ')');
 }
 
 // 发送遥控按键并等待设备回显，超时或未回显时 reject
-async function sendBleKeyInject(key) {
+async function sendBleKeyInject(key, timeoutMs) {
     if (!device || !server || !characteristic) {
         throw new Error('请先连接设备');
     }
@@ -2355,8 +2359,8 @@ async function sendBleKeyInject(key) {
             resolve: resolve,
             timer: setTimeout(function() {
                 keyInjectPending = null;
-                reject(new Error('2 秒内未收到设备回显'));
-            }, KEY_INJECT_TIMEOUT_MS)
+                reject(new Error('设备未回显'));
+            }, timeoutMs || KEY_INJECT_TIMEOUT_MS)
         };
     });
 
@@ -2390,7 +2394,19 @@ async function onRemoteKeyPress(key) {
     }
 
     try {
-        await sendBleKeyInject(key);
+        if (key === BLE_KEY_BACK) {
+            /* 「返回」优先发 BACK（0x05）：n16r8 起确认键双击不再退回主菜单
+               （只用于卡包读卡），返回统一走返回键。2026-11-05 之前的固件没有
+               0x05、不会回显（那批都是没有返回键的 n4r2），此时退回双击。 */
+            try {
+                await sendBleKeyInject(BLE_KEY_BACK, 1000);
+            } catch (err) {
+                if (!err || err.message !== '设备未回显') throw err;
+                await sendBleKeyInject(BLE_KEY_DOUBLE);
+            }
+        } else {
+            await sendBleKeyInject(key);
+        }
         debugLog('遥控已注入: ' + name, 'success');
     } catch (error) {
         showMessage('遥控指令未确认: ' + error.message, 'warning');
@@ -2404,6 +2420,12 @@ function syncRemoteAvailability() {
     const section = document.getElementById('remote-section');
     if (section) {
         section.style.display = (currentDeviceType === 'FRAMEFILMARK') ? '' : 'none';
+    }
+    /* 「读卡」= 卡包内双击确认键；只有 NFC 机型（n16r8）的固件才宣告 bit7，
+       n4r2 的双击仍是"退回主菜单"，不显示该按钮避免误解 */
+    const doubleBtn = document.getElementById('remote-double-btn');
+    if (doubleBtn) {
+        doubleBtn.style.display = (currentDeviceType === 'FRAMEFILMARK' && remoteWalletCapable) ? '' : 'none';
     }
 }
 
@@ -2551,6 +2573,8 @@ async function setupBluetoothListener() {
             window.Ark512?.setCapabilities(caps);
             window.NfcWallet?.setCapabilities(caps);
             window.ArkFiles?.setCapabilities(caps);
+            remoteWalletCapable = caps.length === 5 && caps[0] === 1 && (caps[4] & 0x80) !== 0;
+            syncRemoteAvailability();
         }
         if (window.ArkDevice && window.ArkDevice.notification(data)) return;
 

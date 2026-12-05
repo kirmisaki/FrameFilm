@@ -1202,7 +1202,7 @@
                     <span class="ic-wrap ic-wrap--coral"><svg class="ic" viewBox="0 0 24 24"><use href="#i-board"/></svg></span>
                     蓝牙遥控
                 </div>
-                <div class="switch-row__hint">用蓝牙模拟设备本机按键：上/下切换，确认进入，返回退回主菜单，休眠长按进入低功耗</div>
+                <div class="switch-row__hint">用蓝牙模拟设备本机按键：上/下切换，确认进入，返回退回主菜单，休眠长按进入低功耗；「读卡」等同卡包内双击确认键（需 NFC 机型 + NFC 开启）</div>
                 <div class="modes">
                     <button class="mode-button" onclick="onRemoteKeyPress(BLE_KEY_UP)">
                         <svg class="ic" viewBox="0 0 24 24"><use href="#i-upload"/></svg>
@@ -1218,13 +1218,18 @@
                     </button>
                 </div>
                 <div class="modes" style="margin-top:var(--sp-2);">
-                    <button class="mode-button" onclick="onRemoteKeyPress(BLE_KEY_DOUBLE)">
+                    <button class="mode-button" onclick="onRemoteKeyPress(BLE_KEY_BACK)">
                         <svg class="ic" viewBox="0 0 24 24"><use href="#i-chevron"/></svg>
                         返回
                     </button>
                     <button class="mode-button" onclick="onRemoteKeyPress(BLE_KEY_LONG)">
                         <svg class="ic" viewBox="0 0 24 24"><use href="#i-moon"/></svg>
                         休眠
+                    </button>
+                    <button class="mode-button" id="remote-double-btn" style="display:none;"
+                            onclick="onRemoteKeyPress(BLE_KEY_DOUBLE)">
+                        <svg class="ic" viewBox="0 0 24 24"><use href="#i-scan"/></svg>
+                        读卡
                     </button>
                 </div>
             </div>
@@ -1670,7 +1675,7 @@
 <script src="js/utils.js?v=settings-tlv-1"></script>
 <script src="js/atkinson_enhanced_lut.js"></script>
 <script src="js/sz_enhanced.js"></script>
-<script src="js/bluetooth.js?rev=settings-tlv-1"></script>
+<script src="js/bluetooth.js?rev=remote-back-1"></script>
 <script src="js/serial-log.js?rev=serial-log-2"></script>
 <script src="js/ark-device.js?rev=ark-chunk-fallback-1"></script>
 <script src="js/ark-files.js?rev=ark-files-5"></script>
