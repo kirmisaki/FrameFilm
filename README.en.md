@@ -19,11 +19,11 @@
 
 FrameFilm（帧影）is a family of color e-paper products and the tools that go with them.
 
-The hardware includes fridge magnets (Standard / Pro), the Max desktop photo album, the Ark passport edition and the Dock e-paper base. Every product uses a color e-paper panel that keeps its image without power, and accepts images from a phone, the web or a cloud service over Bluetooth, WiFi or USB.
+The hardware includes fridge magnets (Standard / Pro), the Max desktop photo album, the Ark passport edition and the Dock e-paper base, plus derivative builds such as the Xiaoying FilmReader and the Passport NFC edition. Every product uses a color e-paper panel that keeps its image without power, and accepts images from a phone, the web or a cloud service over Bluetooth, WiFi or USB.
 
 "帧影" means "one frame, one shadow — freezing time". The English name FrameFilm combines "frame" and "film".
 
-Companion software includes the on-device apps (photos / templates / clock / animation / passport), the ForFilm web tool, a WeChat mini program, a Flutter mobile app, and the self-hosted Film-hub cloud service.
+Companion software includes the on-device apps (photos / templates / clock / animation / passport, plus the wallet on the NFC edition), the ForFilm web tool, a WeChat mini program, a Flutter mobile app, and the self-hosted Film-hub cloud service.
 
 ## Product Line
 
@@ -33,6 +33,7 @@ Companion software includes the on-device apps (photos / templates / clock / ani
 | Fridge magnet Pro | `firmware/frame_film`（`FRAMEFILM_PRO`） | 3.68" 792×528 | Three buttons, WiFi, wireless charging |
 | Photo album Max | `firmware/frame_film`（`FRAMEFILM_MAX`） | 7.09" 1200×1600 dual panel | Large photo album, three buttons, no LED |
 | Passport edition Ark | `firmware/frame_film_ark` | 3.70" 720×480 | Single model; app framework and LVGL UI layer |
+| Passport NFC edition | `firmware/frame_film_ark` (n16r8) | 3.70" 720×480 | Derivative build: ST25R3916 NFC, four buttons, wallet app, tag-tap wake |
 | E-paper Dock | `firmware/frame_film_dock` | 3.64" 760×568 | USB composite device: audio + HID keyboard + CDC serial |
 | Xiaoying FilmReader | Derivative build (FrameFilm mainboard + CrossMux firmware) | 3.97" 800×480 four-gray | Monochrome e-paper reader; four buttons, SD card, wireless charging |
 
@@ -47,6 +48,7 @@ Schematics, PCBs, BOMs, enclosures and production files are published on OSHWHub
 | [FrameFilm Standard](https://oshwhub.com/kiritro/project_ttfkoxxv) | Fridge magnet base model, E6 full-color V2 |
 | [FrameFilm Spark Edition](https://oshwhub.com/kiritro/project_uaqmgawa) | Optimized circuit: NU1680 wireless charging, 32-pin 3.7" and 24-pin 1.54" E6 support, three hardware variants |
 | [FrameFilm Dock](https://oshwhub.com/kiritro/project_pgrmtgch) | E-paper base (audio / HID / CDC) |
+| [FrameFilm Passport NFC edition](https://oshwhub.com/kiritro/project_ydanphyj) | Derivative build of the Ark passport edition: ST25R3916 NFC, four buttons, four N16R8 mainboards (NFC / QI, standard / extended USB) |
 | [Xiaoying FilmReader](https://oshwhub.com/kiritro/project_bppplpbn) | 3.97" monochrome e-paper reader derivative build |
 
 **Derivative modules:**
@@ -64,7 +66,8 @@ Schematics, PCBs, BOMs, enclosures and production files are published on OSHWHub
 - **Image conversion**: multiple dithering algorithms convert photos into six-color frames, with single-image, multi-frame and animation support.
 - **Multiple connections**: phones and the web use Bluetooth; Pro and Ark support WiFi; the Dock supports USB.
 - **Mounting**: magnets on the back for fridge magnets, desktop stand for the Max album.
-- **On-device UI and content apps** (Ark only): five apps — photos, templates, clock, animation and passport — plus main menu, system settings, boot screen and sleep card; supports BLE remote keys (`0x4E`) and time sync (`0x4D`).
+- **On-device UI and content apps** (Ark only): five apps — photos, templates, clock, animation and passport (the NFC edition adds a wallet app) — plus main menu, system settings, boot screen and sleep card; supports BLE remote keys (`0x4E`) and time sync (`0x4D`).
+- **NFC wallet** (Passport NFC edition / n16r8 variant only): the ST25R3916 provides NFC-A reading and card emulation; copy M1 UID and NTAG213/215/216 images, switch between multiple cards and create cards remotely over BLE; tapping a tag during deep sleep wakes the device straight into the wallet.
 - **Dock as a PC peripheral** (Dock only): its buttons act as a PC keyboard, while USB enumerates an audio device and a virtual serial port for direct image upload.
 - **Cloud delivery**: with Film-hub, images can be updated remotely or rotated on a schedule.
 
@@ -152,9 +155,11 @@ Panels are not tied to a model: inside the model branch of `hal_epd.h`, set the 
 | Display | Color e-paper 3.70" 720×480 (panel ID `0x02`) |
 | Storage | TF card with detect pin |
 | Connectivity | Bluetooth BLE 4.2 |
-| Input | Three buttons (up / down / confirm, active low) |
+| Input | Three buttons (up / down / confirm, active low); the n16r8 NFC variant has four buttons (extra GPIO18 back key) |
 | LED | WS2812 (white = disconnected, green = connected, red = low battery) |
 | Battery | Li-ion with level detection |
+
+> The n16r8 variant adds the ST25R3916 NFC (**NFC is compiled only for n16r8**) and uses four buttons; see "Passport NFC Edition (Derivative Build)" below.
 
 ### FrameFilm Dock (E-paper Base)
 
@@ -189,6 +194,39 @@ Xiaoying FilmReader is a **3.97 inch monochrome e-paper reader** built on the Fr
 - **Community group**: 1103626779
 
 > The mainboard design is shared with FrameFilm and follows this repository's GPLv3 license; the reader firmware and build files are maintained in the CrossMux repository and the OSHWHub project respectively.
+
+## Passport NFC Edition (Derivative Build)
+
+The Passport NFC edition is a derivative build based on the FrameFilm Ark passport edition: the core circuit, firmware and UI framework come from this repository, with adaptations mainly in the enclosure, front panel, NFC module and final assembly. Compared with the base Ark, it adds a full-featured ST25R3916 NFC chip and a back key, and standardizes on N16R8 mainboards.
+
+**OSHWHub project (schematic / PCB / BOM / enclosure / front panel):** <https://oshwhub.com/kiritro/project_ydanphyj>
+
+| Parameter | Spec |
+|------|------|
+| MCU | ESP32-S3 N16R8 (16MB Flash / 8MB Octal PSRAM) |
+| Display | Color e-paper 3.70" 720×480 (E6 six-color) |
+| NFC | ST25R3916 (**do not use ST25R3916B**), independent always-on 3.3V supply |
+| Storage | TF card or SD NAND (either one) |
+| Input | Four buttons: up 6 / down 4 / confirm 5 / back 18 (active low) |
+| LED | WS2812 (white = disconnected, green = connected, red = low battery) |
+| Battery | Li-ion with level detection |
+| Charging | No on-board Qi on the NFC board; an external NU1680 module can be added (QI boards have it on-board) |
+| Connectivity | Bluetooth BLE 4.2 |
+
+- **NFC capabilities**: NFC-A reading and card emulation; for M1 only the UID, ATQA and SAK are copied/emulated (no sector data), while NTAG213/215/216 support full-page images; the wallet opens in emulation mode by default, double-clicking confirm opens the read page, and a tag tap during deep sleep wakes the device directly into the wallet, skipping the boot screen.
+- **BLE card creation**: the host can remotely write card name, type, UID, ATQA/SAK, NTAG image and a 1-bit cover, and supports list / select / rename / delete.
+- **Mainboards**: all four are N16R8, split by NFC and on-board Qi into NFC standard / NFC extended-USB / QI standard / QI extended-USB; the extended-USB boards fit the passport enclosure, and the QI boards are also used by the Xiaoying FilmReader.
+- **Firmware**: use `firmware/frame_film_ark/`; **NFC is compiled only in the n16r8 variant, so the NFC edition must use n16r8**:
+
+    ```bash
+    cd firmware/frame_film_ark
+    .\build.ps1 n16r8 flash COM15
+    ```
+
+- **Flashing / upgrades**: use the [ForFilm web tool](https://kirmisaki.github.io/FrameFilm/tools/ForFilm/) for serial flashing or BLE OTA; n16r8 and n4r2 images are not interchangeable.
+- **Limitations**: no NFC-B / NFC-F and no M1 sector reading/emulation; M1 emulates the card number only and cannot replace access cards that verify sector data; use it only with cards and scenarios you are authorized to use.
+
+> Reproduction files and solder-pad settings (panel P1–P3, NFC power P4/P5, SPI / I²C selection) follow the OSHWHub project documentation.
 
 ## Project Structure
 
@@ -313,15 +351,15 @@ ForFilm's "Settings → Serial flash · full firmware" writes to flash directly 
 **Passport edition / Dock:**
 
 ```bash
-cd firmware/frame_film_ark   # Passport edition FRAMEFILMARK (3.70" 720×480, three buttons)
-idf.py build flash monitor               # Default n4r2: 4MB Flash / Quad PSRAM
-.\build.ps1 n16r8 flash COM15            # n16r8: 16MB Flash / Octal PSRAM (PowerShell)
+cd firmware/frame_film_ark   # Passport edition FRAMEFILMARK (3.70" 720×480; n16r8 = four buttons + NFC)
+idf.py build flash monitor               # Default n4r2: 4MB Flash / Quad PSRAM (no NFC)
+.\build.ps1 n16r8 flash COM15            # n16r8: 16MB Flash / Octal PSRAM (required for the NFC edition)
 
 cd firmware/frame_film_dock  # E-paper base FRAMEFILMDOCK (3.64" 760×568)
 idf.py build flash monitor
 ```
 
-> `frame_film_ark` ships two configs — `sdkconfig` (n4r2) and `sdkconfig_n16r8` — switched with `build.ps1` or VS Code's `ESP-IDF: Select project configuration`; `frame_film_dock` has a single `sdkconfig`. Neither requires model / panel macros.
+> `frame_film_ark` ships two configs — `sdkconfig` (n4r2) and `sdkconfig_n16r8` — switched with `build.ps1` or VS Code's `ESP-IDF: Select project configuration`; `frame_film_dock` has a single `sdkconfig`. Neither requires model / panel macros. **NFC is compiled only in the n16r8 variant.**
 
 #### Using the VS Code ESP-IDF Extension
 
@@ -331,7 +369,7 @@ The repository includes `.vscode/settings.json` (IDF path already configured):
 2. Open the project: File → Open Folder → choose `firmware/frame_film` (or `firmware/frame_film_ark` for the passport edition, `firmware/frame_film_dock` for the Dock)
 3. Configure the model: same as the command line (swap `sdkconfig` + set the model macro in `sys_cfg.h`) — **only `frame_film` needs this; skip it for `frame_film_ark` / `frame_film_dock`**
 4. Select the target chip: click the chip icon in the status bar and choose **esp32s3**
-5. Passport edition hardware variant: Command Palette → **`ESP-IDF: Select project configuration`** → `n4r2` (4MB/Quad, default) or `n16r8` (16MB/Octal); build directories are `build_n4r2` / `build_n16r8`
+5. Passport edition hardware variant: Command Palette → **`ESP-IDF: Select project configuration`** → `n4r2` (4MB/Quad, default) or `n16r8` (16MB/Octal, required for the NFC edition); build directories are `build_n4r2` / `build_n16r8`
 6. Select the serial port: click the **COM port** in the status bar
 7. Build: click the **build icon (flame)** in the status bar, or press `Ctrl+E` then `B`
 8. Flash: click the **flash icon**, or press `Ctrl+E` then `F`

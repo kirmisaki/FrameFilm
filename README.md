@@ -19,11 +19,11 @@
 
 帧影（FrameFilm）是一套彩色电子纸系列产品及其配套工具。
 
-硬件包括冰箱贴（基础版 / Pro）、桌面电子相册 Max、通行证版 Ark 和墨水屏底座 Dock。各产品均使用彩色电子纸屏幕，可断电保留画面，支持蓝牙、WiFi 或 USB 连接，接收来自手机、网页或云端服务的图片并显示。
+硬件包括冰箱贴（基础版 / Pro）、桌面电子相册 Max、通行证版 Ark 和墨水屏底座 Dock，以及小萤 FilmReader、通行证 NFC 版等衍生整机。各产品均使用彩色电子纸屏幕，可断电保留画面，支持蓝牙、WiFi 或 USB 连接，接收来自手机、网页或云端服务的图片并显示。
 
 "帧影"取"一帧一影，定格时光"之意，英文名 FrameFilm 由"帧"（frame）与"胶片"（film）组成。
 
-配套软件包括设备端 app（图片 / 模板 / 时钟 / 动图 / 通行证）、Web 工具 ForFilm、微信小程序、Flutter 手机 App，以及局域网部署的 Film-hub 云服务。
+配套软件包括设备端 app（图片 / 模板 / 时钟 / 动图 / 通行证，NFC 版另有卡包）、Web 工具 ForFilm、微信小程序、Flutter 手机 App，以及局域网部署的 Film-hub 云服务。
 
 ## 产品线
 
@@ -33,6 +33,7 @@
 | 冰箱贴 Pro 版 | `firmware/frame_film`（`FRAMEFILM_PRO`） | 3.68" 792×528 | 三按键、WiFi、无线充电 |
 | 电子相册 Max 版 | `firmware/frame_film`（`FRAMEFILM_MAX`） | 7.09" 1200×1600 双面板 | 大屏电子相册、三按键、无 LED |
 | 通行证版 Ark | `firmware/frame_film_ark` | 3.70" 720×480 | 单机型；含 app 框架与 LVGL UI 层 |
+| 通行证 NFC 版 | `firmware/frame_film_ark`（n16r8） | 3.70" 720×480 | 衍生整机：ST25R3916 NFC、四按键、卡包 App、贴卡唤醒 |
 | 墨水屏底座 Dock | `firmware/frame_film_dock` | 3.64" 760×568 | USB 复合设备：声卡 + HID 键盘 + CDC 串口 |
 | 小萤 FilmReader | 衍生整机（FrameFilm 主板 + CrossMux 固件） | 3.97" 800×480 四灰阶 | 黑白墨水屏阅读器；四键、SD 卡、无线充电 |
 
@@ -47,6 +48,7 @@
 | [FrameFilm 标准版](https://oshwhub.com/kiritro/project_ttfkoxxv) | 冰箱贴基础版，E6 全彩 V2 |
 | [FrameFilm 星火版](https://oshwhub.com/kiritro/project_uaqmgawa) | 电路优化版：NU1680 无线充电、32pin 3.7" E6 与 24pin 1.54" E6 兼容，提供三个硬件版本 |
 | [FrameFilm Dock](https://oshwhub.com/kiritro/project_pgrmtgch) | 墨水屏底座（声卡 / HID / CDC） |
+| [FrameFilm 通行证 NFC 版](https://oshwhub.com/kiritro/project_ydanphyj) | 通行证 Ark 衍生整机：ST25R3916 NFC、四按键、四块 N16R8 主板（NFC / QI，标准 / USB 加长） |
 | [小萤 FilmReader](https://oshwhub.com/kiritro/project_bppplpbn) | 3.97" 黑白墨水屏阅读器衍生整机 |
 
 **衍生模块：**
@@ -64,7 +66,8 @@
 - **图像转换**：多种抖动算法，将照片转换为六色画面，支持单图、多帧与动画。
 - **多种连接方式**：手机 / 网页走蓝牙；Pro 与 Ark 支持 WiFi；底座可用 USB。
 - **安装方式**：冰箱贴为背部磁吸，电子相册 Max 桌面摆放。
-- **设备端 UI 与内容 app**（仅通行证版 Ark）：图片、模板、时钟、动图、通行证五个内容 app，含主菜单、系统设置、开机画面与休眠卡；支持 BLE 按键遥控（`0x4E`）与时间同步（`0x4D`）。
+- **设备端 UI 与内容 app**（仅通行证版 Ark）：图片、模板、时钟、动图、通行证五个内容 app（NFC 版另增卡包 App），含主菜单、系统设置、开机画面与休眠卡；支持 BLE 按键遥控（`0x4E`）与时间同步（`0x4D`）。
+- **NFC 卡包**（仅通行证 NFC 版 / n16r8 变体）：ST25R3916 支持 NFC-A 读卡与卡模拟，可复制 M1 卡号、NTAG213/215/216 镜像，多卡切换并支持 BLE 远程建卡；深度休眠贴卡即可唤醒并直接进入卡包。
 - **底座即电脑外设**（仅 Dock）：按键可作为 PC 键盘，USB 同时枚举出声卡与虚拟串口，可直接传图。
 - **云端下发**：配合 Film-hub 可远程更新画面，或按时间自动轮播。
 
@@ -152,9 +155,11 @@
 | 显示屏 | 彩色电子纸 3.70" 720×480（面板 ID `0x02`） |
 | 存储 | TF卡（带检测脚） |
 | 通信 | 蓝牙 BLE 4.2 |
-| 交互 | 三按键（上 / 下 / 确认，低有效） |
+| 交互 | 三按键（上 / 下 / 确认，低有效）；n16r8 NFC 版为四按键（多一个 GPIO18 返回键） |
 | 灯效 | WS2812（白=未连接、绿=已连接、红=低电） |
 | 电池 | 锂电池，带电量检测 |
+
+> n16r8 变体集成 ST25R3916 NFC（**NFC 仅在 n16r8 编译**），按键为四键；详见下方「通行证 NFC 版（衍生整机）」。
 
 ### FrameFilm Dock（墨水屏底座）
 
@@ -189,6 +194,39 @@
 - **复刻交流群**：1103626779
 
 > 主板设计与 FrameFilm 共用，遵循本仓库 GPLv3 许可；阅读器固件与整机资料分别在 CrossMux 仓库与立创工程维护。
+
+## 通行证 NFC 版（衍生整机）
+
+通行证 NFC 版是基于 FrameFilm 通行证版 Ark 的衍生整机：核心电路、固件与 UI 框架沿用本仓库，主要在外壳、前面板、NFC 模块与整机装配上适配。相比基础 Ark，它增加 ST25R3916 全功能 NFC 与返回键，并把主板统一为 N16R8。
+
+**立创开源工程（原理图 / PCB / BOM / 外壳 / 前面板）：** <https://oshwhub.com/kiritro/project_ydanphyj>
+
+| 参数 | 规格 |
+|------|------|
+| 主控芯片 | ESP32-S3 N16R8（16MB Flash / 8MB Octal PSRAM） |
+| 显示屏 | 彩色电子纸 3.70" 720×480（E6 六色） |
+| NFC | ST25R3916（**不要用 ST25R3916B**），独立 3.3V 常供电 |
+| 存储 | TF 卡 / SD NAND 二选一 |
+| 交互 | 四按键：上 6 / 下 4 / 确认 5 / 返回 18（低有效） |
+| 灯效 | WS2812（白=未连接、绿=已连接、红=低电） |
+| 电池 | 锂电池，带电量检测 |
+| 无线充电 | NFC 版无板载 Qi，可外挂 NU1680；QI 版主板板载 |
+| 通信 | 蓝牙 BLE 4.2 |
+
+- **NFC 能力**：NFC-A 读卡与卡模拟；M1 仅复制/模拟 UID、ATQA、SAK（不含扇区数据），NTAG213/215/216 支持整片镜像；卡包默认即卡模拟，双击确认键进入读卡页，休眠时贴卡唤醒后跳过开机画面直接进卡包。
+- **BLE 建卡**：上位机可远程写入卡名称、类型、UID、ATQA/SAK、NTAG 镜像与 1-bit 封面，并支持列表、选中、重命名、删除。
+- **主板**：四块均为 N16R8，按 NFC 与板载 Qi 分为 NFC 标准 / NFC USB 加长 / QI 标准 / QI USB 加长；USB 加长版用于通行证外壳，QI 版也用于小萤 FilmReader。
+- **固件**：使用 `firmware/frame_film_ark/`，**NFC 仅在 n16r8 变体编译，NFC 版必须选 n16r8**：
+
+    ```bash
+    cd firmware/frame_film_ark
+    .\build.ps1 n16r8 flash COM15
+    ```
+
+- **烧录 / 升级**：用 [ForFilm Web 工具](https://kirmisaki.github.io/FrameFilm/tools/ForFilm/) 串口烧录或 BLE OTA；n16r8 与 n4r2 不能互刷。
+- **能力边界**：不支持 NFC-B / NFC-F 与 M1 扇区读取/模拟，M1 仅模拟卡号，不能替代需要扇区校验的门禁卡；请仅用于自己有权使用的卡片与场景。
+
+> 复刻资料与焊点配置（屏幕 P1~P3、NFC 供电 P4/P5、SPI / I²C 选择）以立创工程文档为准。
 
 ## 项目结构
 
@@ -313,15 +351,15 @@ ForFilm 的「设置 → 串口烧录 · 完整固件」通过浏览器的 Web S
 **通行证版 / 底座：**
 
 ```bash
-cd firmware/frame_film_ark   # 通行证版 FRAMEFILMARK（3.70" 720×480，三按键）
-idf.py build flash monitor               # 默认 n4r2：4MB Flash / Quad PSRAM
-.\build.ps1 n16r8 flash COM15            # n16r8：16MB Flash / Octal PSRAM（PowerShell）
+cd firmware/frame_film_ark   # 通行证版 FRAMEFILMARK（3.70" 720×480；n16r8 为四按键 + NFC）
+idf.py build flash monitor               # 默认 n4r2：4MB Flash / Quad PSRAM（无 NFC）
+.\build.ps1 n16r8 flash COM15            # n16r8：16MB Flash / Octal PSRAM（NFC 版必须选此项）
 
 cd firmware/frame_film_dock  # 墨水屏底座 FRAMEFILMDOCK（3.64" 760×568）
 idf.py build flash monitor
 ```
 
-> `frame_film_ark` 有 `sdkconfig`（n4r2）与 `sdkconfig_n16r8` 两份，用 `build.ps1` 或 VS Code 的 `ESP-IDF: 选择项目配置` 切换；`frame_film_dock` 只有一份 `sdkconfig`。两者都不需要改机型 / 屏幕宏。
+> `frame_film_ark` 有 `sdkconfig`（n4r2）与 `sdkconfig_n16r8` 两份，用 `build.ps1` 或 VS Code 的 `ESP-IDF: 选择项目配置` 切换；`frame_film_dock` 只有一份 `sdkconfig`。两者都不需要改机型 / 屏幕宏。**NFC 功能只在 n16r8 变体编译。**
 
 #### 使用 VS Code ESP-IDF 插件
 
@@ -331,7 +369,7 @@ idf.py build flash monitor
 2. 打开项目：文件 → 打开文件夹 → 选择 `firmware/frame_film`（通行证版选 `firmware/frame_film_ark`，底座选 `firmware/frame_film_dock`）
 3. 配置机型：与命令行方式相同（替换 `sdkconfig` + 修改 `sys_cfg.h` 机型宏）—— **仅 `frame_film` 需要；`frame_film_ark` / `frame_film_dock` 跳过此步**
 4. 选择目标芯片：底部状态栏点击芯片图标，选择 **esp32s3**
-5. 通行证版选硬件变体：命令面板 → **`ESP-IDF: 选择项目配置`** → `n4r2`（4MB/Quad，默认）或 `n16r8`（16MB/Octal）；构建目录分别为 `build_n4r2` / `build_n16r8`
+5. 通行证版选硬件变体：命令面板 → **`ESP-IDF: 选择项目配置`** → `n4r2`（4MB/Quad，默认）或 `n16r8`（16MB/Octal，NFC 版必须选此项）；构建目录分别为 `build_n4r2` / `build_n16r8`
 6. 选择串口：底部状态栏点击 **COM 端口**，选择设备对应的串口
 7. 编译：点击底部状态栏的 **构建图标（火焰）**，或按 `Ctrl+E` 然后 `B`
 8. 烧录：点击 **烧录图标**，或按 `Ctrl+E` 然后 `F`
