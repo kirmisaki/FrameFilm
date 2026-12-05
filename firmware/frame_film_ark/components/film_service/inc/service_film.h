@@ -89,7 +89,8 @@ extern void service_film_render_frame(uint32_t file_id, uint32_t frame_idx);
  * @brief 黑白快刷预览（手动翻页用，不改变持久化进度）
  *
  * 把指定文件的首帧压成 1bpp（v1 4bpp / v2 8bpp 按亮度 + 4x4 Bayer 抖动；
- * v2 MonoFast 直接透传），走黑白差分快刷上屏，单帧约 200~400ms。
+ * v2 MonoFast 直接透传；ABC9 用 I006 实验 profile 的亮度近似），
+ * 走黑白差分快刷上屏，单帧约 200~400ms。
  * 只用于浏览时"看一眼"，确认后仍需 service_film_display() 做完整彩色刷新。
  *
  * @param file_id 文件ID

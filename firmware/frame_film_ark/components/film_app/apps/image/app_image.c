@@ -80,6 +80,7 @@ static uint32_t m_elapsed_s = 0;   // 定时切换累计秒数（RAM，不持久
    m_image.file_id 仍是上一次完整彩色显示的图，只有确认才回写。 */
 static uint32_t m_preview_id = FILE_ID_NONE;
 static bool m_preview_active = false;
+static uint16_t m_preview_idle_s = 0;   // 预览停留秒数：10s 没翻页自动转彩色
 
 static const app_image_state_t m_image_default = {
     .play_mode = APP_IMAGE_PLAY_MANUAL,
@@ -174,6 +175,7 @@ static void image_show(uint32_t file_id)
     /* 完整显示（确认/上传落盘/自动切换）总是结束预览态 */
     m_preview_id = file_id;
     m_preview_active = false;
+    m_preview_idle_s = 0;
 
     /* 任意一张图上屏后，"最新落盘图"标记就算用过：否则用户翻看别的图、
        退出再进来又会被强制拉回上传的那张 */
@@ -206,6 +208,7 @@ static void image_preview(uint32_t file_id)
 
     m_preview_id = file_id;
     m_preview_active = true;
+    m_preview_idle_s = 0;
     m_elapsed_s = 0;
     service_film_preview(file_id);
 }
@@ -269,6 +272,7 @@ static void app_image_on_enter(void)
     m_first_draw_pending = true;
     m_preview_active = false;
     m_preview_id = m_image.file_id;
+    m_preview_idle_s = 0;
 
     /* 进入时要显示哪张：
        ① 0x4B 指定文件名（连接端"打开这张"）；
@@ -433,9 +437,23 @@ static void app_image_on_event(const app_event_t *e)
  */
 static void app_image_on_tick(void)
 {
-    if(m_image.play_mode != APP_IMAGE_PLAY_AUTO || m_preview_active)
+    if(m_preview_active)
     {
+        /* 预览停留 10s 没再翻页：自动做完整彩色刷新并落盘 */
+        if(m_preview_idle_s < 10)
+        {
+            m_preview_idle_s++;
+        }
+        if(m_preview_idle_s >= 10)
+        {
+            sys_logi(APP_IMAGE_TAG, "preview idle %us, show color", (unsigned)m_preview_idle_s);
+            image_show(m_preview_id);
+        }
         return;   // 手动预览期间不自动换图
+    }
+    if(m_image.play_mode != APP_IMAGE_PLAY_AUTO)
+    {
+        return;
     }
     if(g_service_param.sleep.sleep_mode != 0)
     {

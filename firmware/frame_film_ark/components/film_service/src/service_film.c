@@ -44,6 +44,9 @@
 #include "sys_event.h"
 #include "hal_api.h"
 #include "hal_epd_abc9.h"
+#if defined(CONFIG_ARK_EPD_ABC_PREVIEW) || defined(CONFIG_ARK_EPD_ABC_DIAG)
+#include "abc9_preview_luma.h"
+#endif
 #include "service_file.h"
 #include "service_film.h"
 
@@ -622,6 +625,29 @@ static void preview_from_8bpp(const uint8_t *frame, uint8_t format)
     }
 }
 
+#if defined(CONFIG_ARK_EPD_ABC_PREVIEW) || defined(CONFIG_ARK_EPD_ABC_DIAG)
+/* ABC9：每像素 16bit LE，bit8..6=A / bit5..3=B / bit2..0=C。
+   固件没有实屏颜色映射，这里只用 I006 实验 profile 的感知亮度近似。 */
+static void preview_from_abc9(const uint8_t *frame)
+{
+    for(int y = 0; y < EPD_HEIGHT; y++)
+    {
+        const uint8_t *src = frame + (uint32_t)y * EPD_WIDTH * 2u;
+        uint8_t *dst = m_preview_buf + (uint32_t)y * FILM_PREVIEW_LINE;
+        memset(dst, 0, FILM_PREVIEW_LINE);
+        for(int x = 0; x < EPD_WIDTH; x++)
+        {
+            uint16_t code = (uint16_t)(src[x * 2] | (src[x * 2 + 1] << 8));
+            uint8_t luma = (code < 512u) ? ABC9_PREVIEW_LUMA[code] : 255;
+            if(preview_is_black(luma, x, y))
+            {
+                dst[x >> 3] |= (uint8_t)(0x80u >> (x & 7));
+            }
+        }
+    }
+}
+#endif
+
 static void film_preview_event(uint32_t file_id)
 {
     film_info_t info;
@@ -668,9 +694,20 @@ static void film_preview_event(uint32_t file_id)
         }
         preview_from_8bpp(frame, info.format);
     }
+#if defined(CONFIG_ARK_EPD_ABC_PREVIEW) || defined(CONFIG_ARK_EPD_ABC_DIAG)
+    else if(info.format == 0x7F)
+    {
+        const uint8_t *frame = film_frame_ptr(file_id, 0, &info);
+        if(frame == NULL)
+        {
+            return;
+        }
+        preview_from_abc9(frame);
+    }
+#endif
     else
     {
-        /* 其它格式（如实验 ABC9）没有可靠的 1bpp 预览，退回完整刷新 */
+        /* 未知格式无法安全转换，退回完整刷新 */
         film_show_file_frame(file_id, 0);
         return;
     }
