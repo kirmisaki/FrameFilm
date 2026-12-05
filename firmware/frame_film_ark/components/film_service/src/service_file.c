@@ -124,6 +124,12 @@ static SemaphoreHandle_t m_save_done = NULL;
 static int m_save_result = -1;
 static char m_file_active_dir[64];                  // 当前工作目录（/sdcard/film 或 /sdcard/animation）
 static volatile uint8_t m_list_ready = 0;           // 当前目录列表是否已刷新完成（供 set_dir_sync 等待）
+/* 最近一次"带显示意图（FILE_STOP 非静默）且最终落在图库"的保存文件名。
+   图片 app 不在当前时，保存只更新文件列表与 current_file_id，不会更新图片 app
+   持久化的下标；进入图片 app 时取走它，才能定位到刚存进来的那张。
+   由 list 锁保护，file_task 写、app_task 读/清。 */
+static char m_last_saved_film[256];
+static uint8_t m_last_saved_film_valid;
 
 /*********************************************************************
  * GLOBAL VARIABLES
@@ -526,6 +532,9 @@ save_start_done:
                             file_publish_list_event(SYS_FILE_LIST_SAVE_PENDING);
                             uint8_t auto_load = 0;
                             const char *target_name = strrchr(target, '/');
+                            const bool target_in_film = target_name != NULL &&
+                                strlen(FILM_DIR) == (size_t)(target_name - target) &&
+                                strncmp(FILM_DIR, target, (size_t)(target_name - target)) == 0;
                             if(msg.file_id && target_name &&
                                strlen(m_file_active_dir) == (size_t)(target_name - target) &&
                                strncmp(m_file_active_dir, target, target_name - target) == 0)
@@ -547,6 +556,18 @@ save_start_done:
                                     m_file_state.current_file_id = found;
                                     auto_load = 1;
                                 }
+                            }
+                            /* 单帧会被 frame_count 路由回图库，因此"落在图库"与
+                               "落在当前目录"可能不一致（例如在动图 app 上传图片）。
+                               只要这次保存带显示意图，就记下文件名，供图片 app
+                               下次进入时直接定位，不受当前 app 的持久化下标影响。 */
+                            if(msg.file_id && target_in_film)
+                            {
+                                file_list_lock();
+                                snprintf(m_last_saved_film, sizeof(m_last_saved_film), "%s",
+                                         m_file_state.save_filename);
+                                m_last_saved_film_valid = 1;
+                                file_list_unlock();
                             }
                             file_invalidate_buffer();
                             sys_event_publish(SYS_EVT_FILE_SAVED, &auto_load, sizeof(auto_load));
@@ -1526,6 +1547,25 @@ int service_file_find_id(const char *filename, uint32_t *out_id)
     }
     file_list_unlock();
     return ret;
+}
+
+bool service_file_take_last_saved_film(char *out, uint32_t out_size)
+{
+    bool had = false;
+
+    file_list_lock();
+    if(m_last_saved_film_valid)
+    {
+        had = true;
+        m_last_saved_film_valid = 0;
+        if(out != NULL && out_size > 0)
+        {
+            strncpy(out, m_last_saved_film, out_size - 1);
+            out[out_size - 1] = '\0';
+        }
+    }
+    file_list_unlock();
+    return had;
 }
 
 uint8_t* service_file_get_buffer(void)

@@ -255,6 +255,18 @@ extern int service_file_find_id(const char *filename, uint32_t *out_id);
 extern bool service_file_has_film(const char *dir, const char *filename);
 
 /**
+ * @brief 取走"最近一次带显示意图且落在图库的保存文件名"（一次性）
+ *
+ * 上传只刷新文件列表，不会更新图片 app 持久化的当前下标；图片 app 不在当前时，
+ * 下次进入会按旧下标显示旧图。进入图片 app 前用它定位刚保存的那张。
+ *
+ * @param out      输出文件名缓冲；传 NULL 表示只清除标记
+ * @param out_size 缓冲大小
+ * @return true 有标记（out 有效时已写入文件名）；false 无标记
+ */
+extern bool service_file_take_last_saved_film(char *out, uint32_t out_size);
+
+/**
  * @brief 获取PSRAM缓冲区指针
  *
  * 此函数用于获取加载文件的PSRAM缓冲区指针。

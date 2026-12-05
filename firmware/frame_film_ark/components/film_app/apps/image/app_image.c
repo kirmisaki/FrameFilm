@@ -166,6 +166,10 @@ static void image_show(uint32_t file_id)
         app_state_save();   // 进度类：变更即写（按键/自动切换均为低频）
     }
 
+    /* 任意一张图上屏后，"最新落盘图"标记就算用过：否则用户翻看别的图、
+       退出再进来又会被强制拉回上传的那张 */
+    (void)service_file_take_last_saved_film(NULL, 0);
+
     m_elapsed_s = 0;   // 手动或自动换图都重新计时
     m_first_draw_pending = false;
     service_film_display(file_id);
@@ -228,12 +232,32 @@ static bool app_image_prepare_open(const char *filename)
 static void app_image_on_enter(void)
 {
     m_first_draw_pending = true;
-    m_skip_boot_advance = m_open_file_id != FILE_ID_NONE;
+
+    /* 进入时要显示哪张：
+       ① 0x4B 指定文件名（连接端"打开这张"）；
+       ② 最近一次带显示意图、落在图库的保存（上传时不在图片 app，列表变了但
+          本 app 持久化的下标还是旧的 —— 不处理就会显示上次看的那张）。
+       两者都没有才按持久化下标恢复。 */
+    uint32_t pending_id = FILE_ID_NONE;
+    if(m_open_file_id != FILE_ID_NONE)
+    {
+        pending_id = m_open_file_id;
+        m_open_file_id = FILE_ID_NONE;
+    }
+    else
+    {
+        char name[256];
+        if(service_file_take_last_saved_film(name, sizeof(name)) &&
+           service_file_find_id(name, &pending_id) != 0)
+        {
+            pending_id = FILE_ID_NONE;
+        }
+    }
+
+    m_skip_boot_advance = pending_id != FILE_ID_NONE;
     if(m_skip_boot_advance)
     {
-        uint32_t file_id = m_open_file_id;
-        m_open_file_id = FILE_ID_NONE;
-        image_show(file_id);
+        image_show(pending_id);
         return;
     }
     sys_logi(APP_IMAGE_TAG, "enter image app, count=%u id=%u",
