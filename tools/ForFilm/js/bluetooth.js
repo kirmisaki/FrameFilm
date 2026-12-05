@@ -773,12 +773,10 @@ async function uploadFilmFileViaBle(fileName, fileData) {
         if (cancel) { cancel.hidden = false; cancel.disabled = false; }
         if (retry) retry.hidden = true;
         try {
-            await window.ArkDevice.run('BLE 图片上传', async ctx => {
-                updateTransferStatus('准备传输...', 0);
-                await ctx.uploadFile(fileName, fileData, (sent, total) => {
-                    updateTransferStatus(`已发送 ${sent}/${total} 字节`, Math.round(sent * 100 / total));
-                });
-            });
+            updateTransferStatus('准备传输...', 0);
+            await transferFilmFile(fileName, fileData, (sent, total) => {
+                updateTransferStatus(`已发送 ${sent}/${total} 字节`, Math.round(sent * 100 / total));
+            }, 'BLE 图片上传');
             updateTransferStatus('已发送，待设备确认保存', 100);
             showMessage('已发送，待设备确认保存', 'info');
         } catch (error) {
@@ -804,37 +802,11 @@ async function uploadFilmFileViaBle(fileName, fileData) {
         filmTransFileSize = fileData.length;
         filmTransSentBytes = 0;
 
-        await sendBleFileStart();
+        await transferFilmFile(fileName, fileData, (sent, total) => {
+            filmTransSentBytes = sent;
+            updateTransferStatus(`传输中: ${sent}/${total} 字节`, Math.round(sent * 100 / total));
+        });
 
-        await sendBleFileName(fileName);
-
-        await sendBleFileLen(fileData.length);
-
-        const chunkSize = BLE_CHUNK_SIZE;
-        const useNr = !!(characteristic && characteristic.properties &&
-            characteristic.properties.writeWithoutResponse &&
-            typeof characteristic.writeValueWithoutResponse === 'function');
-        let sinceBarrier = 0;
-        let sentBytes = 0;
-        for (let i = 0; i < fileData.length; i += chunkSize) {
-            const chunk = fileData.slice(i, i + chunkSize);
-            await sendBleFileData(chunk, useNr);
-            sentBytes += chunk.length;
-            filmTransSentBytes = sentBytes;
-
-            const progress = Math.round((sentBytes / fileData.length) * 100);
-            updateTransferStatus(`传输中: ${sentBytes}/${fileData.length} 字节`, progress);
-
-            if (useNr && ++sinceBarrier >= BLE_WRITE_NR_BURST) {
-                sinceBarrier = 0;
-                await requestTransferBarrier();
-            }
-        }
-        if (useNr && sinceBarrier > 0) await requestTransferBarrier();
-
-        await sendBleFileStop();
-
-        filmTransState = BLE_FILM_TRANS_STATE_STOPPED;
         updateTransferStatus('传输完成', 100);
         showMessage('文件传输成功!', 'success');
 
@@ -845,6 +817,47 @@ async function uploadFilmFileViaBle(fileName, fileData) {
         updateTransferStatus('传输失败', 0);
         showMessage('传输失败: ' + error.message, 'error');
     }
+}
+
+/*
+ * 传输一份已构建好的 film，所有上传入口共用，保证速度一致：
+ *  - Ark：走 ArkDevice 的批量写队列（无响应写 + 每 16 包一次 0x42 屏障）
+ *  - 经典固件：同样的窗口化写（能无响应写就不逐包等 GATT 回执）
+ * onProgress(sentBytes, totalBytes) 可选，用于页面进度显示。
+ */
+async function transferFilmFile(fileName, fileData, onProgress, runLabel) {
+    const report = typeof onProgress === 'function' ? onProgress : function() {};
+
+    if (currentDeviceType === 'FRAMEFILMARK' && window.ArkDevice) {
+        await window.ArkDevice.run(runLabel || 'BLE 图片上传', async ctx => {
+            await ctx.uploadFile(fileName, fileData, report);
+        });
+        filmTransState = BLE_FILM_TRANS_STATE_STOPPED;
+        return;
+    }
+
+    await sendBleFileStart();
+    await sendBleFileName(fileName);
+    await sendBleFileLen(fileData.length);
+
+    const chunkSize = BLE_CHUNK_SIZE;
+    const useNr = !!(characteristic && characteristic.properties &&
+        characteristic.properties.writeWithoutResponse &&
+        typeof characteristic.writeValueWithoutResponse === 'function');
+    let sinceBarrier = 0;
+    for (let i = 0; i < fileData.length; i += chunkSize) {
+        const chunk = fileData.slice(i, i + chunkSize);
+        await sendBleFileData(chunk, useNr);
+        report(Math.min(i + chunk.length, fileData.length), fileData.length);
+        if (useNr && ++sinceBarrier >= BLE_WRITE_NR_BURST) {
+            sinceBarrier = 0;
+            await requestTransferBarrier();
+        }
+    }
+    if (useNr && sinceBarrier > 0) await requestTransferBarrier();
+
+    await sendBleFileStop();
+    filmTransState = BLE_FILM_TRANS_STATE_STOPPED;
 }
 
 function bindArkUploadControls() {

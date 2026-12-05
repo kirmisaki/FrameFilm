@@ -287,23 +287,12 @@ async function frameUploadViaBle(fileName, fileData, prefix) {
         filmTransFileSize = fileData.length;
         filmTransSentBytes = 0;
 
-        await sendBleFileStart();
-        await sendBleFileName(fileName);
-        await sendBleFileLen(fileData.length);
+        /* 与蓝牙页共用同一条传输实现：Ark 走批量写队列，经典固件走窗口化写 */
+        await transferFilmFile(fileName, fileData, function (sent, total) {
+            filmTransSentBytes = sent;
+            frameUpdateTransferStatus(prefix, '传输中...', Math.round(sent * 100 / total));
+        });
 
-        var chunkSize = BLE_CHUNK_SIZE;
-        var sentBytes = 0;
-        for (var i = 0; i < fileData.length; i += chunkSize) {
-            var chunk = fileData.slice(i, i + chunkSize);
-            await sendBleFileData(chunk);
-            sentBytes += chunk.length;
-            filmTransSentBytes = sentBytes;
-            var progress = Math.round((sentBytes / fileData.length) * 100);
-            frameUpdateTransferStatus(prefix, '传输中...', progress);
-        }
-
-        await sendBleFileStop();
-        filmTransState = BLE_FILM_TRANS_STATE_STOPPED;
         frameUpdateTransferStatus(prefix, '传输完成', 100);
         showMessage('文件传输完成', 'success');
     } catch (error) {
