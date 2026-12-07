@@ -64,7 +64,10 @@
 #define PROFILE_A_APP_ID                  0
 #define PROFILE_B_APP_ID                  1
 
-#define GATTS_CHAR_VAL_LEN_MAX            200
+/* 同时用作本地 MTU 与特征值最大长度。251 对应 ATT 负载上限 248，
+   可容纳 244B 数据 + 4B 帧头（ForFilm 网页端按 240B 固定分包，帧长 244B）；
+   iOS 仍会协商到 185（负载 182）。 */
+#define GATTS_CHAR_VAL_LEN_MAX            251
 #define CHAR_DECLARATION_SIZE             (sizeof(uint8_t))
 
 
