@@ -30,7 +30,7 @@
 | 存储 | `/sdcard/app/nfc/wallet.bin`（单文件、带 CRC、临时文件原子替换） |
 | 远程建卡 | BLE `0x63~0x66`：BEGIN（元数据+CRC）→ DATA×N（≤180 B/包）→ COMMIT；写入设备卡包，不写实体卡 |
 | 卡封面 | 每张卡可选 1-bit 封面（FFUI 1bpp，440×200），BLE `0x67~0x69` 上传；封面区不显示 UID |
-| 远程管理 | `0x66 WALLET_CTRL`：列表 / 查询 / 选中 / **重命名** / 删除 / **清除封面** / NTAG 写入模式；`0x59` 能力位 bit7 宣告卡包、bit17 宣告逐卡模式 |
+| 远程管理 | `0x66 WALLET_CTRL` 支持列表、查询、选中、重命名、删除、清除封面、NTAG 写入模式和 NDEF 内容读取。 |
 | 新增服务层 | 不新增 `service_nfc`：BLE 命令经现有 `SYS_EVT_BLE_APP_CMD` 上浮到 app_task，由卡包模块落盘与回包 |
 
 ---
@@ -452,7 +452,7 @@ CRC 用 `esp_rom_crc32_le`；加载时 magic/version/size/crc 任一不符即视
 
 ### 7.1 进入读卡页
 
-1. 模拟页 **双击确认键** → `APP_UI_REQ_WALLET_CMD(WALLET_CMD_READ)`；
+1. 在模拟页双击确认键，app 任务中的 `wallet_on_double()` 调用 `wallet_start_read()`。
 2. app_task：`hal_nfc_emu_stop()`（模拟与读卡互斥）→ `hal_nfc_reader_begin()` → 创建扫描任务，**进入即自动扫描**；
 3. 扫描任务（prio 4 / core 1 / stack 4096）循环 `hal_nfc_reader_poll(&card, 250)`，直到：
    - 读到卡；
@@ -643,7 +643,7 @@ if (hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
 - 画面上的编号是**列表位置**（01..N），不是 BLE 的稳定 `card_id`；删除后位置会重排，但 `card_id` 不变；
 - 封面区**只画图，不显示 UID**；名称与类型放在信息条里。无封面时用几何默认图 + 信息条，同样不显示 UID；
 - UID 只出现在读卡结果页与上位机详情里，不进入卡片封面；
-- 读卡页通过**双击确认键**进入；提示条固定显示「双击确认键 · 进入读卡」；
+- 选中 NTAG 时，提示条显示当前写入模式和「短按确认切换」。双击确认键进入读卡页。
 - 列表最多显示 5 行（超出时首尾显示 `↑`/`↓` 与「…」），不做滚动动画；
 - 状态行文案：`模拟中 · 等待读卡器` / `未选择卡片` / `NFC 硬件未就绪` / `切卡完成，请重新贴卡`；
 - 底部提示行由 `app_shell_build()` 固定，页面名显示 `卡包` / `WALLET`。
@@ -695,7 +695,7 @@ if (hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
 | 按键 | 模拟页 | 读卡页 |
 |---|---|---|
 | UP / DOWN | 上一张 / 下一张（立即切换） | 无 |
-| 单击确认 | 无 | 取消 / 重试 / 复制卡 |
+| 单击确认 | 当前 NTAG 在只读、临时可写、持久可写之间循环 | 取消 / 重试 / 复制卡 |
 | 双击确认 | **进入读卡页（自动扫描）** | 无 |
 | 返回键（GPIO18） | 回主菜单 | 回模拟页 |
 | 长按确认 | 手动休眠（全局） | 手动休眠（全局） |
@@ -706,12 +706,13 @@ if (hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
 
 ```c
 /* 上行 ui_task → app_task（app_manager_post_ui_msg） */
-#define APP_UI_REQ_WALLET_CMD      (0x21)   // payload: cmd(1)
+#define APP_UI_REQ_WALLET_CMD      (0x21)   // 切模式时在命令后附上当前卡 ID
 enum {
-    WALLET_CMD_NEXT   = 1,   // 上一张 / 下一张
+    WALLET_CMD_NEXT   = 1,
     WALLET_CMD_PREV   = 2,
-    WALLET_CMD_READ   = 3,   // 双击进入读卡页（自动扫描）
-    WALLET_CMD_ACTION = 4,   // 读卡页单击：取消 / 重试 / 复制卡
+    WALLET_CMD_ACTION = 3,   // 读卡页单击确认
+    WALLET_CMD_SYNC   = 4,
+    WALLET_CMD_WRITE_MODE = 5,
 };
 
 /* 下行 app_task → ui_task（ui_core_post） */
@@ -755,10 +756,9 @@ typedef struct {
 
 手机通过 BLE 在设备卡包里**创建一条虚拟卡记录**，写入：类型、UID、ATQA/SAK、名称、NTAG 内容（整片镜像或 NDEF 文本）；并可**上传 1-bit 封面**、**重命名**、**删除**、**选中**。**不操作实体 NFC 标签**；写实体标签属于另一条 PCD WRITE 流程，本期不做。
 
-> 本期 Web 端**只提供 NTAG 建卡**（NTAG213/215/216，NDEF 文本或整片镜像）；M1 远程建卡协议保留，但 Web 不放入口。M1 UID 卡仍可通过本机读卡复制。
+> ForFilm 的建卡表单支持 NTAG213、215 和 216，可输入文本、输入 HTTP(S) 网址或导入标准二进制 `.ndef` 文件。
 
-- 能力位：`0x59 CAPABILITIES_GET` 的 flags 增加 **bit7 = NFC wallet remote provisioning、bit17 = 逐卡 NTAG 写入模式**，仅在 `SYS_NFC_ENABLE=1` 时置位。
-- 旧固件该位为 0，客户端据此隐藏入口或提示升级。
+- ForFilm 读取 `0x59 CAPABILITIES_GET`。bit7 控制卡包入口，bit17 控制逐卡模式设置，bit18 控制标准 NDEF 消息上传和读取。只支持 bit7 的固件仍可通过页镜像接收文本、网址和导入文件的内容。
 - 安全提示：BLE 建卡等价于允许连接端指定任意 UID，属于克隆能力。本期沿用现有 BLE 连接权限（无额外认证），客户端必须做一次用户确认；后续如需收紧，可在 BEGIN 增加一次性 token 或要求设备端物理确认。
 
 ### 11.2 通道分配
@@ -770,7 +770,7 @@ typedef struct {
 | 0x63 | NFC_CARD_BEGIN | 下行 | 开始建卡会话：元数据 + 内容长度 + CRC |
 | 0x64 | NFC_CARD_DATA | 下行 | 追加内容块：offset + bytes |
 | 0x65 | NFC_CARD_COMMIT | 下行 | 提交落盘，返回卡 id |
-| 0x66 | NFC_WALLET_CTRL | 双向 | op 多路复用：列表 / 查询 / 选中 / 重命名 / 删除 / 清除封面 / 统计 / NTAG 写入模式 |
+| 0x66 | NFC_WALLET_CTRL | 双向 | 列表 / 查询 / 选中 / 重命名 / 删除 / 清除封面 / 统计 / NTAG 写入模式 / 读取 NDEF |
 | 0x67 | NFC_COVER_BEGIN | 下行 | 开始封面会话：card_id + 格式 + 尺寸 + 长度 + CRC |
 | 0x68 | NFC_COVER_DATA | 下行 | 封面分块：offset + bytes |
 | 0x69 | NFC_COVER_COMMIT | 下行 | 提交封面并更新卡记录 |
