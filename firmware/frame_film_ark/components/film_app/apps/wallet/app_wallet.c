@@ -179,6 +179,7 @@ static uint8_t m_cfg_loaded = 0;
 static int m_emu_id = -1;
 static hal_nfc_write_mode_t m_emu_write_mode;
 static bool m_store_dirty;          /* 已从 RF 捕获，但还没成功写入 SD */
+static bool m_selection_pending;    /* 按键切卡已生效，待保存当前卡位置 */
 static bool m_save_failed;
 static bool m_sleep_prepared;
 static TickType_t m_dirty_since;
@@ -212,6 +213,12 @@ uint8_t app_wallet_nfc_enabled(void)
 }
 
 /* app_task owns the wallet image and SD. The RF task only owns its working copy. */
+static void wallet_schedule_save(void)
+{
+    m_last_write = xTaskGetTickCount();
+    if(!m_store_dirty && !m_selection_pending) m_dirty_since = m_last_write;
+}
+
 static bool wallet_capture(bool freeze)
 {
     if(m_emu_id < 0 || m_emu_write_mode != HAL_NFC_WRITE_PERSISTENT) return true;
@@ -224,8 +231,7 @@ static bool wallet_capture(bool freeze)
     }
     if(changed)
     {
-        m_last_write = xTaskGetTickCount();
-        if(!m_store_dirty) m_dirty_since = m_last_write;
+        wallet_schedule_save();
         m_store_dirty = true;
     }
     return true;
@@ -233,20 +239,21 @@ static bool wallet_capture(bool freeze)
 
 static bool wallet_flush(void)
 {
-    if(!m_store_dirty) return true;
+    if(!m_store_dirty && !m_selection_pending) return true;
     m_last_save_attempt = xTaskGetTickCount();
     if(wallet_store_save() != 0)
     {
-        if(!m_save_failed) sys_logw(WALLET_TAG, "NTAG writeback pending on SD");
+        if(!m_save_failed) sys_logw(WALLET_TAG, "wallet save pending on SD");
         m_save_failed = true;
         return false;
     }
     m_store_dirty = false;
+    m_selection_pending = false;
     m_save_failed = false;
     return true;
 }
 
-static bool wallet_stop_emu(void)
+static bool wallet_end_emu(void)
 {
     if(!wallet_capture(true)) return false;
     if(m_emu_id >= 0)
@@ -254,7 +261,12 @@ static bool wallet_stop_emu(void)
         if(hal_nfc_emu_stop() != ESP_OK) return false;
         m_emu_id = -1;
     }
-    return wallet_flush();
+    return true;
+}
+
+static bool wallet_stop_emu(void)
+{
+    return wallet_end_emu() && wallet_flush();
 }
 
 static uint32_t crc32_begin(void) { return 0xFFFFFFFFu; }
@@ -862,28 +874,57 @@ static void wallet_commit_pending(void)
     wallet_post_snapshot();
 }
 
-static uint8_t wallet_select(int idx)
+static uint8_t wallet_select(int idx, bool save_now)
 {
     int previous = wallet_store_current();
     if(idx == previous)
     {
+        if(save_now && !wallet_flush()) return WST_SAVE;
         app_wallet_emu_sync();
         return WST_OK;
     }
-    if(!wallet_stop_emu())
+    TickType_t started = xTaskGetTickCount();
+    if(!wallet_end_emu() || (m_store_dirty && !wallet_flush()))
     {
         app_wallet_emu_sync();
         return WST_SAVE;
     }
     wallet_store_select(idx);
-    uint8_t status = WST_OK;
-    if(wallet_store_save() != 0)
+
+    if(save_now)
     {
-        wallet_store_select(previous);
-        status = WST_SAVE;
+        bool was_pending = m_selection_pending;
+        m_selection_pending = true;
+        if(!wallet_flush())
+        {
+            wallet_store_select(previous);
+            m_selection_pending = was_pending;
+            /* With no pending selection, this is a failed command rather than a retry. */
+            if(!was_pending) m_save_failed = false;
+            app_wallet_emu_sync();
+            return WST_SAVE;
+        }
     }
     app_wallet_emu_sync();
-    return status;
+
+    if(!save_now)
+    {
+        if(app_wallet_nfc_enabled() && hal_nfc_ready() && !atomic_load(&m_scan_running) &&
+           m_mode == WALLET_MODE_EMU && !app_wallet_emu_active())
+        {
+            wallet_store_select(previous);
+            app_wallet_emu_sync();
+            return WST_EMU_FAIL;
+        }
+        wallet_schedule_save();
+        m_selection_pending = true;
+        if(app_wallet_emu_active())
+        {
+            sys_logi(WALLET_TAG, "key switch ready idx=%d ticks=%u", idx,
+                     (unsigned)(xTaskGetTickCount() - started));
+        }
+    }
+    return WST_OK;
 }
 
 static uint8_t wallet_set_write_mode(int idx, uint8_t mode)
@@ -917,7 +958,7 @@ static void wallet_next_prev(int delta)
 {
     int n = wallet_store_count();
     if(n <= 0) return;
-    m_command_status = wallet_select((wallet_store_current() + delta + n) % n);
+    m_command_status = wallet_select((wallet_store_current() + delta + n) % n, false);
     wallet_post_snapshot();
 }
 
@@ -926,7 +967,7 @@ void app_wallet_tick(void)
     if(m_sleep_prepared) return;
     if(!atomic_load(&m_scan_running) && atomic_exchange(&m_emu_resync, false))
         app_wallet_emu_sync();
-    if(!wallet_capture(false) || !m_store_dirty) return;
+    if(!wallet_capture(false) || (!m_store_dirty && !m_selection_pending)) return;
     TickType_t now = xTaskGetTickCount();
     if(m_save_failed && now - m_last_save_attempt < pdMS_TO_TICKS(1000)) return;
     if(now - m_last_write < pdMS_TO_TICKS(300) && now - m_dirty_since < pdMS_TO_TICKS(2000)) return;
@@ -1029,7 +1070,9 @@ bool app_wallet_sleep_prepare(void)
     if(atomic_load(&m_scan_running)) return false;
     wallet_take_pending();
     atomic_store(&m_emu_resync, false);
-    if(!wallet_stop_emu())
+    /* A failed selection save may restore the previous card after waking. Keep
+       waiting only when the old card still has persistent NFC data to save. */
+    if(!wallet_end_emu() || (!wallet_flush() && m_store_dirty))
     {
         app_wallet_emu_sync();
         return false;
@@ -1994,7 +2037,7 @@ static void ble_wallet_ctrl(const uint8_t *d, uint8_t n)
     if(op == 0x01) /* SELECT */
     {
         if(idx < 0) { resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, &(uint8_t){WST_NOTFOUND}, 1); return; }
-        uint8_t status = wallet_select(idx);
+        uint8_t status = wallet_select(idx, true);
         if(app_manager_get_current() == APP_ID_WALLET) wallet_post_snapshot();
         uint8_t out[2] = {status, (uint8_t)wallet_store_current()};
         resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, out, status == WST_OK ? 2 : 1);
