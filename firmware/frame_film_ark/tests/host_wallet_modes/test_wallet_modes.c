@@ -36,6 +36,7 @@ static int sd_selected;
 static int saves;
 static bool sd_failed;
 static int rf_start_failure_idx;
+static bool fail_sd_on_rf_start_failure;
 static uint8_t images[2][924];
 static uint8_t sd_images[2][924];
 static uint8_t sd_flags[2];
@@ -249,7 +250,10 @@ void hal_nfc_deinit(void) { abort(); }
 esp_err_t hal_nfc_emu_start(const hal_nfc_card_t *card)
 {
     assert(!rf_running && card->mem_len <= sizeof(rf_image));
-    if (selected == rf_start_failure_idx) return ESP_ERR_INVALID_STATE;
+    if (selected == rf_start_failure_idx) {
+        if (fail_sd_on_rf_start_failure) sd_failed = true;
+        return ESP_ERR_INVALID_STATE;
+    }
     rf_running = true;
     rf_mode = card->write_mode;
     rf_frozen = false;
@@ -270,9 +274,13 @@ esp_err_t hal_nfc_emu_stop(void)
 }
 esp_err_t hal_nfc_ntag_capture(uint8_t *image, uint16_t len, bool freeze, bool *changed)
 {
-    assert(rf_running && rf_mode == HAL_NFC_WRITE_PERSISTENT);
+    assert(rf_running && rf_mode == (changed ? HAL_NFC_WRITE_PERSISTENT : HAL_NFC_WRITE_TEMPORARY));
     assert(len == rf_image_len);
     rf_frozen |= freeze;
+    if (!changed) {
+        memcpy(image + 16, rf_image + 16, wallet_ndef_area_size(rf_kind));
+        return ESP_OK;
+    }
     *changed = rf_dirty;
     if (rf_dirty) {
         memcpy(image + 16, rf_image + 16, wallet_ndef_area_size(rf_kind));
@@ -310,6 +318,7 @@ static void reset(void)
     foreground_app = APP_ID_WALLET;
     selected = sd_selected = saves = rf_starts = rf_stops = 0;
     rf_start_failure_idx = -1;
+    fail_sd_on_rf_start_failure = false;
     sd_failed = rf_running = false;
     now = 0;
     m_mode = WALLET_MODE_EMU;
@@ -462,6 +471,48 @@ static void test_temporary(void)
     assert(reader_write(0x44));
     assert(app_wallet_sleep_prepare());
     assert(rf_image[16] == 0x11 && rf_mode == HAL_NFC_WRITE_READ_ONLY && !reader_write(0x55));
+}
+
+static void test_rejected_selection_restores_temporary_session(void)
+{
+    reset();
+    ble_mode(0, HAL_NFC_WRITE_TEMPORARY);
+    assert(reader_write(0x33));
+
+    sd_failed = true;
+    ble_select(1, WST_SAVE);
+    assert(selected == 0 && sd_selected == 0 && !m_selection_pending);
+    assert(rf_running && rf_image[16] == 0x33 && sd_images[0][16] == 0x11);
+
+    sd_failed = false;
+    rf_start_failure_idx = 1;
+    ble_select(1, WST_EMU_FAIL);
+    assert(selected == 0 && sd_selected == 0 && !m_selection_pending);
+    assert(rf_running && rf_image[16] == 0x33 && sd_images[0][16] == 0x11);
+
+    key_select(true);
+    assert(m_command_status == WST_EMU_FAIL && selected == 0 && rf_image[16] == 0x33);
+    assert(reader_write(0x44));
+
+    fail_sd_on_rf_start_failure = true;
+    ble_select(1, WST_EMU_FAIL);
+    assert(selected == 0 && sd_selected == 1 && m_selection_pending && m_save_failed);
+    assert(rf_running && rf_image[16] == 0x44 && sd_images[0][16] == 0x11);
+    sd_failed = false;
+    tick_at(1000);
+    assert(sd_selected == 0 && !m_selection_pending && !m_save_failed);
+    assert(rf_running && rf_image[16] == 0x44 && sd_images[0][16] == 0x11);
+
+    rf_start_failure_idx = -1;
+    ble_select(1, WST_OK);
+    assert(selected == 1 && sd_selected == 1 && rf_image[16] == 0x22);
+    ble_select(0, WST_OK);
+    assert(rf_running && rf_image[16] == 0x11 && rf_mode == HAL_NFC_WRITE_TEMPORARY);
+
+    assert(wallet_stop_emu());
+    rf_start_failure_idx = 0;
+    ble_select(0, WST_EMU_FAIL);
+    assert(!rf_running && selected == 0 && sd_selected == 0);
 }
 
 static void test_persistent(void)
@@ -870,6 +921,7 @@ int main(void)
     test_key_switch_save();
     test_key_switch_keeps_last_persistent_write();
     test_temporary();
+    test_rejected_selection_restores_temporary_session();
     test_persistent();
     test_ndef_sources();
     test_ndef_upload_limits();

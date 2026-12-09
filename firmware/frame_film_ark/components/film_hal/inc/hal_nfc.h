@@ -100,7 +100,8 @@ esp_err_t hal_nfc_emu_start(const hal_nfc_card_t *card);
 esp_err_t hal_nfc_emu_stop(void);
 esp_err_t hal_nfc_emu_set_card(const hal_nfc_card_t *card);
 bool hal_nfc_emu_running(void);
-/* 持久 NTAG 有 RF 改动时回填镜像的用户页。freeze 禁止剩余模拟期间的新写入。 */
+/* 持久 NTAG 改动回填镜像的用户页。changed == NULL 时复制当前全部用户页。
+   freeze 禁止剩余模拟期间的新写入。 */
 esp_err_t hal_nfc_ntag_capture(uint8_t *image, uint16_t image_len, bool freeze, bool *changed);
 /* 读取模拟中 NTAG 的完整 CC 数据区。失败时 *length 为 0，不修改 out。 */
 esp_err_t hal_nfc_ntag_read_data_area(uint8_t *out, size_t capacity, size_t *length);

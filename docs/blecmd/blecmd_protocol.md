@@ -1806,7 +1806,7 @@ NTAG 的 `uid_len` 必须为 7、`sak=0x00`、ATQA=`0x0044`；M1 的 `uid_len` �
 | op | 名称 | 请求 | 响应 |
 |---|---|---|---|
 | 0x00 | LIST | `start(1)` | `status, count, current, start, cnt, 记录...` |
-| 0x01 | SELECT | `id` | `status, current` |
+| 0x01 | SELECT | `id` | 成功 `0, current`，失败仅 `status` |
 | 0x02 | DELETE | `id` | `status, count, current` |
 | 0x03 | GET | `id` | `status, id, kind, uid_len, sak, atqa(2), uid(7), flags, name_len, name, mem_len(2), cover_len(2)` |
 | 0x04 | STATS | 无 | `status, count, current, max` |
@@ -1816,6 +1816,8 @@ NTAG 的 `uid_len` 必须为 7、`sak=0x00`、ATQA=`0x0044`；M1 的 `uid_len` �
 | 0x08 | READ_NDEF | `id, source, offset(2 BE)` | 成功 `0, id, source, offset(2 BE), total(2 BE), message_crc32(4 BE), chunk`，失败仅 `status` |
 
 LIST 单条记录：`id, kind, uid_len, sak, atqa(2), uid(7), flags, name_len, name`。
+
+`SELECT` 成功前保存当前位置。当前可启动模拟时，还需成功启动目标卡。SD 保存失败返回 6，目标卡模拟启动失败返回 7。切换失败时设备恢复原卡和原有的临时内容。如果 SD 暂时无法恢复旧选卡位置，固件会合并重试。
 
 LIST 和 GET 的 `flags` 中，bit0 表示封面，bit1–2 表示 NTAG 写入模式。`0` 为只读（新卡和旧卡默认），`1` 为临时可写，`2` 为持久可写，`3` 保留。客户端在 `0x59` 同时返回 bit7 和 bit17 时对 NTAG213/215/216 显示设置。切换写入模式后回读 LIST 或 GET 可核对设备保存的值。
 

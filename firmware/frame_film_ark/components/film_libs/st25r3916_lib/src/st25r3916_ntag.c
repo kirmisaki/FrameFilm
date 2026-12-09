@@ -409,13 +409,13 @@ esp_err_t st25r_ntag_write_memory(st25r_handle_t h, uint8_t page, const uint8_t 
 esp_err_t st25r_ntag_capture(st25r_handle_t h, uint8_t *image, uint16_t image_len,
                             bool freeze, bool *changed)
 {
-    if (!h || !image || !changed) {
+    if (!h || !image) {
         return ESP_ERR_INVALID_ARG;
     }
-    *changed = false;
+    if (changed) *changed = false;
 
     st25r_lock(h);
-    if (!h->ntag.active || !h->emu.running || !h->ntag.capture_writes) {
+    if (!h->ntag.active || !h->emu.running || (changed && !h->ntag.capture_writes)) {
         st25r_unlock(h);
         return ESP_ERR_INVALID_STATE;
     }
@@ -430,11 +430,13 @@ esp_err_t st25r_ntag_capture(st25r_handle_t h, uint8_t *image, uint16_t image_le
         h->ntag.mem[15] = 0x0F;
         h->ntag.compat_page = 0;
     }
-    if (h->ntag.dirty) {
+    if (!changed || h->ntag.dirty) {
         memcpy(image + NTAG_USER_OFFSET, h->ntag.mem + NTAG_USER_OFFSET,
                user_end - NTAG_USER_OFFSET);
-        h->ntag.dirty = false;
-        *changed = true;
+        if (changed) {
+            h->ntag.dirty = false;
+            *changed = true;
+        }
     }
     st25r_unlock(h);
     return ESP_OK;

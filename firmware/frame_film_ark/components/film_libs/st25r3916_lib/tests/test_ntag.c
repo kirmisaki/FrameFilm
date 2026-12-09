@@ -160,6 +160,13 @@ static void test_variant(st25r_ntag_type_t type, uint8_t last_user, size_t data_
         assert(st25r_ntag_read_data_area(&h, data, sizeof(data), &len) == ESP_OK);
         assert(len == data_size && !h.ntag.dirty && !h.ntag.writable);
     }
+    if (mode == 1) {
+        assert(st25r_ntag_capture(&h, image, user_end - 1, true, NULL) == ESP_ERR_INVALID_SIZE);
+        assert(st25r_ntag_capture(&h, image, user_end, true, NULL) == ESP_OK);
+        assert(image[15] == 0x55 && image[16] == 0x12);
+        assert(image[user_end - 1] == 0x78 && image[user_end] == 0x55);
+        rf_write(&h, 5, 0x00);
+    }
     assert(st25r_ntag_end(&h) == ESP_OK);
     assert(st25r_ntag_read_data_area(&h, data, sizeof(data), &len) == ESP_ERR_INVALID_STATE);
     assert(len == 0);

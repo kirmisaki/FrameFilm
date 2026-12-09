@@ -344,7 +344,8 @@ esp_err_t st25r_ntag_read_memory(st25r_handle_t h, uint8_t page, uint8_t *data, 
 esp_err_t st25r_ntag_write_memory(st25r_handle_t h, uint8_t page, const uint8_t *data, uint8_t pages);
 
 /** @brief Copy changed RF user pages (as a complete user area) into a page
- *         image, clear the dirty flag, and optionally freeze RF writes. */
+ *         image, clear the dirty flag, and optionally freeze RF writes.
+ *         With changed == NULL, copy all user pages without consuming the dirty flag. */
 esp_err_t st25r_ntag_capture(st25r_handle_t h, uint8_t *image, uint16_t image_len,
                             bool freeze, bool *changed);
 /** @brief Copy the full CC data area of an active emulation, from page 4.
