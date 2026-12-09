@@ -80,7 +80,7 @@ esp_err_t hal_nfc_chip_info(uint8_t *ic_type, uint8_t *rev)
 esp_err_t hal_nfc_reader_begin(void)
 {
     if(m_nfc == NULL) return ESP_ERR_INVALID_STATE;
-    (void)st25r_picc_end(m_nfc);
+    (void)st25r_ntag_end(m_nfc);
     return st25r_reader_begin(m_nfc);
 }
 
@@ -120,6 +120,12 @@ esp_err_t hal_nfc_reader_transceive(const uint8_t *tx, uint16_t tx_len,
 {
     if(m_nfc == NULL) return ESP_ERR_INVALID_STATE;
     return st25r_reader_transceive(m_nfc, tx, tx_len, rx, rx_len, timeout_ms);
+}
+
+esp_err_t hal_nfc_reader_ntag_write_page(uint8_t page, const uint8_t data[4])
+{
+    if(m_nfc == NULL) return ESP_ERR_INVALID_STATE;
+    return st25r_reader_ntag_write_page(m_nfc, page, data);
 }
 
 esp_err_t hal_nfc_reader_halt(void)
@@ -222,41 +228,15 @@ esp_err_t hal_nfc_emu_start(const hal_nfc_card_t *card)
         memset(&cfg, 0, sizeof(cfg));
         cfg.type = ntag_type;
         memcpy(cfg.uid, card->uid, sizeof(cfg.uid));
-        cfg.memory = NULL;
-        cfg.writable = false;
-        cfg.callback = NULL;
+        cfg.initial_image = card->mem;
+        cfg.initial_image_len = card->mem_len;
+        cfg.capture_writes = (card->write_mode == HAL_NFC_WRITE_PERSISTENT);
+        cfg.writable = (card->write_mode == HAL_NFC_WRITE_TEMPORARY) || cfg.capture_writes;
         cfg.task_stack_size = HAL_NFC_PICC_TASK_STACK;
         cfg.task_priority = HAL_NFC_PICC_TASK_PRIO;
         cfg.task_core = HAL_NFC_PICC_TASK_CORE;
 
-        esp_err_t err = st25r_ntag_begin(m_nfc, &cfg);
-        if(err != ESP_OK) return err;
-
-        /* 库的 begin 会重建页 0..3 与配置页；这里只恢复用户页 4..last_user。 */
-        uint8_t last_user;
-        switch(card->kind)
-        {
-        case HAL_NFC_KIND_NTAG213: last_user = 39;  break;
-        case HAL_NFC_KIND_NTAG215: last_user = 129; break;
-        case HAL_NFC_KIND_NTAG216: last_user = 225; break;
-        default: last_user = 0; break;
-        }
-        if(card->mem != NULL && last_user >= 4)
-        {
-            for(uint16_t page = 4; page <= last_user; page = (uint16_t)(page + 4))
-            {
-                uint16_t remain = (uint16_t)(last_user - page + 1);
-                uint8_t chunk = (uint8_t)(remain >= 4 ? 4 : remain);
-                err = st25r_ntag_write_memory(m_nfc, (uint8_t)page,
-                                              card->mem + page * 4, chunk);
-                if(err != ESP_OK)
-                {
-                    (void)st25r_picc_end(m_nfc);
-                    return err;
-                }
-            }
-        }
-        return ESP_OK;
+        return st25r_ntag_begin(m_nfc, &cfg);
     }
 
     /* M1（UID 卡）：芯片做防冲突/SAK，软件只回认证第一帧 Nt。
@@ -296,15 +276,31 @@ bool hal_nfc_emu_running(void)
     return (m_nfc != NULL) && st25r_picc_is_running(m_nfc);
 }
 
-bool hal_nfc_irq_active(void)
+esp_err_t hal_nfc_ntag_capture(uint8_t *image, uint16_t image_len, bool freeze, bool *changed)
 {
-    return gpio_get_level(HAL_NFC_PIN_IRQ) != 0;
+    if(m_nfc == NULL) return ESP_ERR_INVALID_STATE;
+    return st25r_ntag_capture(m_nfc, image, image_len, freeze, changed);
+}
+
+esp_err_t hal_nfc_ntag_read_data_area(uint8_t *out, size_t capacity, size_t *length)
+{
+    return st25r_ntag_read_data_area(m_nfc, out, capacity, length);
+}
+
+bool hal_nfc_wakeup_pending(void)
+{
+    return st25r_picc_wakeup_pending(m_nfc);
 }
 
 esp_err_t hal_nfc_sleep_arm(void)
 {
-    if(m_nfc == NULL) return ESP_ERR_INVALID_STATE;
+    if(!hal_nfc_emu_running()) return ESP_ERR_INVALID_STATE;
+    if(m_sleep_armed) return ESP_OK;
     esp_err_t err = st25r_wakeup_enable(m_nfc, ST25R_WAKE_DEEP_SLEEP);
+    if(err != ESP_OK) return err;
+
+    err = st25r_picc_hold_for_sleep(m_nfc);
+    if(err != ESP_OK) (void)st25r_wakeup_disable(m_nfc, ST25R_WAKE_DEEP_SLEEP);
     m_sleep_armed = (err == ESP_OK);
     return err;
 }
@@ -314,6 +310,7 @@ void hal_nfc_sleep_disarm(void)
     if(m_nfc != NULL && m_sleep_armed)
     {
         (void)st25r_wakeup_disable(m_nfc, ST25R_WAKE_DEEP_SLEEP);
+        st25r_picc_resume_from_sleep_hold(m_nfc);
     }
     m_sleep_armed = false;
 }

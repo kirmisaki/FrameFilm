@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>ForFilm</title>
-    <link id="style-sheet" rel="stylesheet" href="css/style.css?v=dev-panel-1">
+    <link id="style-sheet" rel="stylesheet" href="css/style.css?v=ntag-ndef-1">
     <link rel="stylesheet" href="css/keyboard.css">
     <!-- ARK 通行证版皮肤：默认不生效，连上 FRAMEFILMARK 后由 js/ark-theme.js 激活 -->
     <link id="ark-theme-sheet" rel="stylesheet" href="css/ark-theme.css?v=theme-coverage-3">
@@ -941,7 +941,16 @@
                     <span class="ic-wrap ic-wrap--lemon"><svg class="ic" viewBox="0 0 24 24"><use href="#i-upload"/></svg></span>
                     创建新卡
                 </div>
-                <div class="wallet-form-row">
+                <div class="field">
+                    <label for="wallet-content-kind">创建方式</label>
+                    <select id="wallet-content-kind">
+                        <option value="text">文本</option>
+                        <option value="uri">HTTP(S) 网址</option>
+                        <option value="file">导入 .ndef</option>
+                        <option value="backup">恢复 Ark 备份</option>
+                    </select>
+                </div>
+                <div class="wallet-form-row" id="wallet-create-identity">
                     <div class="field">
                         <label for="wallet-kind">类型</label>
                         <select id="wallet-kind">
@@ -953,17 +962,33 @@
                     <div class="field">
                         <label for="wallet-uid">UID（14 位十六进制）</label>
                         <input id="wallet-uid" type="text" maxlength="14" placeholder="04A01122334455">
+                        <p class="field-hint">留空会创建新卡。同型号、同 UID 会更新原卡。</p>
                     </div>
                 </div>
-                <div class="field">
+                <div class="field" id="wallet-create-name">
                     <label for="wallet-name">卡片名称</label>
                     <input id="wallet-name" type="text" maxlength="23" placeholder="我的 NTAG 卡">
                 </div>
-                <div class="field">
-                    <label for="wallet-ndef">NDEF 文本</label>
-                    <textarea id="wallet-ndef" rows="2" maxlength="500" placeholder="Hello FrameFilm"></textarea>
+                <div class="field" id="wallet-text-field">
+                    <label for="wallet-ndef">文本</label>
+                    <textarea id="wallet-ndef" rows="2" placeholder="Hello FrameFilm"></textarea>
                 </div>
-                <div class="field">
+                <div class="field" id="wallet-uri-field" hidden>
+                    <label for="wallet-uri">HTTP(S) 网址</label>
+                    <input id="wallet-uri" type="url" placeholder="https://example.com">
+                </div>
+                <div class="field" id="wallet-file-field" hidden>
+                    <label for="wallet-ndef-file">NDEF 文件</label>
+                    <input id="wallet-ndef-file" type="file" accept=".ndef,application/octet-stream">
+                    <p class="field-hint">文件应只包含一条二进制 NDEF 消息。卡片名称、UID 和封面在此页设置。</p>
+                </div>
+                <div class="field" id="wallet-backup-field" hidden>
+                    <label for="wallet-backup-file">Ark 备份文件</label>
+                    <input id="wallet-backup-file" type="file" accept=".arkntag,application/json">
+                    <p class="field-hint">恢复后会新增一张卡并生成 UID。封面可在卡片上重新添加。</p>
+                </div>
+                <p class="field-hint" id="wallet-capacity" role="status"></p>
+                <div class="field" id="wallet-create-cover">
                     <label>封面（可选）</label>
                     <div class="wallet-cover-summary">
                         <div class="wallet-cover-thumb" id="wallet-cover-thumb" hidden>
@@ -1595,6 +1620,41 @@
 </div>
 
 <!-- 卡包封面编辑器（新建卡与已有卡共用） -->
+<dialog id="wallet-ndef-edit-dialog" class="wallet-cover-dialog" aria-labelledby="wallet-ndef-edit-title">
+    <div class="wallet-cover-dialog__head">
+        <div>
+            <strong id="wallet-ndef-edit-title">替换存档 NDEF</strong>
+            <p class="field-hint" id="wallet-ndef-edit-target"></p>
+        </div>
+    </div>
+    <p class="field-hint">保存会用新内容替换这张卡的存档 NDEF。</p>
+    <div class="field">
+        <label for="wallet-ndef-edit-format">内容类型</label>
+        <select id="wallet-ndef-edit-format">
+            <option value="text">文本</option>
+            <option value="uri">网页链接</option>
+            <option value="file">导入 .ndef 文件</option>
+        </select>
+    </div>
+    <div class="field" id="wallet-ndef-edit-text-field">
+        <label for="wallet-ndef-edit-text">文本</label>
+        <textarea id="wallet-ndef-edit-text" rows="3"></textarea>
+    </div>
+    <div class="field" id="wallet-ndef-edit-uri-field" hidden>
+        <label for="wallet-ndef-edit-uri">HTTP(S) 网址</label>
+        <input id="wallet-ndef-edit-uri" type="url" placeholder="https://example.com">
+    </div>
+    <div class="field" id="wallet-ndef-edit-file-field" hidden>
+        <label for="wallet-ndef-edit-file">二进制 NDEF 文件</label>
+        <input id="wallet-ndef-edit-file" type="file" accept=".ndef,application/octet-stream">
+    </div>
+    <p class="field-hint" id="wallet-ndef-edit-status" role="status"></p>
+    <div class="wallet-cover-dialog__foot">
+        <button type="button" class="secondary-button" id="wallet-ndef-edit-cancel">取消</button>
+        <button type="button" class="primary-button" id="wallet-ndef-edit-save">保存并替换</button>
+    </div>
+</dialog>
+
 <dialog id="wallet-cover-dialog" class="wallet-cover-dialog">
     <div class="wallet-cover-dialog__head">
         <span class="ic-wrap ic-wrap--sky"><svg class="ic" viewBox="0 0 24 24"><use href="#i-image"/></svg></span>
@@ -1694,7 +1754,8 @@
 <script src="js/convert.js?v=e4panel-2"></script>
 <script src="js/frame.js?v=fast-upload-1"></script>
 <script src="js/frame-nav.js"></script>
-<script src="js/nfc-wallet.js?v=nfc-11"></script>
+<script src="js/ndef.js?v=1"></script>
+<script src="js/nfc-wallet.js?v=nfc-14"></script>
 <script src="js/batch.js?v=fix-1"></script>
 <script src="js/gif-decoder.js"></script>
 <script src="js/animation.js?v=ark-device-list-1"></script>

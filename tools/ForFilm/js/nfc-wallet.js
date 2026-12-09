@@ -11,6 +11,8 @@
     var CH_COVER_BEGIN = 0x67;
     var CH_COVER_DATA = 0x68;
     var CH_COVER_COMMIT = 0x69;
+    var WALLET_EMU_FAIL = 7;
+    var NDEF_CHUNK = 176;
     var CHUNK = 180;
     var COVER_W = 440;
     var COVER_H = 200;
@@ -18,6 +20,15 @@
 
     var m_cards = [];
     var m_current = 0;
+    var m_connectionVersion = 0;
+    var m_writeModesSupported = false;
+    var m_ndefSupported = false;
+    var m_backupSupported = false;
+    var m_ndefEditSupported = false;
+    var m_ndefEdit = null;
+    var m_autoRetryUid = '';
+    var m_backupRetryUid = null;
+    var WRITE_MODES = ['只读', '临时可写', '持久可写'];
 
     function $(id) { return document.getElementById(id); }
 
@@ -69,7 +80,8 @@
     }
 
     function statusText(status) {
-        return ['OK', 'BUSY', 'PARAM', 'NO SD', 'NOT FOUND', 'NO MEM', 'SAVE FAIL', 'EMU FAIL'][status] || ('ERR ' + status);
+        return ['OK', 'BUSY', 'PARAM', 'NO SD', 'NOT FOUND', 'NO MEM', 'SAVE FAIL', 'EMU FAIL',
+            '卡片没有 NDEF 内容', '不支持的卡片布局或无效的 NDEF', '该卡没有活动模拟会话'][status] || ('ERR ' + status);
     }
 
     function connected() {
@@ -81,7 +93,41 @@
         return !!caps && caps.length === 5 && caps[0] === 1 && (caps[4] & 0x80) !== 0;
     }
 
+    function hasWriteModeCapability(caps) {
+        return hasWalletCapability(caps) && (caps[2] & 0x02) !== 0;
+    }
+
+    function hasNdefCapability(caps) {
+        return hasWalletCapability(caps) && (caps[2] & 0x04) !== 0;
+    }
+
+    function hasBackupCapability(caps) {
+        return hasNdefCapability(caps) && hasWriteModeCapability(caps) && (caps[2] & 0x08) !== 0;
+    }
+
+    function hasNdefEditCapability(caps) {
+        return hasNdefCapability(caps) && (caps[2] & 0x10) !== 0;
+    }
+
     function setCapabilities(caps) {
+        m_backupSupported = hasBackupCapability(caps);
+        m_ndefEditSupported = hasNdefEditCapability(caps);
+        if (!m_ndefEditSupported) closeNdefEdit();
+        if (!caps) {
+            m_connectionVersion++;
+            clearAutoRetryUid();
+            m_backupRetryUid = null;
+            m_cards = [];
+            m_current = 0;
+            m_writeModesSupported = false;
+            m_ndefSupported = false;
+            var list = $('wallet-list');
+            if (list) list.innerHTML = '';
+            var toast = $('wallet-toast');
+            if (toast) toast.classList.remove('is-show');
+            setConnection('连接 Ark 后读取设备卡包。');
+        }
+        syncCreateContent();
         var nav = document.querySelector('.nav-item[data-page="wallet-page"]');
         if (!nav) return;
         nav.hidden = !connected() || !hasWalletCapability(caps);
@@ -117,7 +163,7 @@
         if (!window.ArkDevice) return Promise.reject(new Error('ArkDevice 未加载'));
         return window.ArkDevice.run(label, async function (ctx) {
             var caps = await ctx.request(0x59, new Uint8Array(), 2500).catch(function () { return null; });
-            if (hasWalletCapability(caps)) return fn(ctx);
+            if (hasWalletCapability(caps)) return fn(ctx, caps);
             throw new Error('此固件未确认支持 NFC 卡包（需 N16R8）');
         });
     }
@@ -125,17 +171,21 @@
     async function walletCtrl(ctx, payload) {
         var rsp = await ctx.request(CH_WALLET_CTRL, new Uint8Array(payload), 10000);
         if (!rsp || rsp.length < 1) throw new Error('卡包无响应');
-        if (rsp[0] !== 0) throw new Error('卡包错误：' + statusText(rsp[0]));
+        if (rsp[0] !== 0) {
+            var error = new Error('卡包错误：' + statusText(rsp[0]));
+            if (rsp.length === 1) error.walletStatus = rsp[0];
+            throw error;
+        }
         return rsp;
     }
 
     /* 解析一页 LIST 回复并追加到 out；返回本页卡片数。
        固件一帧最多 192 字节，卡片多/名字长时会分页，靠 start 参数翻页。 */
     function parsePage(rsp, out) {
-        var n = rsp[4] || 0;
+        var n = rsp[4];
         var pos = 5;
         for (var i = 0; i < n; i++) {
-            if (pos + 15 > rsp.length) break;
+            if (pos + 15 > rsp.length) throw new Error('卡包列表记录不完整');
             var id = rsp[pos++];
             var kind = rsp[pos++];
             var uidLen = rsp[pos++];
@@ -144,14 +194,48 @@
             var uid = rsp.slice(pos, pos + 7); pos += 7;
             var flags = rsp[pos++];
             var nameLen = rsp[pos++];
-            if (pos + nameLen > rsp.length) nameLen = rsp.length - pos;
+            if (pos + nameLen > rsp.length) throw new Error('卡包列表名称不完整');
             /* 固件里 name 是 UTF-8 字节（改名时同样按 UTF-8 下发），
                逐字节 fromCharCode 会把中文拆成乱码，必须整体解码。 */
             var name = new TextDecoder('utf-8').decode(new Uint8Array(rsp.slice(pos, pos + nameLen)));
             pos += nameLen;
             out.push({ id: id, kind: kind, uidLen: uidLen, sak: sak, atqa: atqa, uid: uid, flags: flags, name: name });
         }
+        if (pos !== rsp.length) throw new Error('卡包列表长度不符');
         return n;
+    }
+
+    function isNtag(card) {
+        return card.kind >= 1 && card.kind <= 3;
+    }
+
+    function canSetWriteMode(card) {
+        return m_writeModesSupported && isNtag(card);
+    }
+
+    function exportButtons(card, current) {
+        if (!m_ndefSupported || !isNtag(card)) return '';
+        return '<div class="wallet-row-actions wallet-row-export">' +
+            '<button type="button" class="secondary-button" data-wallet-export="' + card.id +
+            '" data-source="0">导出存档 .ndef</button>' +
+            (current ? '<button type="button" class="secondary-button" data-wallet-export="' + card.id +
+                '" data-source="1">导出当前会话 .ndef</button>' : '') +
+            (m_backupSupported ? '<button type="button" class="secondary-button" data-wallet-backup="' + card.id +
+                '">备份卡片</button>' : '') +
+            (m_ndefEditSupported ? '<button type="button" class="secondary-button" data-wallet-edit-ndef="' + card.id +
+                '">编辑存档 NDEF</button>' : '') + '</div>';
+    }
+
+    function writeModeOptions(card) {
+        if (!canSetWriteMode(card)) return '';
+        var current = (card.flags >> 1) & 0x03;
+        var options = current === 3 ? '<option value="3" selected disabled hidden>未知模式</option>' : '';
+        for (var mode = 0; mode < WRITE_MODES.length; mode++) {
+            options += '<option value="' + mode + '"' + (mode === current ? ' selected' : '') + '>' + WRITE_MODES[mode] + '</option>';
+        }
+        return '<label class="wallet-row__write-mode">写入模式' +
+            '<select aria-label="' + esc((card.name || kindName(card.kind)) + ' 写入模式') +
+            '" data-wallet-write-mode="' + card.id + '">' + options + '</select></label>';
     }
 
     function renderList() {
@@ -170,43 +254,239 @@
                 '<div class="wallet-row__name">' + esc(c.name || 'CARD') +
                 (cur ? '<span class="wallet-row__badge">当前</span>' : '') + '</div>' +
                 '<div class="wallet-row__meta">' + esc(kindName(c.kind)) + ' · ' + uidText(c.uid, c.uidLen) + '</div>' +
+                writeModeOptions(c) +
                 '</div>' +
                 '<div class="wallet-row-actions">' +
                 '<button type="button" class="secondary-button' + (cur ? ' is-current' : '') + '" data-wallet-select="' + c.id + '">选中</button>' +
                 '<button type="button" class="secondary-button" data-wallet-rename="' + c.id + '">改名</button>' +
                 '<button type="button" class="secondary-button" data-wallet-delete="' + c.id + '">删除</button>' +
                 '<button type="button" class="secondary-button" data-wallet-cover="' + c.id + '">封面</button>' +
-                '</div></div>';
+                '</div>' +
+                exportButtons(c, cur) +
+                '</div>';
         }
         html += '</div>';
+        if (m_cards.some(canSetWriteMode)) {
+            html += '<p class="field-hint">写入模式只作用于 NTAG 用户数据区。临时写入在本次模拟期间可读回，' +
+                '切换卡片或模式、关闭 NFC、休眠后恢复原数据。持久写入保存到 SD 卡，重启后可读回。' +
+                '新卡默认为只读，模式按卡保存。</p>';
+        }
+        if (m_ndefSupported && m_cards.some(isNtag)) {
+            html += '<p class="field-hint">存档导出卡库中的 NDEF；当前会话导出正在模拟的内容，可包含临时写入。</p>';
+        }
         list.innerHTML = html;
+    }
+
+    async function readWalletList(ctx, caps, version) {
+        var cards = [];
+        var current = 0;
+        do {
+            if (version !== m_connectionVersion) return;
+            var start = cards.length;
+            var rsp = await walletCtrl(ctx, [0x00, start]);
+            if (rsp.length < 5 || rsp[3] !== start) throw new Error('卡包列表响应无效');
+            var total = rsp[1];
+            current = rsp[2];
+            var count = parsePage(rsp, cards);
+            if (cards.length > total || (count === 0 && start < total)) {
+                throw new Error('卡包列表页数不符');
+            }
+        } while (cards.length < total);
+
+        if (version !== m_connectionVersion) return;
+        m_cards = cards;
+        m_current = current;
+        m_writeModesSupported = hasWriteModeCapability(caps);
+        m_ndefSupported = hasNdefCapability(caps);
+        m_backupSupported = hasBackupCapability(caps);
+        m_ndefEditSupported = hasNdefEditCapability(caps);
+        syncCreateContent();
+        renderList();
     }
 
     async function refresh() {
         if (!connected()) { setConnection('请先连接 Ark（n16r8）。'); return; }
+        var version = m_connectionVersion;
         setConnection('正在读取卡包…');
         try {
-            await run('刷新 NFC 卡包', async function (ctx) {
-                var all = [];
-                var current = 0;
-                var total = 0;
-                var start = 0;
-                for (var guard = 0; guard < 256; guard++) {
-                    var rsp = await walletCtrl(ctx, [0x00, start]);
-                    total = rsp[1] || 0;
-                    current = rsp[2] || 0;
-                    var cnt = parsePage(rsp, all);
-                    if (!cnt) break;               // 没有更多卡
-                    start += cnt;
-                    if (start >= total) break;
-                }
-                m_cards = all;
-                m_current = current;
-                renderList();
+            await run('刷新 NFC 卡包', function (ctx, caps) {
+                return readWalletList(ctx, caps, version);
             });
-            setConnection('卡包已刷新 · ' + m_cards.length + ' 张卡');
+            if (version === m_connectionVersion) setConnection('卡包已刷新 · ' + m_cards.length + ' 张卡');
         } catch (e) {
-            setConnection('刷新失败：' + e.message);
+            if (version === m_connectionVersion) setConnection('刷新失败：' + e.message);
+        }
+    }
+
+    async function reconcileWriteMode(ctx, caps, version, card, mode, error) {
+        if (version !== m_connectionVersion) return;
+        var message = error.walletStatus === WALLET_EMU_FAIL ? 'NFC 模拟启动失败' : error.message;
+        try {
+            await readWalletList(ctx, caps, version);
+        } catch (e) {
+            if (version !== m_connectionVersion) return;
+            card.flags |= 0x06;
+            renderList();
+            walletToast(message + '，未能读回写入模式，请刷新卡包确认', true);
+            return;
+        }
+        if (version !== m_connectionVersion) return;
+
+        var actual = m_cards.find(function (item) { return item.id === card.id; });
+        if (!actual) {
+            walletToast(message + '，设备卡包中已找不到这张卡', true);
+            return;
+        }
+        var actualMode = (actual.flags >> 1) & 0x03;
+        if (actualMode === mode) {
+            if (error.walletStatus === WALLET_EMU_FAIL) {
+                walletToast('写入模式已保存为' + WRITE_MODES[actualMode] + '，NFC 模拟启动失败', true);
+            } else {
+                walletToast('已从设备确认写入模式为' + WRITE_MODES[actualMode]);
+            }
+            return;
+        }
+        walletToast(message + '，设备当前模式为' + (WRITE_MODES[actualMode] || '未知'), true);
+    }
+
+    async function readNdef(ctx, card, source, version) {
+        var bytes;
+        var checksum;
+        var offset = 0;
+        do {
+            if (version !== m_connectionVersion) return null;
+            var rsp;
+            try {
+                rsp = await walletCtrl(ctx, [0x08, card.id, source, offset >> 8, offset & 0xFF]);
+            } catch (e) {
+                if (offset > 0) throw new Error('NDEF 分片读取中断，请重试导出（' + e.message + '）');
+                throw e;
+            }
+            if (version !== m_connectionVersion) return null;
+            if (rsp.length < 12 || rsp.length > 11 + NDEF_CHUNK ||
+                rsp[1] !== card.id || rsp[2] !== source || get16(rsp, 3) !== offset) {
+                throw new Error('NDEF 分片响应无效，请重试导出');
+            }
+            var total = get16(rsp, 5);
+            var crc = new DataView(rsp.buffer, rsp.byteOffset, rsp.byteLength).getUint32(7);
+            if (!bytes) {
+                if (!total || window.WalletNdef.layout(card.kind, total).overflow) {
+                    throw new Error('设备报告的 NDEF 长度无效');
+                }
+                bytes = new Uint8Array(total);
+                checksum = crc;
+            }
+            if (bytes.length !== total || checksum !== crc) {
+                throw new Error('导出期间 NDEF 内容发生变化，请重新导出');
+            }
+            var chunk = rsp.subarray(11);
+            if (offset + chunk.length > total) throw new Error('NDEF 分片超过消息长度，请重试导出');
+            bytes.set(chunk, offset);
+            offset += chunk.length;
+        } while (offset < bytes.length);
+
+        if (crc32(bytes) !== checksum) throw new Error('NDEF 内容校验失败，请重试导出');
+        if (!window.WalletNdef.validMessage(bytes)) throw new Error('设备返回的 NDEF 消息无效');
+        return bytes;
+    }
+
+    async function exportNdef(id, source) {
+        var card = m_cards.find(function (item) { return item.id === id; });
+        if (!card || !isNtag(card) || !m_ndefSupported ||
+            (source !== 0 && (source !== 1 || m_cards[m_current] !== card))) return;
+        var version = m_connectionVersion;
+        try {
+            var bytes = await run('导出 NDEF', function (ctx, caps) {
+                if (!hasNdefCapability(caps)) throw new Error('此固件不支持导出 NDEF');
+                return readNdef(ctx, card, source, version);
+            });
+            if (!bytes || version !== m_connectionVersion) return;
+            downloadCardFile(card, bytes, (source === 1 ? '-session' : '') + '.ndef', 'application/octet-stream');
+            walletToast('NDEF 已导出');
+        } catch (e) {
+            if (version === m_connectionVersion) walletToast('导出 NDEF 失败：' + e.message, true);
+        }
+    }
+
+    function downloadCardFile(card, data, suffix, mime) {
+        var url = URL.createObjectURL(new Blob([data], { type: mime }));
+        var link = document.createElement('a');
+        var name = (card.name || kindName(card.kind)).replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_').trim();
+        link.href = url;
+        link.download = (name || kindName(card.kind)) + '-' + card.id + suffix;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+    }
+
+    async function exportBackup(id) {
+        var card = m_cards.find(function (item) { return item.id === id; });
+        if (!card || !isNtag(card) || !m_backupSupported) return;
+        var version = m_connectionVersion;
+        try {
+            await run('备份 NTAG', async function (ctx, caps) {
+                if (!hasBackupCapability(caps)) throw new Error('此固件不支持 Ark 备份');
+                var before = await walletCtrl(ctx, [0x03, id]);
+                if (version !== m_connectionVersion) return;
+                var nameLen = before[15];
+                if (before[1] !== card.id || before[2] !== card.kind || before[3] !== 7 ||
+                    !sameBytes(card.uid, before.subarray(7, 14)) || nameLen > 23 ||
+                    before.length !== 20 + nameLen) {
+                    throw new Error('卡片资料已变化，请刷新卡包');
+                }
+                var message = await readNdef(ctx, card, 0, version);
+                if (!message || version !== m_connectionVersion) return;
+                var after = await walletCtrl(ctx, [0x03, id]);
+                if (version !== m_connectionVersion) return;
+                if (!sameBytes(before, after)) throw new Error('备份期间卡片资料已变化，请重试');
+                var name = new TextDecoder('utf-8', { fatal: true }).decode(before.subarray(16, 16 + nameLen));
+                name = name || kindName(card.kind);
+                var file = window.WalletNdef.encodeBackup(name, card.kind, (before[14] >> 1) & 3, message);
+                downloadCardFile({ name: name, kind: card.kind, id: id }, file, '.arkntag', 'application/json');
+                walletToast('Ark 备份已导出');
+            });
+        } catch (e) {
+            if (version === m_connectionVersion) walletToast('备份失败：' + e.message, true);
+        }
+    }
+
+    async function setWriteMode(select) {
+        var id = Number(select.dataset.walletWriteMode);
+        var card = m_cards.find(function (item) { return item.id === id; });
+        if (!card || !canSetWriteMode(card)) return;
+
+        var mode = Number(select.value);
+        var previous = (card.flags >> 1) & 0x03;
+        select.value = String(previous);
+        if (!Number.isInteger(mode) || mode < 0 || mode >= WRITE_MODES.length || mode === previous) return;
+
+        var version = m_connectionVersion;
+        select.disabled = true;
+        try {
+            var acknowledged = await run('设置 NTAG 写入模式', async function (ctx, caps) {
+                if (!hasWriteModeCapability(caps)) throw new Error('此固件不支持设置 NTAG 写入模式');
+                if (version !== m_connectionVersion) return;
+                try {
+                    var rsp = await walletCtrl(ctx, [0x07, id, mode]);
+                    if (rsp.length !== 3 || rsp[1] !== id || rsp[2] !== mode) {
+                        throw new Error('设备确认的卡片或写入模式与请求不一致');
+                    }
+                    return true;
+                } catch (e) {
+                    if (e.walletStatus >= 1 && e.walletStatus < WALLET_EMU_FAIL) throw e;
+                    await reconcileWriteMode(ctx, caps, version, card, mode, e);
+                    return false;
+                }
+            });
+            if (!acknowledged || version !== m_connectionVersion) return;
+            card.flags = (card.flags & ~0x06) | (mode << 1);
+            select.value = String(mode);
+            walletToast('写入模式已设为' + WRITE_MODES[mode]);
+        } catch (e) {
+            if (version === m_connectionVersion) walletToast('设置写入模式失败：' + e.message, true);
+        } finally {
+            select.disabled = false;
         }
     }
 
@@ -738,79 +1018,407 @@
         if (!rsp || rsp[0] !== 0) throw new Error('封面提交失败：' + statusText(rsp ? rsp[0] : 0xFF));
     }
 
+    var m_ndefFile = null;
+    var m_ndefFileStatus = '请选择 .ndef 文件';
+    var m_backup = null;
+    var m_backupStatus = '请选择 .arkntag 文件';
+
+    function createMessage() {
+        var format = $('wallet-content-kind').value;
+        if (format === 'text') return window.WalletNdef.textMessage($('wallet-ndef').value);
+        if (format === 'uri') return window.WalletNdef.uriMessage($('wallet-uri').value);
+        if (!m_ndefFile) throw new Error(m_ndefFileStatus);
+        return m_ndefFile;
+    }
+
+    function syncCreateContent() {
+        var control = $('wallet-content-kind');
+        var hint = $('wallet-capacity');
+        if (!control || !hint) return;
+        var restoring = control.value === 'backup';
+        ['text', 'uri', 'file', 'backup'].forEach(function (format) {
+            var field = $('wallet-' + format + '-field');
+            if (field) field.hidden = format !== control.value;
+        });
+        ['identity', 'name', 'cover'].forEach(function (field) {
+            var wrapper = $('wallet-create-' + field);
+            if (wrapper) wrapper.hidden = restoring;
+        });
+        $('wallet-create').textContent = restoring ? '恢复为新卡' : '创建 NTAG 卡';
+        if (restoring) {
+            hint.textContent = !m_backupSupported ? '此设备需升级固件后才能恢复 Ark 备份。' :
+                m_backup ? [m_backup.name, kindName(m_backup.kind), WRITE_MODES[m_backup.mode],
+                    'NDEF ' + m_backup.message.length + ' 字节'].join(' · ') : m_backupStatus;
+            return;
+        }
+        try {
+            var message = createMessage();
+            var space = window.WalletNdef.layout(Number($('wallet-kind').value), message.length);
+            hint.textContent = ndefCapacityText(message, space);
+        } catch (e) {
+            hint.textContent = e.message;
+        }
+    }
+
+    function ndefCapacityText(message, space) {
+        return 'NDEF ' + message.length + ' 字节，用户区需 ' + space.required + ' / ' + space.capacity + ' 字节' +
+            (space.overflow ? '，超出 ' + space.overflow + ' 字节' : '，剩余 ' + (space.capacity - space.required) + ' 字节');
+    }
+
+    async function readNdefFile(file) {
+        if (file.size > window.WalletNdef.maxMessageBytes) {
+            throw new Error('NDEF 文件超过 NTAG216 最大容量 ' + (file.size - window.WalletNdef.maxMessageBytes) + ' 字节');
+        }
+        var bytes = new Uint8Array(await file.arrayBuffer());
+        if (!window.WalletNdef.validMessage(bytes)) throw new Error('文件不是完整的二进制 NDEF 消息');
+        return bytes;
+    }
+
+    async function readCreateFile(input) {
+        var file = input.files[0];
+        m_ndefFile = null;
+        m_ndefFileStatus = file ? '正在读取 .ndef 文件…' : '请选择 .ndef 文件';
+        syncCreateContent();
+        if (!file) return;
+        try {
+            var bytes = await readNdefFile(file);
+            if (input.files[0] !== file) return;
+            m_ndefFile = bytes;
+        } catch (e) {
+            if (input.files[0] !== file) return;
+            m_ndefFileStatus = e.message;
+        }
+        syncCreateContent();
+    }
+
+    function closeNdefEdit() {
+        m_ndefEdit = null;
+        var dialog = $('wallet-ndef-edit-dialog');
+        if (dialog && dialog.open) dialog.close();
+    }
+
+    function openNdefEdit(id) {
+        var card = m_cards.find(function (item) { return item.id === id; });
+        if (!connected() || !m_ndefEditSupported || !card || !isNtag(card) || card.uidLen !== 7 || m_ndefEdit) return;
+        m_ndefEdit = { card: card, file: null, fileStatus: '请选择 .ndef 文件', saving: false };
+        $('wallet-ndef-edit-target').textContent = (card.name ? card.name + ' · ' : '') +
+            kindName(card.kind) + ' · ' + uidText(card.uid, card.uidLen);
+        $('wallet-ndef-edit-format').value = 'text';
+        ['text', 'uri', 'file'].forEach(function (format) { $('wallet-ndef-edit-' + format).value = ''; });
+        syncNdefEdit();
+        $('wallet-ndef-edit-dialog').showModal();
+    }
+
+    function ndefEditMessage(edit) {
+        var format = $('wallet-ndef-edit-format').value;
+        if (format === 'text') {
+            var text = $('wallet-ndef-edit-text').value;
+            if (!text.length) throw new Error('请输入替换后的文本');
+            return window.WalletNdef.textMessage(text);
+        }
+        if (format === 'uri') return window.WalletNdef.uriMessage($('wallet-ndef-edit-uri').value);
+        if (!edit.file) throw new Error(edit.fileStatus);
+        return edit.file;
+    }
+
+    function syncNdefEdit(error) {
+        var edit = m_ndefEdit;
+        if (!edit) return;
+        var format = $('wallet-ndef-edit-format');
+        ['text', 'uri', 'file'].forEach(function (field) {
+            $('wallet-ndef-edit-' + field + '-field').hidden = format.value !== field;
+            $('wallet-ndef-edit-' + field).disabled = edit.saving;
+        });
+        format.disabled = edit.saving;
+        $('wallet-ndef-edit-cancel').disabled = edit.saving;
+        var save = $('wallet-ndef-edit-save');
+        var status = $('wallet-ndef-edit-status');
+        status.classList.toggle('is-error', !!error);
+        save.disabled = true;
+        if (edit.saving) {
+            status.textContent = '正在保存存档 NDEF…';
+            return;
+        }
+        try {
+            var message = ndefEditMessage(edit);
+            var space = window.WalletNdef.layout(edit.card.kind, message.length);
+            status.textContent = error || '按型号估算：' + ndefCapacityText(message, space);
+            save.disabled = !!space.overflow;
+        } catch (e) {
+            status.textContent = e.message;
+        }
+    }
+
+    async function readNdefEditFile(input) {
+        var edit = m_ndefEdit;
+        if (!edit) return;
+        var file = input.files[0];
+        edit.file = null;
+        edit.fileStatus = file ? '正在读取 .ndef 文件…' : '请选择 .ndef 文件';
+        syncNdefEdit();
+        if (!file) return;
+        try {
+            var bytes = await readNdefFile(file);
+            if (edit !== m_ndefEdit || input.files[0] !== file) return;
+            edit.file = bytes;
+        } catch (e) {
+            if (edit !== m_ndefEdit || input.files[0] !== file) return;
+            edit.fileStatus = e.message;
+        }
+        syncNdefEdit();
+    }
+
+    async function readBackupFile(input) {
+        var file = input.files[0];
+        m_backup = null;
+        m_backupRetryUid = null;
+        m_backupStatus = file ? '正在读取 Ark 备份…' : '请选择 .arkntag 文件';
+        syncCreateContent();
+        if (!file) return;
+        try {
+            if (file.size > window.WalletNdef.maxBackupBytes) throw new Error('Ark 备份文件超过 4 KiB');
+            var bytes = new Uint8Array(await file.arrayBuffer());
+            if (input.files[0] !== file) return;
+            m_backup = window.WalletNdef.decodeBackup(bytes);
+        } catch (e) {
+            if (input.files[0] !== file) return;
+            m_backupStatus = e.message;
+        }
+        syncCreateContent();
+    }
+
+    function sameBytes(left, right) {
+        return left.length === right.length && left.every(function (byte, index) { return byte === right[index]; });
+    }
+
+    function uidExists(uid) {
+        return m_cards.some(function (card) {
+            return card.uidLen === uid.length && sameBytes(uid, card.uid);
+        });
+    }
+
+    function clearAutoRetryUid() {
+        var input = $('wallet-uid');
+        if (m_autoRetryUid && input && input.value === m_autoRetryUid) input.value = '';
+        m_autoRetryUid = '';
+    }
+
+    async function uploadCardData(ctx, begin, data, version) {
+        var rsp = await ctx.request(CH_CARD_BEGIN, begin, 10000);
+        if (!rsp || rsp[0] !== 0) {
+            var status = rsp ? rsp[0] : 0xFF;
+            var error = new Error('开始失败：' + statusText(status));
+            error.walletStatus = status;
+            throw error;
+        }
+        for (var off = 0; off < data.length; off += CHUNK) {
+            if (version !== m_connectionVersion) return;
+            var part = data.subarray(off, off + CHUNK);
+            var frame = new Uint8Array(2 + part.length);
+            frame.set(be16(off), 0);
+            frame.set(part, 2);
+            rsp = await ctx.request(CH_CARD_DATA, frame, 10000);
+            if (!rsp || rsp[0] !== 0) throw new Error('数据失败：' + statusText(rsp ? rsp[0] : 0xFF));
+            if (rsp.length !== 3 || get16(rsp, 1) !== off + part.length) {
+                throw new Error('设备确认的数据长度与本次上传不符，请重试');
+            }
+        }
+    }
+
+    function validCardCommit(rsp, uid) {
+        return rsp.length === 5 + uid.length && !!rsp[1] && rsp[3] < rsp[2] &&
+            rsp[4] === uid.length && sameBytes(uid, rsp.subarray(5));
+    }
+
+    async function saveNdefEdit() {
+        var edit = m_ndefEdit;
+        if (!edit || edit.saving || !connected()) return;
+        var version = m_connectionVersion;
+        var card = edit.card;
+        var simulationFailed = false;
+        edit.saving = true;
+        syncNdefEdit();
+        try {
+            var message = ndefEditMessage(edit);
+            var space = window.WalletNdef.layout(card.kind, message.length);
+            if (space.overflow) throw new Error('NDEF 内容超过卡片容量 ' + space.overflow + ' 字节');
+            await run('替换存档 NDEF', async function (ctx, caps) {
+                if (edit !== m_ndefEdit || version !== m_connectionVersion) return;
+                if (!hasNdefEditCapability(caps)) throw new Error('此固件不支持编辑存档 NDEF');
+                var begin = new Uint8Array([card.kind, 5, card.id, ...card.uid,
+                    ...be16(message.length), ...be32(crc32(message))]);
+                await uploadCardData(ctx, begin, message, version);
+                if (edit !== m_ndefEdit || version !== m_connectionVersion) return;
+                var rsp = await ctx.request(CH_CARD_COMMIT, new Uint8Array(), 10000);
+                if (rsp && rsp.length === 1 && rsp[0] === WALLET_EMU_FAIL) {
+                    simulationFailed = true;
+                    return;
+                }
+                if (!rsp || rsp[0] !== 0) {
+                    var status = rsp ? rsp[0] : 0xFF;
+                    var error = new Error('提交失败：' + statusText(status));
+                    error.walletStatus = status;
+                    throw error;
+                }
+                if (!validCardCommit(rsp, card.uid) || rsp[1] !== card.id) {
+                    throw new Error('无法确认替换结果，请核对存档内容后重试');
+                }
+            });
+            if (edit !== m_ndefEdit || version !== m_connectionVersion) return;
+            closeNdefEdit();
+            walletToast(simulationFailed ? '存档 NDEF 已保存，NFC 模拟重启失败' : '存档 NDEF 已替换', simulationFailed);
+        } catch (e) {
+            if (edit !== m_ndefEdit || version !== m_connectionVersion) return;
+            edit.saving = false;
+            var reason = {
+                4: '找不到匹配的卡片，请刷新卡包后重新选择',
+                9: '卡片的数据布局或提交的 NDEF 无法编辑',
+                11: '新 NDEF 超过卡片实际可用空间'
+            }[e.walletStatus];
+            syncNdefEdit(reason || e.message);
+        }
+    }
+
     async function createCard() {
         if (!connected()) { setConnection('请先连接 Ark（n16r8）。'); return; }
-        var kind = parseInt($('wallet-kind').value, 10);
+        var version = m_connectionVersion;
+        var restoring = $('wallet-content-kind').value === 'backup';
+        var backup = restoring ? m_backup : null;
+        var kind = backup ? backup.kind : Number($('wallet-kind').value);
+        var cover = restoring ? null : m_coverPayload;
+        var cardId = 0;
+        var commitAttempted = false;
+        var uidInput = $('wallet-uid');
+        var uidField = restoring ? '' : uidInput.value.trim();
         var uid;
         try {
-            var uidField = $('wallet-uid').value.trim();
-            uid = uidField ? hexToBytes(uidField, 7) : randomUid();
-        } catch (e) { setConnection(e.message); return; }
-        var text = $('wallet-ndef').value || '';
-        var textBytes = new TextEncoder().encode(text);
-        if (textBytes.length > 500) { setConnection('NDEF 文本最多 500 字节'); return; }
-        var name = ($('wallet-name').value || '').trim() || kindName(kind);
-        var nameBytes = new TextEncoder().encode(name);
-        if (nameBytes.length > 23) { setConnection('名称最多 23 字节'); return; }
-
-        var crc = crc32(textBytes);
-        var begin = [];
-        begin.push(kind, 1, 7, 0x00, 0x44, 0x00);
-        for (var i = 0; i < 7; i++) begin.push(uid[i]);
-        begin.push(nameBytes.length);
-        for (var j = 0; j < nameBytes.length; j++) begin.push(nameBytes[j]);
-        var total = textBytes.length;
-        begin.push((total >> 8) & 0xFF, total & 0xFF);
-        begin.push((crc >>> 24) & 0xFF, (crc >>> 16) & 0xFF, (crc >>> 8) & 0xFF, crc & 0xFF);
-
-        var cover = m_coverPayload;
-
-        setConnection('正在创建 ' + kindName(kind) + '…');
-        try {
-            var cardId = await run('创建 NTAG 卡', async function (ctx) {
-                var rsp = await ctx.request(CH_CARD_BEGIN, new Uint8Array(begin), 10000);
-                if (!rsp || rsp[0] !== 0) throw new Error('开始失败：' + statusText(rsp ? rsp[0] : 0xFF));
-                for (var off = 0; off < textBytes.length; off += CHUNK) {
-                    var part = textBytes.slice(off, Math.min(off + CHUNK, textBytes.length));
-                    var frame = new Uint8Array(2 + part.length);
-                    frame.set(be16(off), 0);
-                    frame.set(part, 2);
-                    rsp = await ctx.request(CH_CARD_DATA, frame, 10000);
-                    if (!rsp || rsp[0] !== 0) throw new Error('数据失败：' + statusText(rsp ? rsp[0] : 0xFF));
-                }
-                rsp = await ctx.request(CH_CARD_COMMIT, new Uint8Array(), 10000);
-                if (!rsp || rsp[0] !== 0) throw new Error('提交失败：' + statusText(rsp ? rsp[0] : 0xFF));
-                return rsp[1];
-            });
-            if (cover) {
-                setConnection('卡片已创建，正在上传封面…');
-                await run('上传封面', async function (ctx) {
-                    await uploadCover(ctx, cardId, cover, function (pct) {
-                        setConnection('正在上传封面… ' + pct + '%');
-                    });
-                });
+            if (restoring && !m_backupSupported) throw new Error('此设备需升级固件后才能恢复 Ark 备份');
+            if (restoring && !backup) throw new Error(m_backupStatus);
+            var retryUid = restoring ? m_backupRetryUid : null;
+            uid = retryUid || (uidField ? hexToBytes(uidField, 7) : randomUid());
+            if (!uidField && !retryUid) {
+                for (var attempt = 0; attempt < 16 && uidExists(uid); attempt++) uid = randomUid();
+                if (uidExists(uid)) throw new Error('无法生成未使用的 UID，请重试或手动填写');
             }
-            coverClear();
-            walletToast('创建成功 · 已选中新卡');
+            var message = backup ? backup.message : createMessage();
+            var space = window.WalletNdef.layout(kind, message.length);
+            if (space.overflow) throw new Error('NDEF 内容超过卡片容量 ' + space.overflow + ' 字节');
+            var name = backup ? backup.name : ($('wallet-name').value || '').trim() || kindName(kind);
+            var nameBytes = new TextEncoder().encode(name);
+            if (nameBytes.length > 23) throw new Error('名称最多 23 字节');
+
+            var action = restoring ? '恢复' : '创建';
+            setConnection((restoring ? '正在恢复 ' : uidField ? '正在写入 ' : '正在创建 ') + kindName(kind) + '…');
+            await run(action + ' NTAG 卡', async function (ctx, caps) {
+                if (version !== m_connectionVersion) return;
+
+                var ndefSupported = hasNdefCapability(caps);
+                var data = ndefSupported ? message : window.WalletNdef.pageImage(kind, uid, message);
+                var contentMode = ndefSupported ? 3 : 0;
+                if (backup) {
+                    if (!hasBackupCapability(caps)) throw new Error('此设备需升级固件后才能恢复 Ark 备份');
+                    contentMode = 4;
+                    data = new Uint8Array(message.length + 1);
+                    data[0] = backup.mode;
+                    data.set(message, 1);
+                }
+                var begin = new Uint8Array([kind, contentMode, 7, 0, 0x44, 0,
+                    ...uid, nameBytes.length, ...nameBytes, ...be16(data.length), ...be32(crc32(data))]);
+                await uploadCardData(ctx, begin, data, version);
+                if (version !== m_connectionVersion) return;
+                commitAttempted = true;
+                var rsp = await ctx.request(CH_CARD_COMMIT, new Uint8Array(), 10000);
+                if (!rsp || rsp[0] !== 0) throw new Error('提交失败：' + statusText(rsp ? rsp[0] : 0xFF));
+                if (!validCardCommit(rsp, uid)) {
+                    throw new Error('设备提交回执中的卡片编号或 UID 无法确认，请刷新卡包');
+                }
+                if (version !== m_connectionVersion) return;
+                cardId = rsp[1];
+                if (cover) {
+                    setConnection('卡片已创建，正在上传封面…');
+                    await uploadCover(ctx, cardId, cover, function (pct) {
+                        if (version === m_connectionVersion) setConnection('正在上传封面… ' + pct + '%');
+                    });
+                }
+            });
+            if (version !== m_connectionVersion) return;
+            if (backup) {
+                if (m_backup === backup) {
+                    var input = $('wallet-backup-file');
+                    input.value = '';
+                    await readBackupFile(input);
+                }
+                walletToast('备份已恢复 · 已选中新卡');
+            } else {
+                if (uidField && uidField === m_autoRetryUid) clearAutoRetryUid();
+                if (m_coverPayload === cover) coverClear();
+                walletToast(uidField ? '写入成功 · 已选中卡片' : '创建成功 · 已选中新卡');
+            }
             await refresh();
         } catch (e) {
-            setConnection('创建失败：' + e.message);
-            walletToast('创建失败：' + e.message, true);
+            if (version !== m_connectionVersion) return;
+            if (backup && m_backup === backup && commitAttempted) m_backupRetryUid = uid;
+            if (!restoring && !uidField && commitAttempted && !uidInput.value.trim()) {
+                m_autoRetryUid = uidText(uid, uid.length);
+                uidInput.value = m_autoRetryUid;
+            }
+            var error = (restoring ? '恢复失败：' : cardId ? '卡片已创建，封面上传失败：' : '创建失败：') + e.message;
+            if (backup && m_backup === backup && m_backupRetryUid) {
+                error += '。再次点击恢复会重试同一张卡';
+            } else if (!restoring && m_autoRetryUid && uidInput.value === m_autoRetryUid) {
+                error += '。已保留本次 UID，重试时保留该值，清空则创建新卡';
+            }
+            setConnection(error);
+            walletToast(error, true);
+            if (cardId) {
+                await refresh();
+                if (version === m_connectionVersion) setConnection(error);
+            }
         }
     }
 
     function bindButtons() {
         bindCoverEditor();
+        var editDialog = $('wallet-ndef-edit-dialog');
+        if (editDialog) {
+            editDialog.addEventListener('cancel', function (e) {
+                e.preventDefault();
+                if (m_ndefEdit && !m_ndefEdit.saving) closeNdefEdit();
+            });
+            $('wallet-ndef-edit-cancel').addEventListener('click', closeNdefEdit);
+            $('wallet-ndef-edit-save').addEventListener('click', saveNdefEdit);
+            ['format', 'text', 'uri'].forEach(function (field) {
+                $('wallet-ndef-edit-' + field).addEventListener('input', function () { syncNdefEdit(); });
+            });
+            var editFile = $('wallet-ndef-edit-file');
+            editFile.addEventListener('change', function () { return readNdefEditFile(editFile); });
+        }
         var refreshBtn = $('wallet-refresh');
         if (refreshBtn) refreshBtn.addEventListener('click', refresh);
         var createBtn = $('wallet-create');
         if (createBtn) createBtn.addEventListener('click', createCard);
+        var uidInput = $('wallet-uid');
+        if (uidInput) uidInput.addEventListener('input', function () {
+            if (uidInput.value !== m_autoRetryUid) m_autoRetryUid = '';
+        });
+        ['wallet-content-kind', 'wallet-kind', 'wallet-ndef', 'wallet-uri'].forEach(function (id) {
+            var input = $(id);
+            if (input) input.addEventListener('input', syncCreateContent);
+        });
+        var ndefFile = $('wallet-ndef-file');
+        if (ndefFile) ndefFile.addEventListener('change', function () { return readCreateFile(ndefFile); });
+        var backupFile = $('wallet-backup-file');
+        if (backupFile) backupFile.addEventListener('change', function () { return readBackupFile(backupFile); });
+        syncCreateContent();
         var connectBtn = $('wallet-connect');
         if (connectBtn) connectBtn.addEventListener('click', function () {
             var nav = document.querySelector('.nav-item[data-page="bluetooth-page"]');
             if (nav) nav.click();
         });
         var list = $('wallet-list');
+        if (list) list.addEventListener('change', function (e) {
+            if (e.target.matches('select[data-wallet-write-mode]')) setWriteMode(e.target);
+        });
         if (list) list.addEventListener('click', function (e) {
             var b = e.target.closest('button');
             if (!b) return;
@@ -818,6 +1426,9 @@
             else if (b.dataset.walletRename) renameCard(parseInt(b.dataset.walletRename, 10));
             else if (b.dataset.walletDelete) deleteCard(parseInt(b.dataset.walletDelete, 10));
             else if (b.dataset.walletCover) editCardCover(parseInt(b.dataset.walletCover, 10));
+            else if (b.dataset.walletExport) exportNdef(Number(b.dataset.walletExport), Number(b.dataset.source));
+            else if (b.dataset.walletBackup) exportBackup(Number(b.dataset.walletBackup));
+            else if (b.dataset.walletEditNdef) openNdefEdit(Number(b.dataset.walletEditNdef));
         });
         var navWallet = document.querySelector('.nav-item[data-page="wallet-page"]');
         if (navWallet) navWallet.addEventListener('click', function () {

@@ -221,8 +221,8 @@ bool hal_pwr_wake_condition_met(void)
         return true;
     }
 #if (SYS_NFC_ENABLE == 1)
-    /* NFC 场还在时也不要入睡：EXT1 是高电平触发，IRQ 高会立刻醒回来。 */
-    if(hal_nfc_irq_active())
+    /* 已读走 IRQ 时，ST25R 的外部场检测仍可能有效。 */
+    if(hal_nfc_wakeup_pending())
     {
         return true;
     }

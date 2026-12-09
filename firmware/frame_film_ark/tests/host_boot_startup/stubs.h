@@ -15,10 +15,23 @@
 #define APP_TASK_PRIO 5
 #define APP_MANAGER_TAG "host"
 #define SYS_APP_SWITCH_MODE 2
+#define SYS_APP_SWITCH_FULL 2
+#define SYS_NFC_ENABLE 1
+#define HAL_NFC_WAKE_ENABLE 1
+#define SYS_UI_ENABLE 1
+#define APP_INIT_TAG "host"
+#define APP_SWITCH_MODE_FULL 2
+#define APP_BOOT_PAGE_SHOW 1
 #define SYS_EVT_ANY 0xffff
 #define SYS_EVT_BLE_APP_CMD 1
 #define BLE_FILM_TRANS_CH_CTRL_APP_SWITCH 0x4b
 #define BLE_FILM_TRANS_CH_CTRL_KEY_INJECT 0x4e
+#define BLE_FILM_TRANS_CH_CTRL_ANIM_PLAY 0x4f
+#define BLE_FILM_TRANS_CH_CTRL_SETTINGS 0x62
+#define BLE_FILM_TRANS_CH_NFC_CARD_BEGIN 0x63
+#define BLE_FILM_TRANS_CH_NFC_COVER_COMMIT 0x69
+#define BLE_FILM_TRANS_CH_CTRL_SETTINGS_GET 0x6f
+#define APP_PARAM_GET_BUF_MAX 60
 #define APP_UI_REQ_BOOT_DONE 4
 #define INPUT_PRESS_SHORT 1
 #define UI_CALIB_FRAME 0
@@ -28,14 +41,16 @@
 #define sys_loge(...) ((void)0)
 #define sys_logw(...) ((void)0)
 #define sys_logi(...) ((void)0)
-enum { APP_ID_IMAGE=0, APP_ID_MENU=5, APP_ID_MAX=7, APP_LAYER_UI=1 };
+enum { APP_ID_IMAGE, APP_ID_TEMPLATE, APP_ID_ANIMATION, APP_ID_CLOCK, APP_ID_MENU,
+       APP_ID_SETTINGS, APP_ID_PASS, APP_ID_WALLET, APP_ID_TAMAGO, APP_ID_MAX };
+enum { APP_LAYER_UI=1, HAL_PWR_WAKE_NFC=1, SD_MOUNT=1 };
 enum {APP_EVT_INPUT,APP_EVT_TIMER,APP_EVT_SWITCH,APP_EVT_SYS,APP_EVT_BOOT,APP_EVT_UI_MSG};
 enum {APP_INPUT_CONSUMED,APP_INPUT_PASS};
 typedef int app_id_t; typedef int input_press_type_t;
 typedef struct {int type,input;uint32_t cmd;void *data;uint8_t payload[64],len;} app_event_t;
-typedef struct {int layer,tick_ms,sleep_face; void (*on_enter)(void);void (*on_exit)(void);void (*on_tick)(void);void (*on_event)(const app_event_t*);} app_entry_t;
+typedef struct {int id,layer,tick_ms,sleep_face; void (*on_enter)(void);void (*on_exit)(void);void (*on_tick)(void);void (*on_event)(const app_event_t*);} app_entry_t;
 typedef struct {int dummy;} app_ui_ops_t;
-static const app_entry_t *m_app_registry[7];
+static const app_entry_t *m_app_registry[APP_ID_MAX];
 static int m_app_running,m_current_app,m_boot_page,m_sleep_page,m_boot_ui_shown,m_boot_next_app,m_boot_evt_pending;
 static int m_menu_sel,m_last_guest_app,m_tick_acc_ms,m_switch_mode;
 static atomic_bool m_sleep_stopped,m_sleep_stop_sent;
@@ -73,3 +88,48 @@ static int app_switch_effective_mode(void){return 2;}
 static int app_render_has_app_menu(void){return 1;}
 static void image_enter(void){enters++;}
 static void image_event(const app_event_t*e){(void)e;events++;}
+
+static const app_entry_t g_app_image_entry = {.id = APP_ID_IMAGE};
+static const app_entry_t g_app_template_entry = {.id = APP_ID_TEMPLATE};
+static const app_entry_t g_app_animation_entry = {.id = APP_ID_ANIMATION};
+static const app_entry_t g_app_clock_entry = {.id = APP_ID_CLOCK};
+static const app_entry_t g_app_menu_entry = {.id = APP_ID_MENU};
+static const app_entry_t g_app_settings_entry = {.id = APP_ID_SETTINGS};
+static const app_entry_t g_app_pass_entry = {.id = APP_ID_PASS};
+static const app_entry_t g_app_wallet_entry = {.id = APP_ID_WALLET};
+static const app_entry_t g_app_tamago_entry = {.id = APP_ID_TAMAGO};
+
+static bool startup_nfc_ready, startup_ui_ready, startup_sd_ready;
+static int startup_wake, startup_syncs, startup_boot_pages;
+static app_id_t startup_target;
+static struct { int boot_page; } startup_cfg;
+
+static void app_wallet_emu_sync(void)
+{
+    assert(m_app_task_hdl == NULL);
+    startup_syncs++;
+}
+static void app_wallet_tick(void) {}
+static bool app_wallet_sleep_prepare(void) { return true; }
+static void app_wallet_on_ble_cmd(uint8_t ch, const uint8_t *data, uint8_t len) { (void)ch; (void)data; (void)len; }
+static uint8_t app_anim_play_by_name(const char *name) { (void)name; return 0; }
+static void app_settings_ble_set(const uint8_t *data, uint8_t len) { (void)data; (void)len; }
+static uint8_t app_settings_ble_get(uint8_t *out, uint8_t len) { (void)out; (void)len; return 0; }
+static bool hal_nfc_ready(void) { return startup_nfc_ready; }
+static int hal_sd_get_status(void) { return startup_sd_ready ? SD_MOUNT : 0; }
+static int hal_pwr_get_wakeup_cause(void) { return startup_wake; }
+static int ui_core_init(void) { assert(startup_syncs == startup_sd_ready); return startup_ui_ready ? 0 : -1; }
+static bool ui_core_is_ready(void) { return startup_ui_ready; }
+static bool app_manager_prepare_sleep(void) { return true; }
+static void service_monitor_set_sleep_prepare_cb(bool (*cb)(void)) { (void)cb; }
+static uint8_t app_init_ble_app_id_get(void) { return 0; }
+static void service_ble_set_app_id_get_cb(uint8_t (*cb)(void)) { (void)cb; }
+static void app_init_register_inputs(void) {}
+static void app_boot_cfg_init(void) {}
+static void app_settings_init(void) {}
+#define app_boot_cfg_get() (&startup_cfg)
+static app_id_t app_boot_cfg_resolve_target(void) { return startup_target; }
+static void app_init_boot_start(app_id_t target) { startup_boot_pages++; app_manager_switch(target); }
+static int app_manager_get_switch_mode(void) { return m_switch_mode; }
+static void app_manager_register(const app_entry_t *entry) { m_app_registry[entry->id] = entry; }
+static bool app_manager_is_registered(app_id_t id) { return m_app_registry[id] != NULL; }

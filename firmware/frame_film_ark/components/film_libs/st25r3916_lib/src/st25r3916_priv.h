@@ -39,6 +39,7 @@ struct st25r_dev {
         SemaphoreHandle_t irq_sem; /* IRQ 唤醒用：芯片拉高 IRQ 脚时唤醒模拟任务 */
         volatile bool stop;
         bool external_step; /* no internal task, st25r_picc_update() drives it */
+        bool sleep_hold; /* preserve hardware IRQ latches for deep-sleep wake */
         st25r_card_t card;
         st25r_picc_cb_t cb;
         void *ctx;
@@ -58,6 +59,9 @@ struct st25r_dev {
         uint8_t pages;      /* total pages */
         uint8_t last_user;  /* last writable user page */
         bool writable;
+        bool capture_writes;
+        bool dirty;
+        uint8_t compat_page; /* 0: no pending second frame */
         st25r_ntag_cb_t cb;
         void *ctx;
         uint8_t storage[ST25R_NTAG_MAX_MEMORY];

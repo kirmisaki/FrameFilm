@@ -1,5 +1,7 @@
 # FrameFilm Ark NFC 卡包设计方案
 
+[Chameleon Ultra 卡槽设计与 Ark 适配路线](ark_ntag_chameleon.md)
+
 > 状态：设计方案（待评审，尚未实现）
 > 适用固件：`firmware/frame_film_ark/`（通行证版，单机型）
 > 参考库：`assets/lib/st25r3916_lib/`（精简 ST25R3916 库，MIT）
@@ -28,7 +30,7 @@
 | 存储 | `/sdcard/app/nfc/wallet.bin`（单文件、带 CRC、临时文件原子替换） |
 | 远程建卡 | BLE `0x63~0x66`：BEGIN（元数据+CRC）→ DATA×N（≤180 B/包）→ COMMIT；写入设备卡包，不写实体卡 |
 | 卡封面 | 每张卡可选 1-bit 封面（FFUI 1bpp，440×200），BLE `0x67~0x69` 上传；封面区不显示 UID |
-| 远程管理 | `0x66 WALLET_CTRL`：列表 / 查询 / 选中 / **重命名** / 删除 / **清除封面**；`0x59` 能力位 bit7 宣告 |
+| 远程管理 | `0x66 WALLET_CTRL` 支持列表、查询、选中、重命名、删除、清除封面、NTAG 写入模式和 NDEF 内容读取。 |
 | 新增服务层 | 不新增 `service_nfc`：BLE 命令经现有 `SYS_EVT_BLE_APP_CMD` 上浮到 app_task，由卡包模块落盘与回包 |
 
 ---
@@ -44,7 +46,7 @@
    - 卡模拟：默认模式，支持多卡切换；
    - 界面沿用 Ark 现有 1-bit / 480×720 竖屏语言（状态栏 + 正文 + 提示行）。
 4. 深度休眠支持 NFC 场唤醒，唤醒后直接落到卡包并恢复模拟。
-5. 蓝牙端支持**远程创建卡片并写入卡信息**：类型、UID、ATQA/SAK、名称、NTAG 镜像或 NDEF 文本；并支持列表、选中、删除。
+5. ForFilm 可以创建 NTAG 文本卡和 HTTP(S) 网址卡，导入或导出标准 `.ndef` 内容，并按卡设置写入模式。
 6. 每张卡支持**自定义 1-bit 封面**（BLE 上传），上位机支持卡片管理：重命名、删除、选中、上传/清除封面。
 
 ### 1.2 明确不做（本期）
@@ -53,8 +55,8 @@
 |---|---|
 | M1 扇区读取 / Crypto-1 扇区模拟 | 库的 FIFO 帧引擎无法发 36-bit 自定义奇偶，透明模式在该模块上无负载调制输出；已确认本期只做 UID 身份 |
 | NFC-B / NFC-F、212/424 kbit/s | 库未实现 |
-| 手机向实体标签写卡 | 模拟按只读交付（`writable=false`）；远程建卡只写设备卡包，不驱动 PCD 写实体 NTAG |
-| 远程导出整卡镜像 | 远程只提供元数据列表/查询，不下发完整内存（体积与克隆风险） |
+| 向已有内容的实体标签写入 | 卡包可将存档 NDEF 写入空白、可写的实体 NTAG213、215、216，并在回读校验后显示结果。 |
+| 远程导出整卡镜像 | 远程导出范围为 NTAG 的标准 NDEF 消息。身份、配置和封面由卡包单独管理。 |
 | 本机重命名 / 删除 UI | 三按键交互成本高；重命名/删除/封面由上位机完成，本机只做复制、模拟、切卡 |
 
 > M1 的 UI 与存储都要明确标注「仅卡号」，不能让用户误以为复制了门禁扇区数据。
@@ -277,8 +279,8 @@ esp_err_t hal_nfc_emu_set_card(const hal_nfc_card_t *card);
 bool      hal_nfc_emu_running(void);
 
 /* 休眠 */
-bool      hal_nfc_irq_active(void);
-esp_err_t hal_nfc_sleep_arm(void);    // st25r_wakeup_enable(DEEP_SLEEP)
+bool      hal_nfc_wakeup_pending(void);
+esp_err_t hal_nfc_sleep_arm(void);    // 配置 EXT1，暂停软件读取 PICC 中断
 void      hal_nfc_sleep_disarm(void);
 ```
 
@@ -291,7 +293,7 @@ void      hal_nfc_sleep_disarm(void);
 | 失败策略 | `st25r_init` 返回 `ESP_ERR_NOT_FOUND`（芯片无响应）时只打日志，`hal_nfc_ready()=false`；卡包 app 用 `enter_block_reason` 提示「NFC 硬件未就绪」 |
 | 模拟任务 | `task_priority=HAL_NFC_PICC_TASK_PRIO`、`task_core=HAL_NFC_PICC_TASK_CORE`、stack=4096 |
 | M1 模拟 | `st25r_picc_begin()`，`callback=NULL` → 库在收到应用层帧时回到 IDLE，即「只回 UID 的 ID 卡」 |
-| NTAG 模拟 | `st25r_ntag_begin(type, uid, NULL, writable=false)`，再用 `st25r_ntag_write_memory(4..last)` 恢复用户页；页 0~3 由库按 type/uid 重建，CC 也由库按型号写入 |
+| NTAG 模拟 | 启动监听前装载当前卡用户页。页 0–3 由库按型号和 UID 生成，CC 声明与当前模式一致。短按卡包确认键可循环切换只读、临时可写、持久可写。 |
 | M1 完整模拟（预留） | `HAL_NFC_DATA_M1_BLOCKS` 已能存/传 1K/2K/4K 原始块镜像；Crypto-1 移植前，`hal_nfc_emu_start()` 按 `M1_UID` 降级为 ID 卡，不读 `mem` |
 | 切卡 | `emu_stop()` + `emu_start()`（NTAG 换型号/换镜像不能靠 `set_card`）；切卡后读卡器需重新贴卡 |
 | 读卡扫描 | 由卡包模块建任务调用；HAL 只提供阻塞原语。本机只产出 `data_format=0/1`，格式 2 只能由 BLE 导入 |
@@ -316,7 +318,7 @@ hal_pwr_wake_cause_t hal_pwr_get_wakeup_cause(void);
 ```
 
 - `ESP_SLEEP_WAKEUP_EXT1` 时用 `esp_sleep_get_ext1_wakeup_status()` 判断 GPIO7 位，避免以后新增 EXT1 源时误判。
-- `hal_pwr_wake_condition_met()` 扩展为 `GPIO5 低有效 || hal_nfc_irq_active()`：贴卡场还在时不要入睡，等卡片离开再断电。
+- `hal_pwr_wake_condition_met()` 检查 GPIO5 和 `hal_nfc_wakeup_pending()`。只要按键仍按下、PICC 仍检测到外部场或 IRQ 待处理，就推迟入睡。
 - IDF 5.5 的 `esp_sleep_enable_ext0_wakeup()` 与 `esp_sleep_enable_ext1_wakeup_io()` 配置互不覆盖（已核对 `sleep_modes.c`），可以同时用：按键走 EXT0，NFC 走 EXT1。
 
 ---
@@ -358,7 +360,7 @@ Record（60 B 头 + 数据）
 17  name[23]    UTF-8，无 '\0'
 40  data_format u8   0=none / 1=NTAG 页镜像 / 2=M1 原始块镜像
 41  data_ver    u8   格式版本，当前 1
-42  flags       u8   bit0 = has_cover
+42  flags       u8   bit0 = has_cover，bit1–2 = NTAG write mode (0/1/2)
 43  reserved    u8
 44  mem_len     u16  卡数据字节数（见 §6.2.1）
 46  cover_len   u16  （0 = 无封面；有封面时 11016）
@@ -430,7 +432,7 @@ Record（60 B 头 + 数据）
 |---|---|
 | 重命名 | 名称 1..23 字节 UTF-8，不含 `\0`；只改 record + 落盘，不碰封面/镜像 |
 | 删除 | 删除 record + `cover_<id>.bin`；若删的是当前卡，自动选下一张；没有剩余卡则停止模拟（`current=0xFF`）。`id` 删除后不重排，新卡取 `next_id` |
-| 选中 | 更新 `current`；卡包为当前 app 时重启模拟并重新加载封面 |
+| 选中 | 保存选中的卡并同步模拟。卡包在前台时刷新封面。 |
 | 上传/替换封面 | 覆盖 `cover_<id>.bin`，更新 CRC/flags；当前卡时立即刷新页面 |
 | 清除封面 | 删除文件 + flags 清零；页面回退到默认卡片板 |
 
@@ -450,7 +452,7 @@ CRC 用 `esp_rom_crc32_le`；加载时 magic/version/size/crc 任一不符即视
 
 ### 7.1 进入读卡页
 
-1. 模拟页 **双击确认键** → `APP_UI_REQ_WALLET_CMD(WALLET_CMD_READ)`；
+1. 在模拟页双击确认键，app 任务中的 `wallet_on_double()` 调用 `wallet_start_read()`。
 2. app_task：`hal_nfc_emu_stop()`（模拟与读卡互斥）→ `hal_nfc_reader_begin()` → 创建扫描任务，**进入即自动扫描**；
 3. 扫描任务（prio 4 / core 1 / stack 4096）循环 `hal_nfc_reader_poll(&card, 250)`，直到：
    - 读到卡；
@@ -472,13 +474,11 @@ CRC 用 `esp_rom_crc32_le`；加载时 magic/version/size/crc 任一不符即视
 1. `READ` 命令 `{0x30, page}`，一次 4 页（16 B），从 page 0 到 last；
 2. 页数：NTAG213=45、NTAG215=135、NTAG216=231；
 3. 校验：
-   - page0：`BCC0 = 0x88 ^ UID0 ^ UID1 ^ UID2 ^ UID3`；
+   - page0 的 `BCC0 = 0x88 ^ UID0 ^ UID1 ^ UID2`。
    - page2：`BCC1 = UID3 ^ UID4 ^ UID5 ^ UID6`；
    - page3 的 CC 首字节 `0xE1`；
 4. 成功后 `hal_nfc_reader_halt()` + `hal_nfc_reader_end()`；
-5. 结果放入 PSRAM，通过 `_Atomic(wallet_scan_card_t *)` 交给 app_task（与 `app_pass.c` 的 pending 指针同一模式），并发布 `SYS_EVT_NFC_SCAN_DONE`（payload 1 字节状态）。
-
-> 事件负载只有状态码，镜像不塞进 `sys_event`（上限 192 B）；所有权通过原子指针转移，失败/取消时由扫描任务或 `app_wallet_deactivate()` 释放。
+5. 读卡任务结束射频操作后发布结果指针和完成状态。`app_wallet_tick()` 在任务释放射频后接收结果并更新读卡页。显示队列繁忙时，下次周期回调重试投递最新状态。取消后丢弃待处理的结果。
 
 ### 7.4 结果落地（复制卡按钮）
 
@@ -508,9 +508,12 @@ CRC 用 `esp_rom_crc32_le`；加载时 magic/version/size/crc 任一不符即视
 
 ### 8.2 切卡
 
-- EMULATE 下 UP/DOWN 直接切到相邻卡（首尾环绕），一次按键 = 一次全屏刷新（约 410 ms），可以接受；
-- 切卡动作：`hal_nfc_emu_stop()` → `hal_nfc_emu_start(new)` → 更新 `wallet.bin` 的 `current` → 加载新卡封面；
-- 状态行提示「切卡完成，请重新贴卡」——库在字段关闭/重开后才应用新身份。
+- 在模拟页按上、下键切到相邻卡，首尾环绕。ForFilm 通过相同的切卡函数按卡 ID 选卡。
+- 切到另一张卡时先结束旧会话。如果旧卡有待保存的持久写入，设备先写回。上、下键随后启动新卡模拟，再刷新墨水屏。选卡位置在按键停止约 300 ms 后合并保存，连续切卡约 2 秒也会触发一次保存。ForFilm 的 `SELECT` 仍在回包前保存选卡位置。
+- 选卡位置写入失败后，设备继续模拟已选卡并重试保存。正常休眠前会尝试补存。SD 持续失败时，仅选卡位置待存仍可休眠，唤醒后可能恢复到上次成功保存的卡。持久写入的卡片内容待存时，设备会等待写回后再休眠。
+- 手机移开后重新贴卡即可读新卡。测试固件中的 `key switch ready idx=… ticks=…` 记录从 app 任务处理切卡到射频重新就绪的时间。N16R8 每 tick 为 10 ms。手机重新识别和墨水屏完成刷新各需在实机单独观察。
+- 再次选中当前正在模拟的卡会保留工作镜像，包括临时写入。
+- 模拟页底部预览当前 NTAG 存档的首条文本或 HTTP(S) 网址，长内容用省略号截断。SD 保存失败、NFC 关闭等状态优先显示。临时写入保留在当前射频会话，底部仍显示存档。持久内容写回成功后只更新底部状态行。
 
 ### 8.3 封面加载与跨任务移交
 
@@ -521,18 +524,9 @@ CRC 用 `esp_rom_crc32_le`；加载时 magic/version/size/crc 任一不符即视
 
 ### 8.4 离开卡包
 
-UI 层 app 没有 `on_exit`，因此由 `app_manager` 在两个出口显式调用 `app_wallet_deactivate()`：
+切到学生证或主菜单时，`app_manager` 调用 `app_wallet_leave()` 收起读卡界面。如果正在扫描，会先取消扫描，再恢复当前卡的模拟。如果已经在模拟，原会话继续，手机能读回本次临时修改。持久写入在后台继续保存到 SD。
 
-- `app_do_switch_target()` 停旧 app 之前（当前 app == 卡包）；
-- `app_manager_sleep_from_app()` 停 app 之前。
-
-`app_wallet_deactivate()`：
-
-1. 取消扫描任务并释放 pending 镜像；
-2. `hal_nfc_emu_stop()`；
-3. 保留卡库缓存（下次进入免 SD 读）。
-
-> 例外：入睡路径不停模拟。`APP_SLEEP_STOP_CMD` 处理器在停 app 前调用 `app_wallet_sleep_prepare()`，让芯片以当前卡继续模拟（见 §9）。
+正常休眠会结束本次会话，见 §9。
 
 ---
 
@@ -541,46 +535,28 @@ UI 层 app 没有 `on_exit`，因此由 `app_manager` 在两个出口显式调�
 ### 9.1 入睡时序（手动长按 / 自动休眠共用）
 
 ```text
-app_task                  monitor_task                    hal
-   │  APP_SLEEP_STOP_CMD        │
-   ├─ app_wallet_sleep_prepare()│
-   │    · 有当前卡 → emu_start  │
-   │    · 无卡 → emu_stop       │
-   ├─ ui_core_stop_for_sleep()  │
-   └─ stopped = true ──────────►│
-                                ├─ hal_pwr_wakeup_prepare()   （EXT0 按键）
-                                ├─ hal_nfc_sleep_arm()       （EXT1 GPIO7）
-                                ├─ hal_nfc_irq_active()?
-                                │    是 → pending，200ms 后重试
-                                ├─ 停心跳 / deinit LED 电池 SD EPD 输入
-                                ├─ 不 deinit NFC
-                                └─ hal_pwr_enter_sleep()
+monitor_task
+  ├─ 检查唤醒条件，配置 EXT0 和可选定时唤醒
+  ├─ 等待 app_task 保存持久内容、准备只读模拟并停屏
+  ├─ 等待 BLE 文件收尾，再检查唤醒条件
+  ├─ hal_nfc_sleep_arm()    （EXT1 GPIO7）
+  │    场或 IRQ 待处理 → 保持模拟，下一次心跳重试
+  │    成功 → 暂停软件读取 PICC 中断，保留 NFC
+  │    其他失败 → 释放 NFC，按键和定时唤醒仍可用
+  ├─ 停心跳、关闭网络并卸载外设
+  └─ hal_pwr_enter_sleep()
 ```
 
 关键点：
 
 - NFC 是独立常供电，`hal_pwr_enter_sleep()` **不需要**改 `PERI_PWR`（GPIO21 仍按原逻辑断电）；
-- 只有 `hal_nfc_sleep_arm()` 成功才保留 NFC；武装失败则 `hal_nfc_deinit()` 后照常睡（退化为纯按键/定时唤醒）；
-- `hal_nfc_irq_active()` 为真表示当前有读卡器场，延迟入睡（沿用 monitor 的 pending 重试机制）；
+- PICC 在同一把锁下检查 `AUX_DISPLAY.efd_o` 和 IRQ。场还在时，即使 IRQ 已被软件读取，也会推迟入睡。交接成功后，软件暂停读取中断寄存器，晚到的 IRQ 由 EXT1 接收。 [ST25R3916 数据手册](https://www.st.com/resource/en/datasheet/st25r3916.pdf#page=125)
 - 深度休眠会停掉 MCU，但芯片已由 `st25r_picc_begin/ntag_begin` 配好，硬件自动应答 UID/ATQA/SAK，因此「贴卡即唤醒」。
 
 ### 9.2 唤醒路由
 
-`app_init.c` 在解析 BOOT PAGE / START APP **之前**：
-
-```c
-#if (SYS_NFC_ENABLE == 1) && (HAL_NFC_WAKE_ENABLE == 1)
-if (hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
-    app_manager_is_registered(APP_ID_WALLET))
-{
-    app_manager_switch(APP_ID_WALLET);   // 跳过开机画面
-    return;
-}
-#endif
-```
-
-- 卡包 `enter_block_reason()` 在 app_task 里加载卡库并**先启动模拟**，再让 ui_task 去建页面；因此 NFC 内容恢复早于 EPD 首帧（约 3 s 清场）；
-- 若卡包未注册（UI 层不可用 / 模式裁剪 / NFC 关闭），回落到正常启动路径；
+- HAL 和服务层就绪且 SD 已挂载时，`film_app_init()` 先加载卡库并尝试恢复当前卡的模拟，再启动 app 任务和 UI。应用切换时也在开始同步刷屏前尝试恢复模拟。
+- NFC 场唤醒且卡包可用时，跳过开机画面直达卡包。卡包不可用时，继续正常启动。配置的启动项为卡包时，回落到可用的主菜单或图片；NFC 唤醒后 UI 不可用时进入图片。
 - `service_monitor_init()` 把 EXT1 归入「手动唤醒」，沿用 60 s 自动休眠计时，无需改动。
 
 ### 9.3 需要向用户明示的行为
@@ -639,7 +615,7 @@ if (hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
 │   02  公司卡                    M1-UID   │ 480
 │   03  家门                      NTAG213  │ 518
 │   …                                      │
-│ 模拟中 · 等待读卡器 · 可贴卡唤醒          │ 646
+│ 存档网址   https://example.com           │ 646
 ├──────────────────────────────────────────┤ 692
 │ 上下切卡   双击读卡   BACK 退出   长按休眠 │ 提示行
 └──────────────────────────────────────────┘ 720
@@ -649,7 +625,7 @@ if (hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
 - 画面上的编号是**列表位置**（01..N），不是 BLE 的稳定 `card_id`；删除后位置会重排，但 `card_id` 不变；
 - 封面区**只画图，不显示 UID**；名称与类型放在信息条里。无封面时用几何默认图 + 信息条，同样不显示 UID；
 - UID 只出现在读卡结果页与上位机详情里，不进入卡片封面；
-- 读卡页通过**双击确认键**进入；提示条固定显示「双击确认键 · 进入读卡」；
+- 选中 NTAG 时，提示条显示当前写入模式和「短按确认切换」。双击确认键进入读卡页。
 - 列表最多显示 5 行（超出时首尾显示 `↑`/`↓` 与「…」），不做滚动动画；
 - 状态行文案：`模拟中 · 等待读卡器` / `未选择卡片` / `NFC 硬件未就绪` / `切卡完成，请重新贴卡`；
 - 底部提示行由 `app_shell_build()` 固定，页面名显示 `卡包` / `WALLET`。
@@ -687,12 +663,17 @@ if (hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
 | 状态 | 主文案 | 副文案 | 单击确认 |
 |---|---|---|---|
 | SCANNING | 正在读卡… | 将卡片贴在设备 NFC 区域 | 取消，回模拟页 |
-| DONE | 读取成功 | 类型 / UID / 容量 / 内容 | **复制卡**：写入卡包并回模拟页 |
+| DONE | 读取成功 | 类型 / UID / 容量 / NDEF 预览 | **复制卡**：写入卡包并回模拟页 |
+| WRITE_CONFIRM | 写入空白标签 | 目标型号、标签尾号、来源卡名、NDEF 字节数 | **写入**：重新识别已确认的标签后执行 |
+| WRITING | 正在写入标签 | 保持标签贴近设备 | 用返回键可取消未提交的写入 |
+| WRITE_OK / WRITE_FAIL | 写入成功 / 写入未完成 | 回读验证结果或失败原因 | 返回卡包 / 重新读卡 |
 | FAIL | 读取失败 | 超时 | 重新扫描 |
 | UNSUPPORTED | 暂不支持 | ISO14443-4 / 加密卡 | 重新扫描 |
 
 - 扫描中只刷新一次状态（开始/结束），不显示进度动画；
+- 如果 NTAG 第一条 NDEF 记录是 UTF-8 文本或 HTTP(S) 网址，读卡页会显示一行预览。长内容省略尾部，显示字符取决于卡包内置字库。其它标准记录显示「含 NDEF 记录」。空卡和无法解析的布局分别显示「未写入 NDEF」和「无法预览 NDEF」。
 - **读到卡不等于入包**：成功后只保留 pending 结果，底部显示黑底白字的「复制卡」动作条；按 ENTER 才写 `wallet.bin`；
+- 当前卡包卡片含存档 NDEF、读到的 NTAG 报告空白可写时，下键进入实体标签写入确认。确认页保留来源消息和目标身份。固件只提交目标 CC 内的 NDEF 内容，回读匹配后恢复卡包模拟。重新贴卡时目标 UID 必须与确认页一致。
 - 取消 / 返回会丢弃 pending 结果，不修改卡包；
 - 返回（GPIO18 BACK）与长按休眠仍由 `app_manager` 全局消费；读卡页的 BACK 先回模拟页。
 
@@ -700,8 +681,8 @@ if (hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
 
 | 按键 | 模拟页 | 读卡页 |
 |---|---|---|
-| UP / DOWN | 上一张 / 下一张（立即切换） | 无 |
-| 单击确认 | 无 | 取消 / 重试 / 复制卡 |
+| UP / DOWN | 上一张 / 下一张（立即切换） | 读到空白可写 NTAG 时，可按下键确认写卡意图 |
+| 单击确认 | 当前 NTAG 在只读、临时可写、持久可写之间循环 | 取消 / 重试 / 复制卡 |
 | 双击确认 | **进入读卡页（自动扫描）** | 无 |
 | 返回键（GPIO18） | 回主菜单 | 回模拟页 |
 | 长按确认 | 手动休眠（全局） | 手动休眠（全局） |
@@ -712,12 +693,13 @@ if (hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
 
 ```c
 /* 上行 ui_task → app_task（app_manager_post_ui_msg） */
-#define APP_UI_REQ_WALLET_CMD      (0x21)   // payload: cmd(1)
+#define APP_UI_REQ_WALLET_CMD      (0x21)   // 切模式时在命令后附上当前卡 ID
 enum {
-    WALLET_CMD_NEXT   = 1,   // 上一张 / 下一张
+    WALLET_CMD_NEXT   = 1,
     WALLET_CMD_PREV   = 2,
-    WALLET_CMD_READ   = 3,   // 双击进入读卡页（自动扫描）
-    WALLET_CMD_ACTION = 4,   // 读卡页单击：取消 / 重试 / 复制卡
+    WALLET_CMD_ACTION = 3,   // 读卡页单击确认
+    WALLET_CMD_SYNC   = 4,
+    WALLET_CMD_WRITE_MODE = 5,
 };
 
 /* 下行 app_task → ui_task（ui_core_post） */
@@ -761,10 +743,9 @@ typedef struct {
 
 手机通过 BLE 在设备卡包里**创建一条虚拟卡记录**，写入：类型、UID、ATQA/SAK、名称、NTAG 内容（整片镜像或 NDEF 文本）；并可**上传 1-bit 封面**、**重命名**、**删除**、**选中**。**不操作实体 NFC 标签**；写实体标签属于另一条 PCD WRITE 流程，本期不做。
 
-> 本期 Web 端**只提供 NTAG 建卡**（NTAG213/215/216，NDEF 文本或整片镜像）；M1 远程建卡协议保留，但 Web 不放入口。M1 UID 卡仍可通过本机读卡复制。
+> ForFilm 的建卡表单支持 NTAG213、215 和 216，可输入文本、输入 HTTP(S) 网址或导入标准二进制 `.ndef` 文件。
 
-- 能力位：`0x59 CAPABILITIES_GET` 的 flags 增加 **bit7 = NFC wallet remote provisioning**，仅在 `SYS_NFC_ENABLE=1` 时置位。
-- 旧固件该位为 0，客户端据此隐藏入口或提示升级。
+- ForFilm 读取 `0x59 CAPABILITIES_GET`。bit7 控制卡包入口，bit17 控制逐卡模式设置，bit18 控制标准 NDEF 消息上传和读取，bit19 增加 Ark 单卡备份恢复。只支持 bit7 的固件仍可通过页镜像接收文本、网址和导入文件的内容。
 - 安全提示：BLE 建卡等价于允许连接端指定任意 UID，属于克隆能力。本期沿用现有 BLE 连接权限（无额外认证），客户端必须做一次用户确认；后续如需收紧，可在 BEGIN 增加一次性 token 或要求设备端物理确认。
 
 ### 11.2 通道分配
@@ -776,7 +757,7 @@ typedef struct {
 | 0x63 | NFC_CARD_BEGIN | 下行 | 开始建卡会话：元数据 + 内容长度 + CRC |
 | 0x64 | NFC_CARD_DATA | 下行 | 追加内容块：offset + bytes |
 | 0x65 | NFC_CARD_COMMIT | 下行 | 提交落盘，返回卡 id |
-| 0x66 | NFC_WALLET_CTRL | 双向 | op 多路复用：列表 / 查询 / 选中 / 重命名 / 删除 / 清除封面 / 统计 |
+| 0x66 | NFC_WALLET_CTRL | 双向 | 列表 / 查询 / 选中 / 重命名 / 删除 / 清除封面 / 统计 / NTAG 写入模式 / 读取 NDEF |
 | 0x67 | NFC_COVER_BEGIN | 下行 | 开始封面会话：card_id + 格式 + 尺寸 + 长度 + CRC |
 | 0x68 | NFC_COVER_DATA | 下行 | 封面分块：offset + bytes |
 | 0x69 | NFC_COVER_COMMIT | 下行 | 提交封面并更新卡记录 |
@@ -806,7 +787,7 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 | 偏移 | 长度 | 字段 | 说明 |
 |---|---|---|---|
 | 0 | 1 | kind | 0=M1_UID，1=NTAG213，2=NTAG215，3=NTAG216，4=M1_1K，5=M1_2K，6=M1_4K |
-| 1 | 1 | content_mode | 0=完整页镜像；1=NDEF 文本（UTF-8）；2=M1 原始块镜像（预留） |
+| 1 | 1 | content_mode | 0=完整页镜像，1=NTAG UTF-8 文本，2=M1 原始块镜像，3=标准 NDEF 消息（需 bit18），4=写入模式字节 + 标准 NDEF 消息（需 bit19） |
 | 2 | 1 | uid_len | M1=4，NTAG=7 |
 | 3 | 1 | sak | M1：0x08/0x18/0x38；NTAG 固定 0x00 |
 | 4 | 2 | atqa | 空中顺序：M1 1K=`04 00`，NTAG=`44 00` |
@@ -820,8 +801,10 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 
 - M1：`content_mode=0`、`total=0`、`crc32=0`；`uid_len=4`。
 - **M1 完整块镜像（预留）**：`kind=4/5/6`、`content_mode=2`、`total=1024/2048/4096`；设备按原始 block 顺序保存，不重建 block 0。当前固件可保存，但模拟降级为 `M1_UID`（见 §6.2.1）。
-- NTAG 完整镜像：`content_mode=0`，`total` 必须精确等于所选型号容量（180 / 540 / 924）；页 0~3 由设备按 `kind+uid` 重建（客户端内容里的 0~3 被忽略），页 4 起写入。
+- NTAG 完整镜像使用 `content_mode=0`，`total` 等于所选型号的镜像长度（180 / 540 / 924 字节）。镜像中的 UID 必须与 BEGIN 一致。设备校验两段 BCC，并将早期 Ark 客户端的 BCC0 转成标准值。启动模拟时，设备按型号、UID 和写入模式生成前四页，从镜像装入用户页。
 - NTAG NDEF 文本：`content_mode=1`，`total` = UTF-8 字节数；设备生成 Text 记录与 TLV，其余用户页清零。容量不足返回参数错误。
+- NTAG 标准消息使用 `content_mode=3`。ForFilm 生成文本记录或压缩前缀的网址记录，也可直接上传 `.ndef` 文件内容。设备校验记录并按型号加 Type 2 TLV。三种型号的消息上限依次为 142、492、868 字节。支持卡包的旧固件可用现有页镜像建卡入口接收相同内容。
+- ForFilm 通过 `content_mode=4` 恢复 `.arkntag`。文件是 UTF-8 JSON，包含 `format: "framefilm-ark-ntag"`、`version: 1`、`name`、数值 `kind`、数值 `mode` 和 Base64 编码的 `ndef`。卡名、型号、模式和存档消息一起恢复。设备为导入卡使用 ForFilm 生成的 UID，封面可在恢复后上传。
 - `total` 上限 `HAL_NFC_MAX_CARD_BYTES(4096)`；超出返回参数错误。
 - `atqa/sak` 与 `kind` 不符、`uid_len` 不符、`name` 含 `\0` → 参数错误。
 - 无 SD / 存储不可用 → 无 SD；分配缓冲失败 → 内存不足。
@@ -848,7 +831,7 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 
 1. 按 kind 计算去重键 `kind + uid`，已存在则更新（与本地复制一致）；
 2. 写 `wallet.bin`，把新卡设为 `current`；
-3. 若当前 app 是卡包，重启模拟到新卡；否则只落盘，等进入卡包时生效。
+3. 同步当前卡的模拟。NFC 已开启且处于模拟模式时，新卡在任意 app 页面都能生效。
 
 响应：
 
@@ -874,6 +857,8 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 | 0x04 | STATS | 无 | `status count current max_cards(1)` |
 | 0x05 | RENAME | `card_id(1) name_len(1) name(n)` | `status card_id name_len name` |
 | 0x06 | CLEAR_COVER | `card_id(1)` | `status card_id` |
+| 0x07 | SET_WRITE_MODE | `card_id(1) mode(1)` | 成功 `0 card_id mode`，失败仅 `status` |
+| 0x08 | READ_NDEF | `card_id(1) source(1) offset(2 BE)` | 成功返回卡 ID、来源、偏移、总长、整条消息 CRC32 和最多 176 字节正文。详见[协议 §4.20.4](../blecmd/blecmd_protocol.md#4204-nfc_wallet_ctrl-0x66---卡库管理)。 |
 
 列表条目（变长，固定 UID 区 7 字节，`uid_len` 指示有效长度）：
 
@@ -881,14 +866,15 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 id(1) kind(1) uid_len(1) sak(1) atqa(2) uid(7) flags(1) name_len(1) name(name_len)
 ```
 
-`flags` bit0 = `has_cover`，其余保留。
+`flags` bit0 为 `has_cover`。bit1–2 中 `0` 为只读，`1` 为临时可写，`2` 为持久可写，`3` 保留。NTAG213/215/216 默认只读。临时写入保留到切卡、切模式、进入读卡、关闭 NFC 或休眠。持久写入由 app 任务合并保存到卡库，切卡和休眠前完成最后一次写回。
 
 - 条目固定开销 15 B；响应总长不得超过 192 B，设备按剩余空间打包，客户端用 `start` 续读。
-- `SELECT`：写回 `current`；卡包为当前 app 时立即重启模拟并加载封面，否则下次进入生效。
+- `SELECT` 保存 `current` 并同步当前卡的模拟。保存或模拟切换失败时，设备恢复原卡，原卡的临时内容仍保留在 RAM。如果 SD 暂时无法回写旧选卡位置，设备随后重试。持久写入的处理顺序见 §8.2。
 - `DELETE`：删除 record 与 `cover_<id>.bin`；若删的是当前卡，自动选中下一张；没有剩余卡则 `current=0xFF` 并停止模拟。
 - `RENAME`：名称 1..23 字节 UTF-8，不含 `\0`；只改名称，不动封面/镜像。
 - `CLEAR_COVER`：删除封面文件并把 `has_cover` 清零；当前卡时页面立即回退默认板。
 - `GET` 不含内存镜像与封面内容，只给类型/身份/名称/镜像长度/封面长度，避免远程导出整卡。
+- `READ_NDEF` 支持卡库存档（来源 0）和当前模拟会话（来源 1）。在临时可写模式下，导出当前会话可以单独保留手机刚写入的内容。导出会话不会改变卡库，也不会打断当前模拟。
 
 #### 11.4.5 `0x67~0x69` 卡封面（下行）
 
@@ -950,7 +936,10 @@ NTAG 卡把 `kind` 改为 1/2/3、`uid_len=7`、`sak=0x00`、`atqa=44 00`，再�
 | 4 | 未找到 | SELECT/DELETE/GET/RENAME/CLEAR_COVER/COVER_BEGIN 的 card_id 不存在 |
 | 5 | 内存不足 | 会话缓冲分配失败 |
 | 6 | 保存失败 | wallet.bin 写入/替换失败 |
-| 7 | 已保存但恢复模拟失败 | 卡已入库，模拟启动失败（可重试 SELECT） |
+| 7 | 模拟启动失败 | `SELECT` 恢复原卡，可重试切换。设置写入模式时，已保存的模式可通过 LIST 或 GET 查询 |
+| 8 | 没有 NDEF 内容 | 数据区为空或 NDEF TLV 尚未写入 |
+| 9 | NDEF 无效或布局不支持 | 记录不完整、CC 不可读，或数据区内有不连续的保留区 |
+| 10 | 当前没有该卡的活动模拟会话 | 请求来源 1 时正在读卡、已切卡或已关闭 NFC |
 
 ### 11.6 固件实现落点
 
@@ -1043,7 +1032,7 @@ NTAG 卡把 `kind` 改为 1/2/3、`uid_len=7`、`sak=0x00`、`atqa=44 00`，再�
 
 ### 12.3 事件与持久化
 
-- `sys_event.h` 新增 `SYS_EVT_NFC_SCAN_DONE = 0x0501`（0x05xx 段空闲）。
+- 读卡和实体写卡的完成状态由卡包保留，直到 app 任务的周期回调接收。
 - BLE 建卡/封面/管理命令复用 `SYS_EVT_BLE_APP_CMD`（不新增事件 ID），由 `app_manager` 按通道号转给卡包模块。
 - 卡包 app **不声明** `state/state_size`，避免写 NVS `app7` 覆盖开机配置。
 - `service_param.h` 不需要新增槽位；卡库与封面全部在 SD（`wallet.bin` + `cover_<id>.bin`）。
@@ -1125,7 +1114,6 @@ docs/knowledge/nfc_wallet.md（本文）
 
 ```text
 components/film_sys/inc/sys_cfg.h              SYS_NFC_ENABLE 功能开关
-components/film_sys/inc/sys_event.h            SYS_EVT_NFC_SCAN_DONE
 components/film_hal/CMakeLists.txt             条件编译 + REQUIRES
 components/film_hal/Kconfig                    ARK_HAS_NFC / ARK_INPUT_BACK_KEY
 components/film_hal/inc/hal_api.h              汇总头
@@ -1193,7 +1181,7 @@ AGENTS.md                                      命令范围说明
 - [ ] NTAG213/215/216 复制：页数、CC、BCC 校验通过；模拟后手机可读 NDEF。
 - [ ] M1 复制：UID/ATQA/SAK 正确；手机可识别同 UID；UI 明示「仅卡号」。
 - [ ] 重复读同一张卡不产生重复条目。
-- [ ] 切卡：UP/DOWN 环绕；当前卡写回 wallet.bin；断电重启后保持。
+- [ ] 按 UP/DOWN 循环切卡。连续切卡停下后，等选卡位置保存或正常休眠，再唤醒确认最后选中的卡。
 - [ ] 卡包进入即模拟，画面上没有「模拟卡 / 读卡」页签。
 - [ ] 双击确认键进入读卡页并自动扫描；单击取消能回到模拟页。
 - [ ] 读卡成功不落盘；底部「复制卡」按 ENTER 后才写入卡包并切到新卡。
@@ -1206,7 +1194,7 @@ AGENTS.md                                      命令范围说明
 - [ ] 手动休眠与自动休眠两条路径都能在睡前启动当前卡模拟。
 - [ ] 贴卡唤醒：跳过开机画面，直接进卡包；模拟在页面首帧前恢复。
 - [ ] 按键唤醒（EXT0）与定时唤醒（TIMER）行为不变。
-- [ ] 休眠时有卡在场：不立即入睡，等场消失；无卡时正常入睡。
+- [ ] 手机持续贴近时申请休眠：移开手机前保持等待，随后可入睡。另在外设卸载期间贴近，观察是否由 NFC 唤醒。
 - [ ] IRQ 下拉确认：无卡、无场时整夜无自唤醒。
 - [ ] 实测深度休眠电流（NFC 模拟监听 / NFC 关闭两组）。
 

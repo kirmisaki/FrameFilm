@@ -16,6 +16,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "driver/gpio.h"
@@ -160,6 +161,10 @@ esp_err_t st25r_reader_poll(st25r_handle_t h, st25r_card_t *card, uint32_t timeo
 esp_err_t st25r_reader_transceive(st25r_handle_t h, const uint8_t *tx, uint16_t tx_len, uint8_t *rx,
                                   uint16_t *rx_len, uint32_t timeout_ms);
 
+/** Write a page in the selected NTAG21x CC data area. Caller checks its exact capacity.
+ *  A tag NAK returns ESP_ERR_NOT_ALLOWED. */
+esp_err_t st25r_reader_ntag_write_page(st25r_handle_t h, uint8_t page, const uint8_t data[4]);
+
 /** @brief Send HLTA to put the selected card into the halt state. */
 esp_err_t st25r_reader_halt(st25r_handle_t h);
 
@@ -228,8 +233,24 @@ bool st25r_picc_is_running(st25r_handle_t h);
  *
  * Only needed when the configuration asked for no internal task
  * (task_priority == 0); must be called in a tight loop then.
+ * Returns ESP_ERR_NOT_FINISHED while held for sleep.
  */
 esp_err_t st25r_picc_update(st25r_handle_t h);
+
+/** @brief Check a running PICC for an external field or asserted IRQ without clearing IRQ. */
+bool st25r_picc_wakeup_pending(st25r_handle_t h);
+
+/**
+ * @brief Pause software IRQ handling without changing the passive target configuration.
+ *
+ * Returns ESP_ERR_NOT_FINISHED if an external field or asserted IRQ is already present,
+ * ESP_ERR_INVALID_STATE if PICC is inactive or the reader owns the chip, or ESP_FAIL
+ * if the field status could not be read.
+ */
+esp_err_t st25r_picc_hold_for_sleep(st25r_handle_t h);
+
+/** @brief Resume software IRQ handling if entry to sleep was abandoned. */
+void st25r_picc_resume_from_sleep_hold(st25r_handle_t h);
 
 /**
  * @brief Replace the identity while emulation is running.
@@ -297,6 +318,9 @@ typedef struct {
     uint32_t task_stack_size; /**< 0 selects 4096 bytes */
     UBaseType_t task_priority;/**< 0 = no internal task, call st25r_picc_update() yourself */
     BaseType_t task_core;     /**< task affinity, tskNO_AFFINITY by default */
+    const uint8_t *initial_image; /**< optional page image, indexed from page 0 */
+    uint16_t initial_image_len;   /**< initial image must include all user pages */
+    bool capture_writes;          /**< track RF writes for st25r_ntag_capture() */
 } st25r_ntag_config_t;
 
 /**
@@ -307,8 +331,8 @@ typedef struct {
  * Supported commands: GET_VERSION, READ, FAST_READ, WRITE, COMPAT_WRITE,
  * READ_CNT, READ_SIG, HALT.
  *
- * @note The image is always formatted on begin; use st25r_ntag_write_memory()
- *       or st25r_ntag_set_ndef() to load application data afterwards.
+ * @note The image is formatted and initial_image user pages are loaded before
+ *       listening. The library does not retain a pointer to initial_image.
  */
 esp_err_t st25r_ntag_begin(st25r_handle_t h, const st25r_ntag_config_t *cfg);
 
@@ -334,6 +358,15 @@ esp_err_t st25r_ntag_read_memory(st25r_handle_t h, uint8_t page, uint8_t *data, 
 
 /** @brief Write the emulated memory image (no reader involved). */
 esp_err_t st25r_ntag_write_memory(st25r_handle_t h, uint8_t page, const uint8_t *data, uint8_t pages);
+
+/** @brief Copy changed RF user pages (as a complete user area) into a page
+ *         image, clear the dirty flag, and optionally freeze RF writes.
+ *         With changed == NULL, copy all user pages without consuming the dirty flag. */
+esp_err_t st25r_ntag_capture(st25r_handle_t h, uint8_t *image, uint16_t image_len,
+                            bool freeze, bool *changed);
+/** @brief Copy the full CC data area of an active emulation, from page 4.
+ *         On failure, length is set to zero (if provided) and out is untouched. */
+esp_err_t st25r_ntag_read_data_area(st25r_handle_t h, uint8_t *out, size_t capacity, size_t *length);
 
 /* ------------------------------------------------------------------------- */
 /* IRQ wake-up                                                               */

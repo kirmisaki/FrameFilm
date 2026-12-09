@@ -519,12 +519,12 @@ static void picc_task(void *arg)
         if (h->emu.stop) {
             break;
         }
-        (void)st25r_picc_update(h);
+        esp_err_t updated = st25r_picc_update(h);
         if (h->emu.stop) {
             break;
         }
         /* 电平信号：还有未处理的中断就立刻再跑一轮（任务处理期间可能又来了新帧） */
-        if (h->cfg.pin_irq != GPIO_NUM_NC && st25r_irq_asserted(h)) {
+        if (updated == ESP_OK && h->cfg.pin_irq != GPIO_NUM_NC && st25r_irq_asserted(h)) {
             continue;
         }
         if (h->emu.irq_sem) {
@@ -553,6 +553,7 @@ esp_err_t st25r_picc_begin(st25r_handle_t h, const st25r_picc_config_t *cfg)
     h->emu.ctx = cfg->user_ctx;
     h->emu.stop = false;
     h->emu.external_step = (cfg->task_priority == 0);
+    h->emu.sleep_hold = false;
     h->emu.irq_pending = 0;
     h->emu.state = ST25R_PICC_OFF;
 
@@ -631,6 +632,7 @@ esp_err_t st25r_picc_end(st25r_handle_t h)
     st25r_reg_write8(h, ST25R_REG_MODE, 0x00);
     h->emu.state = ST25R_PICC_OFF;
     h->emu.running = false;
+    h->emu.sleep_hold = false;
     st25r_unlock(h);
     return ESP_OK;
 }
@@ -640,18 +642,77 @@ bool st25r_picc_is_running(st25r_handle_t h)
     return h && h->emu.running;
 }
 
+/* The caller holds the same mutex used by st25r_picc_update(). */
+static esp_err_t picc_wakeup_status(st25r_handle_t h)
+{
+    uint8_t aux = 0;
+    bool read_ok = st25r_reg_read8(h, ST25R_REG_AUX_DISPLAY, &aux);
+    if ((h->cfg.pin_irq != GPIO_NUM_NC && st25r_irq_asserted(h)) ||
+        (read_ok && (aux & ST25R_AUX_DISP_EFD_O))) {
+        return ESP_ERR_NOT_FINISHED;
+    }
+    return read_ok ? ESP_OK : ESP_FAIL;
+}
+
+bool st25r_picc_wakeup_pending(st25r_handle_t h)
+{
+    if (!h) {
+        return false;
+    }
+    st25r_lock(h);
+    bool pending = h->emu.running && picc_wakeup_status(h) == ESP_ERR_NOT_FINISHED;
+    st25r_unlock(h);
+    return pending;
+}
+
+esp_err_t st25r_picc_hold_for_sleep(st25r_handle_t h)
+{
+    if (!h) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    st25r_lock(h);
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (h->emu.running && !h->reader_active) {
+        err = h->emu.sleep_hold ? ESP_OK : picc_wakeup_status(h);
+        if (err == ESP_OK) {
+            h->emu.sleep_hold = true;
+        }
+    }
+    st25r_unlock(h);
+    return err;
+}
+
+void st25r_picc_resume_from_sleep_hold(st25r_handle_t h)
+{
+    if (!h) {
+        return;
+    }
+    st25r_lock(h);
+    if (h->emu.sleep_hold) {
+        h->emu.sleep_hold = false;
+        if (h->emu.irq_sem) {
+            xSemaphoreGive(h->emu.irq_sem);
+        }
+    }
+    st25r_unlock(h);
+}
+
 esp_err_t st25r_picc_update(st25r_handle_t h)
 {
     if (!h || !h->ready) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (!h->emu.running) {
-        return ESP_ERR_INVALID_STATE;
-    }
     st25r_lock(h);
-    st25r_picc_step(h);
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (h->emu.running) {
+        err = ESP_ERR_NOT_FINISHED;
+        if (!h->emu.sleep_hold) {
+            st25r_picc_step(h);
+            err = ESP_OK;
+        }
+    }
     st25r_unlock(h);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t st25r_picc_set_card(st25r_handle_t h, const st25r_card_t *card)

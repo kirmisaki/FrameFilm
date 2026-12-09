@@ -17,6 +17,9 @@ static const char *TAG = "st25r3916/pcd";
 #define ST25R_TIMEOUT_ANTICOLL  8
 #define ST25R_TIMEOUT_SELECT    8
 #define ST25R_TIMEOUT_HALT_MS   2
+#define ST25R_TIMEOUT_NTAG_WRITE_MS 15
+#define ST25R_NTAG_FIRST_DATA_PAGE  0x04
+#define ST25R_NTAG_LAST_CC_PAGE     0xDD /* NTAG216: 872 bytes from page 4. */
 
 static inline uint8_t bcc8(const uint8_t *p)
 {
@@ -145,6 +148,14 @@ esp_err_t st25r_pcd_configure(st25r_handle_t h)
 /* ------------------------------------------------------------------------- */
 /* Low level NFC-A transactions                                              */
 /* ------------------------------------------------------------------------- */
+static bool pcd_send_with_crc(st25r_handle_t h, const uint8_t *tx, uint16_t tx_len)
+{
+    return st25r_reg_write8(h, ST25R_REG_ISO14443A, 0x00) &&
+           st25r_reg_clear(h, ST25R_REG_AUX_DEF, ST25R_AUX_NO_CRC_RX) && st25r_irq_clear(h) &&
+           st25r_cmd(h, ST25R_CMD_CLEAR_FIFO) && st25r_fifo_write(h, tx, tx_len) &&
+           st25r_tx_bytes(h, tx_len, 0) && st25r_cmd(h, ST25R_CMD_TRANSMIT_WITH_CRC);
+}
+
 esp_err_t st25r_pcd_transceive(st25r_handle_t h, const uint8_t *tx, uint16_t tx_len, uint8_t *rx,
                                uint16_t *rx_len, uint32_t timeout_ms)
 {
@@ -152,10 +163,7 @@ esp_err_t st25r_pcd_transceive(st25r_handle_t h, const uint8_t *tx, uint16_t tx_
         return ESP_ERR_INVALID_ARG;
     }
     write_fwt(h, timeout_ms);
-    if (!st25r_reg_write8(h, ST25R_REG_ISO14443A, 0x00) ||
-        !st25r_reg_clear(h, ST25R_REG_AUX_DEF, ST25R_AUX_NO_CRC_RX) || !st25r_irq_clear(h) ||
-        !st25r_cmd(h, ST25R_CMD_CLEAR_FIFO) || !st25r_fifo_write(h, tx, tx_len) ||
-        !st25r_tx_bytes(h, tx_len, 0) || !st25r_cmd(h, ST25R_CMD_TRANSMIT_WITH_CRC)) {
+    if (!pcd_send_with_crc(h, tx, tx_len)) {
         return ESP_FAIL;
     }
 
@@ -497,6 +505,68 @@ esp_err_t st25r_reader_transceive(st25r_handle_t h, const uint8_t *tx, uint16_t 
     memcpy(rx, raw, len);
     *rx_len = len;
     return ESP_OK;
+}
+
+static esp_err_t pcd_receive_ntag_ack(st25r_handle_t h)
+{
+    const uint32_t framing_err = ST25R_IRQ_ERR1 | ST25R_IRQ_ERR2 | ST25R_IRQ_COL;
+    uint32_t irq = st25r_wait_irq(h, ST25R_IRQ_RXE | ST25R_IRQ_NRE, ST25R_TIMEOUT_NTAG_WRITE_MS);
+    if (!(irq & ST25R_IRQ_RXE)) {
+        return (irq & framing_err) ? ESP_ERR_INVALID_RESPONSE : ESP_ERR_TIMEOUT;
+    }
+
+    /* The IRQ helper reads the error register before MAIN_IRQ, so check once
+     * more after RXE. An exact 4-bit reply has no trailing CRC or parity:
+     * like RFAL, accept PAR/CRC flags only for that incomplete-byte shape. */
+    uint32_t trailing_irq = 0;
+    uint16_t bytes = 0;
+    uint8_t bits = 0;
+    if (!st25r_irq_read(h, &trailing_irq) || !st25r_fifo_size(h, &bytes, &bits)) {
+        return ESP_FAIL;
+    }
+    if (((irq | trailing_irq) & framing_err) || bytes != 1 || bits != 4) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    uint8_t reply = 0;
+    if (!st25r_fifo_read(h, &reply, 1)) {
+        return ESP_FAIL;
+    }
+    switch (reply & 0x0F) {
+    case 0x0A:
+        return ESP_OK;
+    case 0x00:
+    case 0x01:
+    case 0x04:
+    case 0x05:
+        return ESP_ERR_NOT_ALLOWED;
+    default:
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+}
+
+esp_err_t st25r_reader_ntag_write_page(st25r_handle_t h, uint8_t page, const uint8_t data[4])
+{
+    if (!h || !h->ready || !data || page < ST25R_NTAG_FIRST_DATA_PAGE || page > ST25R_NTAG_LAST_CC_PAGE) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    st25r_lock(h);
+    if (!h->reader_active) {
+        st25r_unlock(h);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const uint8_t frame[] = {0xA2, page, data[0], data[1], data[2], data[3]};
+    esp_err_t err = ESP_FAIL;
+    if (write_fwt(h, ST25R_TIMEOUT_NTAG_WRITE_MS) && pcd_send_with_crc(h, frame, sizeof(frame))) {
+        err = pcd_receive_ntag_ack(h);
+    }
+    if (err != ESP_OK) {
+        st25r_cmd(h, ST25R_CMD_CLEAR_FIFO);
+    }
+    st25r_unlock(h);
+    return err;
 }
 
 esp_err_t st25r_reader_halt(st25r_handle_t h)

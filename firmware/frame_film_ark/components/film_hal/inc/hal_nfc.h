@@ -5,6 +5,7 @@
  * INCLUDES
  */
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -60,6 +61,12 @@ typedef enum {
     HAL_NFC_DATA_M1_BLOCKS = 2,
 } hal_nfc_data_format_t;
 
+typedef enum {
+    HAL_NFC_WRITE_READ_ONLY = 0,
+    HAL_NFC_WRITE_TEMPORARY = 1,
+    HAL_NFC_WRITE_PERSISTENT = 2,
+} hal_nfc_write_mode_t;
+
 typedef struct {
     hal_nfc_kind_t kind;
     hal_nfc_data_format_t data_format;
@@ -69,6 +76,7 @@ typedef struct {
     uint8_t uid[10];
     const uint8_t *mem;     /* NTAG 页镜像 / M1 块镜像，可为 NULL */
     uint16_t mem_len;
+    hal_nfc_write_mode_t write_mode;
 } hal_nfc_card_t;
 
 /*********************************************************************
@@ -84,12 +92,19 @@ esp_err_t hal_nfc_reader_end(void);
 esp_err_t hal_nfc_reader_poll(hal_nfc_card_t *card, uint32_t timeout_ms);
 esp_err_t hal_nfc_reader_transceive(const uint8_t *tx, uint16_t tx_len,
                                     uint8_t *rx, uint16_t *rx_len, uint32_t timeout_ms);
+/* NFC-A reader, selected NTAG with verified CC/type bounds. ESP_ERR_NOT_ALLOWED means tag NAK. */
+esp_err_t hal_nfc_reader_ntag_write_page(uint8_t page, const uint8_t data[4]);
 esp_err_t hal_nfc_reader_halt(void);
 
 esp_err_t hal_nfc_emu_start(const hal_nfc_card_t *card);
 esp_err_t hal_nfc_emu_stop(void);
 esp_err_t hal_nfc_emu_set_card(const hal_nfc_card_t *card);
 bool hal_nfc_emu_running(void);
+/* 持久 NTAG 改动回填镜像的用户页。changed == NULL 时复制当前全部用户页。
+   freeze 禁止剩余模拟期间的新写入。 */
+esp_err_t hal_nfc_ntag_capture(uint8_t *image, uint16_t image_len, bool freeze, bool *changed);
+/* 读取模拟中 NTAG 的完整 CC 数据区。失败时 *length 为 0，不修改 out。 */
+esp_err_t hal_nfc_ntag_read_data_area(uint8_t *out, size_t capacity, size_t *length);
 
 /**
  * 读卡侧：用候选密钥把 M1（1K/2K/4K）整卡导出成块镜像。
@@ -101,7 +116,8 @@ esp_err_t hal_nfc_m1_read(const hal_nfc_card_t *card, uint8_t *blocks, uint16_t 
                           const uint8_t *keys, uint8_t key_count, bool try_key_b,
                           uint16_t *blocks_read, uint8_t *sectors_read);
 
-bool hal_nfc_irq_active(void);
+bool hal_nfc_wakeup_pending(void);
+/* ESP_ERR_NOT_FINISHED means a reader field or IRQ is still pending. */
 esp_err_t hal_nfc_sleep_arm(void);
 void hal_nfc_sleep_disarm(void);
 bool hal_nfc_sleep_armed(void);
