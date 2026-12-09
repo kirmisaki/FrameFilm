@@ -7,6 +7,7 @@ enum {
     TLV_LOCK_CONTROL = 0x01,
     TLV_MEMORY_CONTROL = 0x02,
     TLV_NDEF = 0x03,
+    TLV_PROPRIETARY = 0xFD,
     TLV_TERMINATOR = 0xFE,
     TLV_EXTENDED_LENGTH = 0xFF,
     TLV_MAX_LENGTH = 0xFFFE,
@@ -268,6 +269,25 @@ static wallet_ndef_result_t check_control_tlv(uint8_t type, const uint8_t *value
     return WALLET_NDEF_OK;
 }
 
+static bool read_tlv_length(const uint8_t *area, size_t area_size, size_t *pos, size_t *len)
+{
+    if (*pos == area_size) {
+        return false;
+    }
+    *len = area[(*pos)++];
+    if (*len == TLV_EXTENDED_LENGTH) {
+        if (area_size - *pos < 2) {
+            return false;
+        }
+        *len = ((size_t)area[*pos] << 8) | area[*pos + 1];
+        *pos += 2;
+        if (*len < TLV_EXTENDED_LENGTH || *len > TLV_MAX_LENGTH) {
+            return false;
+        }
+    }
+    return *len <= area_size - *pos;
+}
+
 wallet_ndef_result_t wallet_ndef_find(const uint8_t *area, size_t area_size,
                                      const uint8_t **message, size_t *message_len)
 {
@@ -288,21 +308,8 @@ wallet_ndef_result_t wallet_ndef_find(const uint8_t *area, size_t area_size,
         if (type == TLV_TERMINATOR) {
             break;
         }
-        if (pos == area_size) {
-            return WALLET_NDEF_INVALID;
-        }
-        size_t len = area[pos++];
-        if (len == TLV_EXTENDED_LENGTH) {
-            if (area_size - pos < 2) {
-                return WALLET_NDEF_INVALID;
-            }
-            len = ((size_t)area[pos] << 8) | area[pos + 1];
-            pos += 2;
-            if (len < TLV_EXTENDED_LENGTH || len > TLV_MAX_LENGTH) {
-                return WALLET_NDEF_INVALID;
-            }
-        }
-        if (len > area_size - pos) {
+        size_t len;
+        if (!read_tlv_length(area, area_size, &pos, &len)) {
             return WALLET_NDEF_INVALID;
         }
         if (type == TLV_NDEF) {
@@ -325,6 +332,80 @@ wallet_ndef_result_t wallet_ndef_find(const uint8_t *area, size_t area_size,
         pos += len;
     }
     return WALLET_NDEF_EMPTY;
+}
+
+wallet_ndef_result_t wallet_ndef_prepare_blank(uint8_t *area, size_t area_size,
+                                              const uint8_t *message, size_t message_len,
+                                              size_t *tlv_offset, size_t *write_end)
+{
+    if (!area || !message || !tlv_offset || !write_end || !message_valid(message, message_len, NULL)) {
+        return WALLET_NDEF_INVALID;
+    }
+
+    size_t offset = 0;
+    bool empty_ndef = false;
+    for (size_t pos = 0; pos < area_size;) {
+        size_t start = pos;
+        uint8_t type = area[pos++];
+        if (type == TLV_NULL) {
+            continue;
+        }
+        if (type == TLV_TERMINATOR) {
+            if (!empty_ndef) {
+                offset = start;
+            }
+            for (; pos < area_size; ++pos) {
+                if (area[pos] != 0) {
+                    return WALLET_NDEF_OCCUPIED;
+                }
+            }
+            break;
+        }
+
+        size_t len;
+        if (!read_tlv_length(area, area_size, &pos, &len)) {
+            return WALLET_NDEF_INVALID;
+        }
+        if (type == TLV_NDEF) {
+            if (len) {
+                return message_valid(area + pos, len, NULL) ? WALLET_NDEF_OCCUPIED : WALLET_NDEF_INVALID;
+            }
+            if (empty_ndef) {
+                return WALLET_NDEF_INVALID;
+            }
+            empty_ndef = true;
+            offset = start;
+        } else if (type == TLV_PROPRIETARY) {
+            return WALLET_NDEF_OCCUPIED;
+        } else if (type == TLV_LOCK_CONTROL || type == TLV_MEMORY_CONTROL) {
+            if (empty_ndef) {
+                return WALLET_NDEF_INVALID;
+            }
+            wallet_ndef_result_t result = check_control_tlv(type, area + pos, len, area_size);
+            if (result != WALLET_NDEF_OK) {
+                return result;
+            }
+            offset = pos + len;
+        } else {
+            return WALLET_NDEF_UNSUPPORTED;
+        }
+        pos += len;
+    }
+
+    size_t remaining = area_size - offset;
+    if (message_len > wallet_ndef_message_capacity(remaining)) {
+        return WALLET_NDEF_NO_SPACE;
+    }
+    size_t header_size = tlv_header_size(message_len);
+    size_t span = header_size + message_len;
+    if (span < remaining) {
+        ++span;
+    }
+    memmove(area + offset + header_size, message, message_len);
+    write_tlv(area + offset, span, message_len);
+    *tlv_offset = offset;
+    *write_end = offset + span;
+    return WALLET_NDEF_OK;
 }
 
 static bool display_control(uint32_t scalar)

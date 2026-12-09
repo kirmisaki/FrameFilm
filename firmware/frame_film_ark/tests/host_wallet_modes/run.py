@@ -13,9 +13,10 @@ WALLET = APP / "apps/wallet"
 FUNCTIONS = """
 wallet_index_for_id wallet_cfg_load app_wallet_nfc_enabled wallet_schedule_save wallet_capture wallet_flush
 wallet_end_emu wallet_stop_emu wallet_type_name wallet_card_to_hal wallet_start_emu
-app_wallet_emu_sync app_wallet_emu_active wallet_card_ndef_area wallet_scan_preview wallet_build_snapshot
-wallet_cancel_scan wallet_take_pending wallet_select wallet_set_write_mode wallet_next_prev
-app_wallet_tick wallet_on_event app_wallet_leave app_wallet_sleep_prepare wallet_ui_on_key
+app_wallet_emu_sync app_wallet_emu_active wallet_card_ndef_area wallet_scan_preview wallet_saved_ndef wallet_build_snapshot
+wallet_cancel_scan wallet_take_pending wallet_tag_write_finished wallet_arm_tag_write wallet_tag_write_task wallet_start_tag_write
+wallet_select wallet_set_write_mode wallet_next_prev app_wallet_tick wallet_on_event wallet_on_back
+app_wallet_leave app_wallet_sleep_prepare wallet_ui_on_key
 crc32_begin crc32_feed crc32_end get16be get32be sess_free sess_expire resp
 wallet_status_from_store ble_card_begin ble_card_data build_ndef_ntag ble_card_commit
 wallet_ndef_chunk wallet_export_ndef ble_wallet_ctrl app_wallet_on_ble_cmd
@@ -23,7 +24,7 @@ wallet_ndef_chunk wallet_export_ndef ble_wallet_ctrl app_wallet_on_ble_cmd
 GLOBALS = """
 m_mode m_scan_state m_scan_cancel m_emu_resync m_scan_result m_scan_running m_snap m_command_status
 m_cfg m_cfg_loaded m_emu_id m_emu_write_mode m_store_dirty m_selection_pending m_save_failed m_sleep_prepared
-m_dirty_since m_last_write m_last_save_attempt m_sess
+m_dirty_since m_last_write m_last_save_attempt m_sess m_tag_write_result m_tag_task_result m_tag_write
 """.split()
 
 
@@ -49,7 +50,7 @@ def main():
     definitions = r"^#define (?:WALLET_(?:TAG|CFG_VER|MODE_|SCAN_|CMD_|CONTENT_|NDEF_CHUNK)|WST_|APP_UI_REQ_WALLET_CMD)[^\n]+"
     declarations = re.findall(definitions, source, re.MULTILINE)
     declarations.extend(re.findall(r"^#define (?:BLE_FILM_TRANS_CH_NFC_|BLE_NFC_CHUNK_MAX)[^\n]+", ble, re.MULTILINE))
-    for name in ("wallet_snapshot_t", "wallet_cfg_t", "wallet_ble_sess_t"):
+    for name in ("wallet_snapshot_t", "wallet_cfg_t", "wallet_ble_sess_t", "wallet_tag_write_t"):
         declarations.append(extract(source, rf"^typedef struct \{{[^}}]+\}} {name};"))
     declarations.extend(extract(source, rf"^static [^\n;]+\b{name}\b[^\n;]*;") for name in GLOBALS)
     functions = [extract_function(store, "wallet_card_image_size", "app_wallet_store.c")]

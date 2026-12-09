@@ -1,4 +1,4 @@
-"""Build and run the NTAG test against the production command handler."""
+"""Build and run the host NTAG emulation and reader tests."""
 import os
 from pathlib import Path
 import shutil
@@ -17,15 +17,23 @@ stubs = {
     "driver/spi_master.h": "typedef int spi_host_device_t; typedef void *spi_device_handle_t;",
     "esp_err.h": """
         typedef int esp_err_t;
-        enum { ESP_OK, ESP_ERR_INVALID_ARG, ESP_ERR_INVALID_STATE, ESP_ERR_INVALID_SIZE };
+        enum { ESP_OK, ESP_FAIL, ESP_ERR_INVALID_ARG, ESP_ERR_INVALID_STATE, ESP_ERR_INVALID_SIZE,
+               ESP_ERR_TIMEOUT, ESP_ERR_INVALID_RESPONSE, ESP_ERR_NOT_FOUND, ESP_ERR_NOT_ALLOWED };
+        const char *esp_err_to_name(esp_err_t err);
     """,
     "esp_log.h": """
         #include <stdio.h>
         #define ESP_LOGI(tag, ...) do { (void)(tag); if (0) printf(__VA_ARGS__); } while (0)
         #define ESP_LOGD(tag, ...) ESP_LOGI(tag, __VA_ARGS__)
+        #define ESP_LOGE(tag, ...) ESP_LOGI(tag, __VA_ARGS__)
     """,
-    "freertos/FreeRTOS.h": "typedef unsigned UBaseType_t; typedef int BaseType_t;",
-    "freertos/task.h": "typedef void *TaskHandle_t;",
+    "esp_timer.h": "#include <stdint.h>\nint64_t esp_timer_get_time(void);",
+    "freertos/FreeRTOS.h": """
+        typedef unsigned UBaseType_t;
+        typedef int BaseType_t;
+        #define pdMS_TO_TICKS(ms) (ms)
+    """,
+    "freertos/task.h": "typedef void *TaskHandle_t; void vTaskDelay(unsigned ticks);",
     "freertos/semphr.h": "typedef void *SemaphoreHandle_t;",
     "soc/spi_struct.h": "typedef struct spi_dev spi_dev_t;",
 }
@@ -35,12 +43,16 @@ with tempfile.TemporaryDirectory() as directory:
         stub = build / name
         stub.parent.mkdir(parents=True, exist_ok=True)
         stub.write_text(f"#pragma once\n{contents}\n", encoding="utf-8")
-    exe = build / ("test_ntag.exe" if os.name == "nt" else "test_ntag")
-    subprocess.run(
-        [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-         "-I", str(build), "-I", str(library / "include"), "-I", str(library / "src"),
-         str(library / "src" / "st25r3916_ntag.c"), str(tests / "test_ntag.c"),
-         "-o", str(exe)],
-        check=True,
-    )
-    subprocess.run([str(exe)], check=True)
+    for name, source in [
+        ("test_ntag", "st25r3916_ntag.c"),
+        ("test_ntag_reader", "st25r3916_pcd.c"),
+    ]:
+        exe = build / (name + (".exe" if os.name == "nt" else ""))
+        subprocess.run(
+            [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+             "-I", str(build), "-I", str(library / "include"), "-I", str(library / "src"),
+             str(library / "src" / source), str(tests / (name + ".c")),
+             "-o", str(exe)],
+            check=True,
+        )
+        subprocess.run([str(exe)], check=True)

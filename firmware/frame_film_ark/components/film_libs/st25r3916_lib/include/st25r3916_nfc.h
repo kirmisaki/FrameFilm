@@ -161,6 +161,10 @@ esp_err_t st25r_reader_poll(st25r_handle_t h, st25r_card_t *card, uint32_t timeo
 esp_err_t st25r_reader_transceive(st25r_handle_t h, const uint8_t *tx, uint16_t tx_len, uint8_t *rx,
                                   uint16_t *rx_len, uint32_t timeout_ms);
 
+/** Write a page in the selected NTAG21x CC data area. Caller checks its exact capacity.
+ *  A tag NAK returns ESP_ERR_NOT_ALLOWED. */
+esp_err_t st25r_reader_ntag_write_page(st25r_handle_t h, uint8_t page, const uint8_t data[4]);
+
 /** @brief Send HLTA to put the selected card into the halt state. */
 esp_err_t st25r_reader_halt(st25r_handle_t h);
 

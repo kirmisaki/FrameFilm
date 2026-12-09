@@ -10,6 +10,8 @@ typedef enum {
     WALLET_NDEF_EMPTY,
     WALLET_NDEF_INVALID,
     WALLET_NDEF_UNSUPPORTED,
+    WALLET_NDEF_OCCUPIED,
+    WALLET_NDEF_NO_SPACE,
 } wallet_ndef_result_t;
 
 typedef enum {
@@ -30,6 +32,11 @@ bool wallet_ndef_write_message(uint8_t *area, size_t area_size,
 /* On success the returned message is a borrowed slice of area. */
 wallet_ndef_result_t wallet_ndef_find(const uint8_t *area, size_t area_size,
                                      const uint8_t **message, size_t *message_len);
+
+/* Replace a blank layout. A failure leaves area and the output offsets unchanged. */
+wallet_ndef_result_t wallet_ndef_prepare_blank(uint8_t *area, size_t area_size,
+                                              const uint8_t *message, size_t message_len,
+                                              size_t *tlv_offset, size_t *write_end);
 
 /* Preview only the first record. Output is NUL-terminated when space is available. */
 wallet_ndef_preview_t wallet_ndef_preview(const uint8_t *message, size_t message_len,

@@ -122,6 +122,12 @@ esp_err_t hal_nfc_reader_transceive(const uint8_t *tx, uint16_t tx_len,
     return st25r_reader_transceive(m_nfc, tx, tx_len, rx, rx_len, timeout_ms);
 }
 
+esp_err_t hal_nfc_reader_ntag_write_page(uint8_t page, const uint8_t data[4])
+{
+    if(m_nfc == NULL) return ESP_ERR_INVALID_STATE;
+    return st25r_reader_ntag_write_page(m_nfc, page, data);
+}
+
 esp_err_t hal_nfc_reader_halt(void)
 {
     if(m_nfc == NULL) return ESP_ERR_INVALID_STATE;

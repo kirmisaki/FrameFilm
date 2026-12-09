@@ -31,6 +31,7 @@
 #include "app_wallet.h"
 #include "app_wallet_store.h"
 #include "wallet_ndef.h"
+#include "wallet_ntag_writer.h"
 
 #if (SYS_NFC_ENABLE == 1)
 
@@ -43,12 +44,20 @@
 #define WALLET_SCAN_DONE            1
 #define WALLET_SCAN_FAIL            2
 #define WALLET_SCAN_UNSUPPORTED     3
+#define WALLET_SCAN_WRITE_CONFIRM   4
+#define WALLET_SCAN_WRITING         5
+#define WALLET_SCAN_WRITE_OK        6
+#define WALLET_SCAN_WRITE_FAIL      7
 
 #define WALLET_CMD_NEXT             1
 #define WALLET_CMD_PREV             2
 #define WALLET_CMD_ACTION           3
 #define WALLET_CMD_SYNC             4
 #define WALLET_CMD_WRITE_MODE       5
+#define WALLET_CMD_ARM_TAG_WRITE    6
+
+#define WALLET_TAG_WRITE_CHANGED    0x80
+#define WALLET_TAG_WRITE_NO_TAG     0x81
 
 #define WST_OK          0
 #define WST_BUSY        1
@@ -94,9 +103,12 @@ typedef struct {
     uint8_t copy_uid_len;
     uint8_t copy_uid[10];
     uint16_t copy_mem_len;
+    uint16_t write_ndef_len;
+    bool can_write_tag;
+    uint8_t tag_write_result;
     uint8_t copy_ndef_result;
     uint8_t copy_preview_kind;
-    char copy_preview[42];
+    char copy_preview[38];
 } wallet_snapshot_t;
 
 _Static_assert(sizeof(wallet_snapshot_t) <= UI_CMD_DATA_MAX, "wallet snapshot exceeds the UI queue payload");
@@ -116,6 +128,19 @@ typedef enum {
 
 static uint8_t m_mode = WALLET_MODE_EMU;
 static uint8_t m_scan_state = WALLET_SCAN_FAIL;
+static uint8_t m_tag_write_result;
+static atomic_int m_tag_task_result = -1;
+
+typedef struct {
+    uint8_t uid[7];
+    uint8_t kind;
+    uint16_t ndef_len;
+    char source_name[24];
+    uint8_t ndef[];
+} wallet_tag_write_t;
+
+/* app_task owns the confirmation until the RF task takes the job. */
+static wallet_tag_write_t *m_tag_write;
 
 static atomic_bool m_scan_cancel;
 static atomic_bool m_emu_resync;    // 读卡期间离开了卡包：等 reader_end 完成后再恢复模拟
@@ -147,6 +172,7 @@ static lv_obj_t *m_copy_sub;
 static lv_obj_t *m_copy_action;
 static lv_obj_t *m_copy_meta[4];
 static lv_obj_t *m_copy_cta;
+static lv_obj_t *m_copy_cta_label;
 
 /* BLE 会话 */
 typedef struct {
@@ -375,7 +401,8 @@ void app_wallet_emu_sync(void)
         atomic_store(&m_emu_resync, true);
         return;
     }
-    if(m_mode == WALLET_MODE_COPY) return;
+    if(m_mode == WALLET_MODE_COPY && m_scan_state != WALLET_SCAN_WRITE_OK &&
+       m_scan_state != WALLET_SCAN_WRITE_FAIL) return;
     if(!app_wallet_nfc_enabled() || !hal_nfc_ready())
     {
         wallet_stop_emu();
@@ -413,6 +440,12 @@ void app_wallet_set_nfc_enabled(uint8_t enable)
         return;
     }
     m_cfg.nfc_enable = enable;
+    if(!enable && m_scan_state == WALLET_SCAN_WRITING)
+    {
+        atomic_store(&m_scan_cancel, true);
+        m_scan_state = WALLET_SCAN_WRITE_FAIL;
+        m_tag_write_result = WALLET_NTAG_WRITE_CANCELLED;
+    }
     (void)service_param_app_save(SERVICE_PARAM_APP_ID_NFC_CFG, &m_cfg,
                                  (uint16_t)sizeof(m_cfg), WALLET_CFG_VER);
     app_wallet_emu_sync();
@@ -445,11 +478,20 @@ static void wallet_scan_preview(wallet_snapshot_t *snap, const wallet_card_t *ca
     }
 }
 
+static bool wallet_saved_ndef(const wallet_card_t *card, const uint8_t **message, size_t *len)
+{
+    if(!card) return false;
+    size_t area_len = 0;
+    const uint8_t *area = wallet_card_ndef_area(card, &area_len);
+    return wallet_ndef_find(area, area_len, message, len) == WALLET_NDEF_OK;
+}
+
 static void wallet_build_snapshot(wallet_snapshot_t *snap)
 {
     memset(snap, 0, sizeof(*snap));
     snap->mode = m_mode;
     snap->scan = m_scan_state;
+    snap->tag_write_result = m_tag_write_result;
     snap->count = (uint8_t)wallet_store_count();
     snap->current = (uint8_t)(snap->count ? wallet_store_current() : 0);
 
@@ -468,7 +510,8 @@ static void wallet_build_snapshot(wallet_snapshot_t *snap)
                  wallet_type_name(c->kind, c->data_format));
     }
 
-    if(m_mode == WALLET_MODE_COPY && m_scan_state == WALLET_SCAN_DONE)
+    if(m_mode == WALLET_MODE_COPY &&
+       (m_scan_state == WALLET_SCAN_DONE || m_scan_state == WALLET_SCAN_WRITE_CONFIRM))
     {
         const wallet_card_t *p = atomic_load(&m_scan_result);
         if(p != NULL)
@@ -478,8 +521,20 @@ static void wallet_build_snapshot(wallet_snapshot_t *snap)
             snap->copy_uid_len = p->uid_len;
             memcpy(snap->copy_uid, p->uid, sizeof(snap->copy_uid));
             snap->copy_mem_len = p->mem_len;
-            if(p->data_format == HAL_NFC_DATA_NTAG_PAGES) wallet_scan_preview(snap, p);
+            if(p->data_format == HAL_NFC_DATA_NTAG_PAGES)
+            {
+                wallet_scan_preview(snap, p);
+                const uint8_t *message;
+                size_t len;
+                snap->can_write_tag = p->uid_len == 7 && snap->copy_ndef_result == WALLET_NDEF_EMPTY &&
+                                     p->mem[15] == 0 && wallet_saved_ndef(c, &message, &len);
+            }
         }
+    }
+    if(m_tag_write && m_scan_state == WALLET_SCAN_WRITE_CONFIRM)
+    {
+        snap->write_ndef_len = m_tag_write->ndef_len;
+        memcpy(snap->name, m_tag_write->source_name, sizeof(snap->name));
     }
 
     if(m_save_failed || m_command_status == WST_SAVE)
@@ -580,6 +635,8 @@ static void wallet_take_pending(void)
 {
     wallet_card_t *p = atomic_exchange(&m_scan_result, NULL);
     if(p != NULL) wallet_free_card(p);
+    free(m_tag_write);
+    m_tag_write = NULL;
 }
 
 /**************************** 读卡任务 ****************************/
@@ -608,6 +665,9 @@ static const uint8_t k_m1_keys[][6] = {
     {0x5C, 0x8F, 0xF9, 0x99, 0x0D, 0xA2},
 };
 #define M1_KEY_COUNT ((uint8_t)(sizeof(k_m1_keys) / sizeof(k_m1_keys[0])))
+
+static wallet_card_t *wallet_read_ntag(const hal_nfc_card_t *id, wallet_scan_status_t *status,
+                                      bool full_image);
 
 static wallet_card_t *wallet_read_card(hal_nfc_card_t *id, wallet_scan_status_t *status)
 {
@@ -682,10 +742,14 @@ static wallet_card_t *wallet_read_card(hal_nfc_card_t *id, wallet_scan_status_t 
         return c;
     }
 
-    if(id->sak != 0x00)
-    {
-        return NULL;
-    }
+    return wallet_read_ntag(id, status, true);
+}
+
+static wallet_card_t *wallet_read_ntag(const hal_nfc_card_t *id, wallet_scan_status_t *status,
+                                      bool full_image)
+{
+    *status = WSCAN_UNSUPPORTED;
+    if(id->sak != 0x00) return NULL;
 
     uint8_t tx[2] = {0x60, 0x00};
     uint8_t rx[16] = {0};
@@ -700,6 +764,18 @@ static wallet_card_t *wallet_read_card(hal_nfc_card_t *id, wallet_scan_status_t 
     if(pages == 0)
     {
         return NULL;
+    }
+    if(!full_image)
+    {
+        /* Check AUTH0 before reading the user area. READ may wrap to page 0
+           at a protection boundary, which is not a usable tag image. */
+        pages -= 3;
+        tx[0] = 0x30;
+        tx[1] = (uint8_t)(pages - 4);
+        rx_len = sizeof(rx);
+        if(hal_nfc_reader_transceive(tx, sizeof(tx), rx, &rx_len, 50) != ESP_OK ||
+           rx_len != sizeof(rx) || rx[15] <= pages + 2)
+            return NULL;
     }
 
     uint16_t mem_len = (uint16_t)(pages * 4);
@@ -852,6 +928,111 @@ static void wallet_back_to_emu(void)
     app_wallet_emu_sync();
 }
 
+static void wallet_tag_write_finished(uint8_t result)
+{
+    m_tag_write_result = result;
+    m_scan_state = result == WALLET_NTAG_WRITE_OK ? WALLET_SCAN_WRITE_OK : WALLET_SCAN_WRITE_FAIL;
+    app_wallet_emu_sync();
+    wallet_post_snapshot();
+}
+
+static void wallet_arm_tag_write(void)
+{
+    if(m_scan_state != WALLET_SCAN_DONE || !app_wallet_nfc_enabled() || atomic_load(&m_scan_running)) return;
+    const wallet_card_t *src = wallet_store_get(wallet_store_current());
+    const wallet_card_t *tag = atomic_load(&m_scan_result);
+    if(!tag || tag->uid_len != 7 || tag->data_format != HAL_NFC_DATA_NTAG_PAGES) return;
+    const uint8_t *message;
+    size_t len;
+    if(!wallet_saved_ndef(src, &message, &len)) return;
+
+    wallet_ntag_write_result_t status = wallet_ntag_check_blank(tag, message, len);
+    if(status != WALLET_NTAG_WRITE_OK)
+    {
+        wallet_take_pending();
+        wallet_tag_write_finished(status);
+        return;
+    }
+    m_tag_write = malloc(sizeof(*m_tag_write) + len);
+    if(!m_tag_write)
+    {
+        wallet_take_pending();
+        wallet_tag_write_finished(WALLET_NTAG_WRITE_IO_ERROR);
+        return;
+    }
+    memcpy(m_tag_write->uid, tag->uid, sizeof(m_tag_write->uid));
+    m_tag_write->kind = tag->kind;
+    m_tag_write->ndef_len = (uint16_t)len;
+    memcpy(m_tag_write->ndef, message, len);
+    memcpy(m_tag_write->source_name, src->name, sizeof(m_tag_write->source_name));
+    m_scan_state = WALLET_SCAN_WRITE_CONFIRM;
+    wallet_post_snapshot();
+}
+
+static void wallet_tag_write_task(void *arg)
+{
+    wallet_tag_write_t *job = arg;
+    uint8_t result = WALLET_TAG_WRITE_NO_TAG;
+    TickType_t started = xTaskGetTickCount();
+    while(!atomic_load(&m_scan_cancel) && xTaskGetTickCount() - started < pdMS_TO_TICKS(5000))
+    {
+        hal_nfc_card_t id;
+        esp_err_t err = hal_nfc_reader_poll(&id, 250);
+        if(err == ESP_ERR_NOT_FOUND) continue;
+        if(err != ESP_OK)
+        {
+            result = WALLET_NTAG_WRITE_IO_ERROR;
+            break;
+        }
+        if(id.sak != 0 || id.uid_len != sizeof(job->uid) || memcmp(id.uid, job->uid, sizeof(job->uid)))
+        {
+            result = WALLET_TAG_WRITE_CHANGED;
+            break;
+        }
+        wallet_scan_status_t read_status;
+        wallet_card_t *target = wallet_read_ntag(&id, &read_status, false);
+        if(!target) result = WALLET_NTAG_WRITE_IO_ERROR;
+        else if(target->kind != job->kind || memcmp(target->uid, job->uid, sizeof(job->uid)))
+            result = WALLET_TAG_WRITE_CHANGED;
+        else result = wallet_ntag_write_blank(target, job->ndef, job->ndef_len, &m_scan_cancel);
+        wallet_free_card(target);
+        break;
+    }
+    (void)hal_nfc_reader_end();
+    free(job);
+
+    if(!atomic_load(&m_scan_cancel)) atomic_store(&m_tag_task_result, result);
+    atomic_store(&m_scan_running, false);
+    vTaskDelete(NULL);
+}
+
+static void wallet_start_tag_write(void)
+{
+    if(!m_tag_write || atomic_load(&m_scan_running) || !app_wallet_nfc_enabled()) return;
+    wallet_tag_write_t *job = m_tag_write;
+    m_tag_write = NULL;
+    wallet_take_pending();
+    if(hal_nfc_reader_begin() != ESP_OK)
+    {
+        free(job);
+        wallet_tag_write_finished(WALLET_NTAG_WRITE_IO_ERROR);
+        return;
+    }
+    m_scan_state = WALLET_SCAN_WRITING;
+    atomic_store(&m_tag_task_result, -1);
+    atomic_store(&m_scan_cancel, false);
+    atomic_store(&m_scan_running, true);
+    if(xTaskCreatePinnedToCore(wallet_tag_write_task, "wallet_write", 4096, job, 4, NULL, 1) != pdPASS)
+    {
+        atomic_store(&m_scan_running, false);
+        (void)hal_nfc_reader_end();
+        free(job);
+        wallet_tag_write_finished(WALLET_NTAG_WRITE_IO_ERROR);
+        return;
+    }
+    wallet_post_snapshot();
+}
+
 /**************************** app 接口 ****************************/
 static const char *wallet_enter_block_reason(void)
 {
@@ -996,8 +1177,13 @@ static void wallet_next_prev(int delta)
 void app_wallet_tick(void)
 {
     if(m_sleep_prepared) return;
-    if(!atomic_load(&m_scan_running) && atomic_exchange(&m_emu_resync, false))
-        app_wallet_emu_sync();
+    if(!atomic_load(&m_scan_running))
+    {
+        if(atomic_exchange(&m_emu_resync, false)) app_wallet_emu_sync();
+        int tag_result = atomic_exchange(&m_tag_task_result, -1);
+        if(tag_result >= 0 && m_mode == WALLET_MODE_COPY && m_scan_state == WALLET_SCAN_WRITING)
+            wallet_tag_write_finished((uint8_t)tag_result);
+    }
     if(!wallet_capture(false) || (!m_store_dirty && !m_selection_pending)) return;
     TickType_t now = xTaskGetTickCount();
     if(m_save_failed && now - m_last_save_attempt < pdMS_TO_TICKS(1000)) return;
@@ -1031,7 +1217,12 @@ static void wallet_on_event(const app_event_t *e)
         }
         case WALLET_CMD_ACTION:
             if(m_mode != WALLET_MODE_COPY) break;
-            if(m_scan_state == WALLET_SCAN_SCANNING)
+            if(m_scan_state == WALLET_SCAN_WRITE_CONFIRM)
+            {
+                wallet_start_tag_write();
+            }
+            else if(m_scan_state == WALLET_SCAN_WRITING || m_scan_state == WALLET_SCAN_WRITE_OK ||
+                    m_scan_state == WALLET_SCAN_SCANNING)
             {
                 wallet_back_to_emu();
                 wallet_post_snapshot();
@@ -1045,16 +1236,17 @@ static void wallet_on_event(const app_event_t *e)
                 wallet_start_read();
             }
             break;
+        case WALLET_CMD_ARM_TAG_WRITE:
+            if(m_mode == WALLET_MODE_COPY) wallet_arm_tag_write();
+            break;
         default: break;
         }
         return;
     }
 
-    if(e->type == APP_EVT_SYS && e->cmd == SYS_EVT_NFC_SCAN_DONE && e->len >= 1)
-    {
+    if(e->type == APP_EVT_SYS && e->cmd == SYS_EVT_NFC_SCAN_DONE && e->len == 1 &&
+       m_mode == WALLET_MODE_COPY && m_scan_state == WALLET_SCAN_SCANNING)
         wallet_on_scan_done(e->payload[0]);
-        return;
-    }
 }
 
 static bool wallet_on_double(void)
@@ -1068,6 +1260,14 @@ static bool wallet_on_double(void)
 static bool wallet_on_back(void)
 {
     if(m_mode != WALLET_MODE_COPY) return false;
+    if(m_scan_state == WALLET_SCAN_WRITE_CONFIRM)
+    {
+        free(m_tag_write);
+        m_tag_write = NULL;
+        m_scan_state = WALLET_SCAN_DONE;
+        wallet_post_snapshot();
+        return true;
+    }
     if(m_scan_state == WALLET_SCAN_DONE && app_wallet_nfc_enabled())
     {
         /* 已读到卡但暂不复制：丢弃这次结果，回到读卡页继续读下一张 */
@@ -1170,6 +1370,69 @@ static void wallet_show_copy_content(void)
     lv_label_set_text(m_copy_meta[3], content);
 }
 
+static const char *wallet_write_failure(uint8_t result)
+{
+    switch(result)
+    {
+    case WALLET_TAG_WRITE_CHANGED: return app_text("目标标签已换", "TARGET CHANGED");
+    case WALLET_TAG_WRITE_NO_TAG: return app_text("未检测到标签", "TAG NOT DETECTED");
+    case WALLET_NTAG_WRITE_READ_ONLY: return app_text("标签不可写", "TAG IS READ ONLY");
+    case WALLET_NTAG_WRITE_OCCUPIED: return app_text("标签已有数据", "TAG IS NOT EMPTY");
+    case WALLET_NTAG_WRITE_NO_SPACE: return app_text("标签容量不足", "TAG IS TOO SMALL");
+    case WALLET_NTAG_WRITE_UNSUPPORTED: return app_text("标签布局暂不支持", "UNSUPPORTED TAG LAYOUT");
+    case WALLET_NTAG_WRITE_CANCELLED: return app_text("写入已取消", "WRITE CANCELLED");
+    default: return app_text("请重新贴卡检查内容", "TAP TAG AGAIN TO CHECK CONTENT");
+    }
+}
+
+static void wallet_show_tag_write(void)
+{
+    bool confirm = m_snap.scan == WALLET_SCAN_WRITE_CONFIRM;
+    const char *title;
+    const char *sub;
+    const char *hint;
+    switch(m_snap.scan)
+    {
+    case WALLET_SCAN_WRITE_CONFIRM:
+        title = app_text("写入空白标签", "WRITE TO BLANK TAG");
+        sub = app_text("保持同一张标签贴近设备", "KEEP THE SAME TAG ON THE DEVICE");
+        hint = app_text("确认写入  返回取消", "ENTER WRITE  BACK CANCEL");
+        break;
+    case WALLET_SCAN_WRITING:
+        title = app_text("正在写入标签", "WRITING TAG");
+        sub = app_text("请保持标签贴近设备", "KEEP TAG ON THE DEVICE");
+        hint = app_text("返回取消", "BACK CANCEL");
+        break;
+    case WALLET_SCAN_WRITE_OK:
+        title = app_text("写入成功", "WRITE COMPLETE");
+        sub = app_text("已回读核对内容", "CONTENT READ BACK AND VERIFIED");
+        hint = app_text("确认返回卡包", "ENTER RETURN TO WALLET");
+        break;
+    default:
+        title = app_text("写入未完成", "WRITE NOT COMPLETE");
+        sub = wallet_write_failure(m_snap.tag_write_result);
+        hint = app_text("确认重新读卡  返回卡包", "ENTER SCAN AGAIN  BACK WALLET");
+        break;
+    }
+
+    lv_label_set_text(m_copy_title, title);
+    lv_label_set_text(m_copy_sub, sub);
+    lv_obj_set_hidden(m_copy_action, true);
+    lv_obj_set_hidden(m_copy_cta, !confirm);
+    app_shell_set_text(&m_shell, hint, app_text("卡包", "WALLET"));
+    for(int i = 0; i < 4; ++i) lv_label_set_text(m_copy_meta[i], "");
+    if(confirm)
+    {
+        lv_label_set_text_fmt(m_copy_meta[0], app_text("目标   %s · %02X%02X", "TAG   %s / %02X%02X"),
+                              wallet_type_name(m_snap.copy_kind, m_snap.copy_format),
+                              m_snap.copy_uid[5], m_snap.copy_uid[6]);
+        lv_label_set_text_fmt(m_copy_meta[2], app_text("NDEF   %u 字节", "NDEF   %u BYTES"),
+                              (unsigned)m_snap.write_ndef_len);
+        lv_label_set_text_fmt(m_copy_meta[3], app_text("来源   %s", "SOURCE   %s"), m_snap.name);
+        lv_label_set_text(m_copy_cta_label, app_text("确认写入     ENTER", "WRITE TAG  ENTER"));
+    }
+}
+
 static void wallet_ui_apply_snapshot(void)
 {
     if(m_snap.mode == WALLET_MODE_EMU)
@@ -1269,12 +1532,18 @@ static void wallet_ui_apply_snapshot(void)
     /* COPY */
     lv_obj_set_hidden(m_emu_page, true);
     lv_obj_set_hidden(m_copy_page, false);
+    if(m_snap.scan >= WALLET_SCAN_WRITE_CONFIRM)
+    {
+        wallet_show_tag_write();
+        return;
+    }
     const char *hint = app_text("单击取消  返回退出  长按休眠",
                                 "ENTER CANCEL  BACK EXIT  HOLD SLEEP");
     if(m_snap.scan == WALLET_SCAN_DONE)
     {
-        hint = app_text("单击复制  返回继续读卡  长按休眠",
-                        "ENTER COPY  BACK READ AGAIN  HOLD SLEEP");
+        hint = m_snap.can_write_tag ? app_text("下键写卡  确认复制  返回重读",
+                                               "DOWN WRITE TAG  ENTER COPY  BACK RESCAN") :
+               app_text("单击复制  返回继续读卡  长按休眠", "ENTER COPY  BACK READ AGAIN  HOLD SLEEP");
     }
     else if(m_snap.scan == WALLET_SCAN_FAIL || m_snap.scan == WALLET_SCAN_UNSUPPORTED)
     {
@@ -1323,6 +1592,7 @@ static void wallet_ui_apply_snapshot(void)
         lv_label_set_text_fmt(m_copy_meta[2], app_text("容量   %u 字节", "SIZE   %u BYTES"),
                               (unsigned)m_snap.copy_mem_len);
         wallet_show_copy_content();
+        lv_label_set_text(m_copy_cta_label, app_text("复制卡         ENTER", "COPY CARD  ENTER"));
         lv_obj_set_hidden(m_copy_cta, false);
         lv_obj_set_hidden(m_copy_action, true);
     }
@@ -1398,7 +1668,12 @@ static void wallet_ui_on_key(input_press_type_t key)
         }
         return;
     }
-    if(key == INPUT_PRESS_SHORT)
+    if(key == INPUT_PRESS_DOWN && m_snap.scan == WALLET_SCAN_DONE && m_snap.can_write_tag)
+    {
+        uint8_t cmd = WALLET_CMD_ARM_TAG_WRITE;
+        (void)app_manager_post_ui_msg(APP_UI_REQ_WALLET_CMD, &cmd, 1);
+    }
+    else if(key == INPUT_PRESS_SHORT)
     {
         uint8_t cmd = WALLET_CMD_ACTION;
         (void)app_manager_post_ui_msg(APP_UI_REQ_WALLET_CMD, &cmd, 1);
@@ -1509,9 +1784,9 @@ static void wallet_ui_create(lv_obj_t *root)
     lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(panel, 10, LV_PART_MAIN);
     wallet_label(panel, &lv_font_unscii_16, lv_color_black(), "NFC");
-    m_copy_title = wallet_label(panel, app_font_body(), lv_color_black(),
+    m_copy_title = wallet_label(panel, &ui_font_wallet_name, lv_color_black(),
                                 app_text("正在读卡…", "READING..."));
-    m_copy_sub = wallet_label(panel, app_font_small(), lv_color_black(),
+    m_copy_sub = wallet_label(panel, &ui_font_wallet_name, lv_color_black(),
                               app_text("将卡片贴在设备 NFC 区域", "PLACE CARD ON NFC AREA"));
     m_copy_action = wallet_label(panel, app_font_small(), lv_color_black(),
                                  app_text("单击取消", "ENTER CANCEL"));
@@ -1520,6 +1795,7 @@ static void wallet_ui_create(lv_obj_t *root)
     {
         m_copy_meta[i] = wallet_label(m_copy_page, app_font_small(), lv_color_black(), "");
     }
+    lv_obj_set_style_text_font(m_copy_meta[0], &ui_font_wallet_name, LV_PART_MAIN);
     lv_obj_set_style_text_font(m_copy_meta[3], &ui_font_wallet_name, LV_PART_MAIN);
     lv_obj_set_size(m_copy_meta[3], WALLET_COVER_W, ui_font_wallet_name.line_height);
     lv_label_set_long_mode(m_copy_meta[3], LV_LABEL_LONG_DOT);
@@ -1528,8 +1804,8 @@ static void wallet_ui_create(lv_obj_t *root)
     lv_obj_set_flex_flow(m_copy_cta, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(m_copy_cta, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(m_copy_cta, 18, LV_PART_MAIN);
-    wallet_label(m_copy_cta, app_font_body(), lv_color_white(),
-                 app_text("复制卡         ENTER", "COPY CARD  ENTER"));
+    m_copy_cta_label = wallet_label(m_copy_cta, &ui_font_wallet_name, lv_color_white(),
+                                     app_text("复制卡         ENTER", "COPY CARD  ENTER"));
     lv_obj_set_hidden(m_copy_cta, true);
 
     wallet_ui_apply_snapshot();

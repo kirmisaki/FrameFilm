@@ -32,13 +32,13 @@ Ark 在读卡结果页预览首条 UTF-8 文本或 HTTP(S) 网址。贴一张实
 
 ## 向实体 NTAG 写入 NDEF
 
-Chameleon Ultra 的 NTAG 命令能读取实体标签，也能写指定页，另有一套独立的模拟卡页操作。Ark 的 `st25r_ntag_write_memory()` 修改的是模拟任务的 RAM。实体读卡走 `hal_nfc_reader_transceive()`，目前通过版本查询识别 NTAG21x，再读出页面。将来从 Ark 把文本或网址写到标签时，应该复用这段读卡流程来识别目标，再把普通 NDEF 交给读卡端写入。[Chameleon Ultra 的实体标签写页入口](https://github.com/RfidResearchGroup/ChameleonUltra/blob/6009a5fb8adbb92d3efb548eaac9e501bd179801/software/script/chameleon_cli_unit.py#L4144) · [Ark 读卡应用](../../firmware/frame_film_ark/components/film_app/apps/wallet/app_wallet.c#L612) · [Ark 模拟卡写入](../../firmware/frame_film_ark/components/film_libs/st25r3916_lib/src/st25r3916_ntag.c#L395)
+Chameleon Ultra 提供实体标签读写页操作，模拟卡的数据区则由独立命令管理。Ark 将实体写入做成卡包操作。用户选定普通 NDEF 后，设备沿用读卡端的 NTAG21x 型号识别，再由读卡任务把消息写入目标标签。[Chameleon Ultra 的实体标签写页入口](https://github.com/RfidResearchGroup/ChameleonUltra/blob/6009a5fb8adbb92d3efb548eaac9e501bd179801/software/script/chameleon_cli_unit.py#L4144) · [Ark 卡包](../../firmware/frame_film_ark/components/film_app/apps/wallet/app_wallet.c)
 
-当前驱动从 FIFO 取到末字节的有效位数后，只向上返回总字节数。因此上层无法单凭接口返回值判断收到的是 4 位 ACK，还是普通单字节帧。NXP 规定实体 NTAG 的写入应答为 4 位，ST 的 RFAL 写入实现也同时检查应答位数和状态值。应先在 Ark 的读卡驱动里保留这项信息，并分开报告拒写、超时和通信错误。已有普通读帧的 CRC 校验继续按原路径执行。[Ark 读卡收帧](../../firmware/frame_film_ark/components/film_libs/st25r3916_lib/src/st25r3916_pcd.c#L148) · [NXP NTAG21x §9.3 与 §10.4](https://www.nxp.com/docs/en/data-sheet/NTAG213_215_216.pdf#page=33) · [ST RFAL Type 2 Tag 写入实现](https://github.com/stm32duino/NFC-RFAL/blob/main/src/rfal_t2t.cpp#L133-L156)
+实体写入会核对应答位数和状态值。NXP 的标签写入应答为 4 位，ST 的 RFAL Type 2 Tag 实现也检查这一点。Ark 的专用写入入口分别识别 ACK、NAK、超时和无效应答。[Ark 读卡驱动](../../firmware/frame_film_ark/components/film_libs/st25r3916_lib/src/st25r3916_pcd.c) · [NXP NTAG21x §9.3 与 §10.4](https://www.nxp.com/docs/en/data-sheet/NTAG213_215_216.pdf#page=33) · [ST RFAL Type 2 Tag 写入实现](https://github.com/stm32duino/NFC-RFAL/blob/main/src/rfal_t2t.cpp#L133-L156)
 
-墨水屏适合把目标确认放在写入前。用户从卡包选择普通 NDEF，贴上自己的空白可写标签，查看目标型号、标签尾号和预计写入长度，再按确认键。已存在内容、CC 声明只读或容量不足时，设备应在写入前给出对应状态。交换范围为目标标签的 NDEF 数据区，容量按目标 CC 计算，写入后用同一读卡路径回读消息核对。写入与读卡由现有 NFC 任务串行执行，结束后恢复当前卡模拟。[NXP CC 数据区与访问位](https://docs.nxp.com/bundle/NTAG213_215_216/page/topics/capability_container_cc_bytes.html)
+在卡包选中有 NDEF 的卡，双击确认进入读卡页，再贴上自己的空白、可写 NTAG213、215 或 216。屏幕显示「下键写卡」时，按下键核对来源卡名、标签型号、尾号和消息长度，再按确认。设备重新选中同一标签，并检查 NDEF 数据区容量和访问状态。写入后回读已修改的页，核对通过才显示成功。结束后恢复当前卡的模拟。[NXP CC 数据区与访问位](https://docs.nxp.com/bundle/NTAG213_215_216/page/topics/capability_container_cc_bytes.html) · [Ark 实体写入与回读](../../firmware/frame_film_ark/components/film_app/apps/wallet/wallet_ntag_writer.c)
 
-先用自有空白标签验证读卡驱动收到的短应答和回读结果，再接入墨水屏确认页。验收需覆盖成功写入、目标标签换掉、只读或容量不足、写到一半离场四种路径。失败或离场后需要重新贴卡并回读，界面仅在内容得到验证后显示成功。
+上板先验证成功写入并用手机读回，再确认换标签、容量不足和只读目标均不写入。中途移开标签时，重新贴回并用相同内容尝试恢复。如果 EEPROM 写入过程中掉场损坏了用户页，标签可能需要用手机重新格式化。
 
 ## 上板验收与后续
 

@@ -92,6 +92,8 @@ esp_err_t hal_nfc_reader_end(void);
 esp_err_t hal_nfc_reader_poll(hal_nfc_card_t *card, uint32_t timeout_ms);
 esp_err_t hal_nfc_reader_transceive(const uint8_t *tx, uint16_t tx_len,
                                     uint8_t *rx, uint16_t *rx_len, uint32_t timeout_ms);
+/* NFC-A reader, selected NTAG with verified CC/type bounds. ESP_ERR_NOT_ALLOWED means tag NAK. */
+esp_err_t hal_nfc_reader_ntag_write_page(uint8_t page, const uint8_t data[4]);
 esp_err_t hal_nfc_reader_halt(void);
 
 esp_err_t hal_nfc_emu_start(const hal_nfc_card_t *card);
