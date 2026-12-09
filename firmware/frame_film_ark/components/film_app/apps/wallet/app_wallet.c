@@ -60,6 +60,8 @@
 #define WST_EMU_FAIL    7
 #define WST_NO_NDEF     8
 #define WST_BAD_NDEF    9
+
+#define WALLET_CONTENT_NDEF_BACKUP 4
 #define WST_NO_SESSION  10
 
 #define WALLET_NDEF_CHUNK 176
@@ -1563,9 +1565,11 @@ static void ble_card_begin(const uint8_t *d, uint8_t n)
     }
 
     size_t area_size = wallet_ndef_area_size(kind);
-    if(mode > 3 || (mode == 0 && wallet_card_image_size(kind) != total) ||
+    if(mode > WALLET_CONTENT_NDEF_BACKUP || (mode == 0 && wallet_card_image_size(kind) != total) ||
        (mode == 1 && (!area_size || total > wallet_ndef_text_capacity(area_size))) ||
-       (mode == 3 && (!area_size || !total || total > wallet_ndef_message_capacity(area_size))))
+       (mode == 3 && (!area_size || !total || total > wallet_ndef_message_capacity(area_size))) ||
+       (mode == WALLET_CONTENT_NDEF_BACKUP &&
+        (!area_size || total <= 1 || total - 1u > wallet_ndef_message_capacity(area_size))))
     {
         resp(BLE_FILM_TRANS_CH_NFC_CARD_BEGIN, rsp, 1); return;
     }
@@ -1675,15 +1679,24 @@ static void ble_card_commit(void)
     card.atqa[1] = m_sess.atqa[1];
     card.sak = m_sess.sak;
 
+    bool restore_backup = m_sess.content_mode == WALLET_CONTENT_NDEF_BACKUP;
+    if(restore_backup && m_sess.buf[0] > HAL_NFC_WRITE_PERSISTENT)
+    {
+        resp(BLE_FILM_TRANS_CH_NFC_CARD_COMMIT, rsp, 1);
+        return;
+    }
+
     uint8_t *owned_mem = NULL;
     if(m_sess.kind >= HAL_NFC_KIND_NTAG213 && m_sess.kind <= HAL_NFC_KIND_NTAG216)
     {
         card.data_format = HAL_NFC_DATA_NTAG_PAGES;
         card.uid_len = 7;
-        if(m_sess.content_mode == 1 || m_sess.content_mode == 3)
+        if(m_sess.content_mode == 1 || m_sess.content_mode == 3 || restore_backup)
         {
+            uint8_t offset = restore_backup ? 1 : 0;
             rsp[0] = build_ndef_ntag(m_sess.kind, m_sess.uid, m_sess.content_mode,
-                                     m_sess.buf, m_sess.total, &owned_mem, &card.mem_len);
+                                     m_sess.buf + offset, m_sess.total - offset,
+                                     &owned_mem, &card.mem_len);
             if(rsp[0] != WST_OK)
             {
                 resp(BLE_FILM_TRANS_CH_NFC_CARD_COMMIT, rsp, 1);
@@ -1722,12 +1735,23 @@ static void ble_card_commit(void)
 
     if(!wallet_store_loaded()) (void)wallet_store_load();
     int idx = -1;
-    int rc = wallet_stop_emu() ? wallet_store_upsert(&card, &idx) : -1;
-    if(rc == 0 && idx >= 0)
+    int rc = -1;
+    if(wallet_stop_emu())
     {
-        wallet_store_select(idx);
-        m_store_dirty = true;
-        rc = wallet_flush() ? 0 : -1;
+        if(restore_backup)
+        {
+            rc = wallet_store_restore_ntag(&card, m_sess.buf[0], &idx);
+        }
+        else
+        {
+            rc = wallet_store_upsert(&card, &idx);
+            if(rc == 0 && idx >= 0)
+            {
+                wallet_store_select(idx);
+                m_store_dirty = true;
+                rc = wallet_flush() ? 0 : -1;
+            }
+        }
     }
     if(card.mem != m_sess.buf && card.mem != NULL) heap_caps_free(card.mem);
     sess_free();

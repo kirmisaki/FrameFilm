@@ -1800,6 +1800,7 @@ progress::-moz-progress-bar { background: var(--progress-value); }
 }
 
 .wallet-form-row .field { margin-bottom: var(--sp-3); }
+.wallet-form-row[hidden] { display: none; }
 
 /* 卡列表：一行卡片，右侧四个操作按钮不换行 */
 .wallet-list { margin-top: 12px; }

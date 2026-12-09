@@ -139,6 +139,57 @@ static void test_card_id_wrap(uint8_t *image)
     assert(wallet_card_write_mode(wallet_store_get(idx)) == HAL_NFC_WRITE_PERSISTENT);
 }
 
+static void test_ntag_restore(void)
+{
+    uint8_t image[180] = { [16] = 0x03, [17] = 0x03, [18] = 0xD0, [21] = 0xFE };
+    wallet_card_t backup = sample(7, image);
+    backup.flags = 0;
+    backup.name_len = 6;
+    memcpy(backup.name, "Backup", 7);
+    int count = wallet_store_count();
+    int current = wallet_store_current();
+    int next_id = m_next_id;
+    int idx = -1;
+
+    assert(wallet_store_restore_ntag(&backup, 3, &idx) == -2);
+    fail_close = true;
+    assert(wallet_store_restore_ntag(&backup, HAL_NFC_WRITE_PERSISTENT, &idx) == -1);
+    assert(idx == -1 && wallet_store_count() == count);
+    assert(wallet_store_current() == current && m_next_id == next_id);
+    assert(wallet_store_restore_ntag(&backup, HAL_NFC_WRITE_PERSISTENT, &idx) == 0);
+    assert(idx == count && wallet_store_current() == idx);
+    assert(wallet_store_get(idx)->id == next_id);
+    wallet_store_unload();
+    assert(wallet_store_load() == 0 && wallet_store_current() == idx);
+    assert(wallet_store_count() == count + 1);
+    wallet_card_t *restored = wallet_store_get(idx);
+    assert(restored->kind == backup.kind && strcmp(restored->name, backup.name) == 0);
+    assert(memcmp(restored->uid, backup.uid, backup.uid_len) == 0);
+    assert(wallet_card_write_mode(restored) == HAL_NFC_WRITE_PERSISTENT);
+    assert(memcmp(restored->mem, image, sizeof(image)) == 0);
+
+    assert(wallet_store_restore_ntag(&backup, HAL_NFC_WRITE_PERSISTENT, &idx) == 0);
+    assert(wallet_store_count() == count + 1 && wallet_store_get(idx)->id == next_id);
+    assert(wallet_store_upsert(&backup, &idx) == 0);
+    assert(wallet_card_write_mode(wallet_store_get(idx)) == HAL_NFC_WRITE_PERSISTENT);
+
+    image[21] = 0;
+    backup.name[0] = 'P';
+    fail_commit = true;
+    assert(wallet_store_restore_ntag(&backup, HAL_NFC_WRITE_READ_ONLY, &idx) == -1);
+    fail_commit = false;
+    restored = wallet_store_get(idx);
+    assert(restored->mem[21] == 0xFE && strcmp(restored->name, "Backup") == 0);
+    assert(wallet_card_write_mode(restored) == HAL_NFC_WRITE_PERSISTENT);
+    assert(wallet_store_restore_ntag(&backup, HAL_NFC_WRITE_READ_ONLY, &idx) == 0);
+    wallet_store_unload();
+    assert(wallet_store_load() == 0 && wallet_store_count() == count + 1);
+    restored = wallet_store_get(idx);
+    assert(restored->id == next_id && restored->mem[21] == 0);
+    assert(strcmp(restored->name, "Packup") == 0);
+    assert(wallet_card_write_mode(restored) == HAL_NFC_WRITE_READ_ONLY);
+}
+
 int main(void)
 {
     uint8_t image[180] = {0};
@@ -203,7 +254,8 @@ int main(void)
     assert(wallet_store_delete(0) == 0);
     assert(wallet_store_get(wallet_store_current())->id == active);
     test_card_id_wrap(image);
+    test_ntag_restore();
     wallet_store_unload();
-    puts("wallet modes, failed saves, backup recovery, allocation rollback, stable selection and card ID wrap PASS");
+    puts("wallet modes, failed saves, backup recovery, allocation rollback, stable selection, card ID wrap and NTAG restore PASS");
     return 0;
 }

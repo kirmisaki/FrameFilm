@@ -941,7 +941,16 @@
                     <span class="ic-wrap ic-wrap--lemon"><svg class="ic" viewBox="0 0 24 24"><use href="#i-upload"/></svg></span>
                     创建新卡
                 </div>
-                <div class="wallet-form-row">
+                <div class="field">
+                    <label for="wallet-content-kind">创建方式</label>
+                    <select id="wallet-content-kind">
+                        <option value="text">文本</option>
+                        <option value="uri">HTTP(S) 网址</option>
+                        <option value="file">导入 .ndef</option>
+                        <option value="backup">恢复 Ark 备份</option>
+                    </select>
+                </div>
+                <div class="wallet-form-row" id="wallet-create-identity">
                     <div class="field">
                         <label for="wallet-kind">类型</label>
                         <select id="wallet-kind">
@@ -956,17 +965,9 @@
                         <p class="field-hint">留空会创建新卡。同型号、同 UID 会更新原卡。</p>
                     </div>
                 </div>
-                <div class="field">
+                <div class="field" id="wallet-create-name">
                     <label for="wallet-name">卡片名称</label>
                     <input id="wallet-name" type="text" maxlength="23" placeholder="我的 NTAG 卡">
-                </div>
-                <div class="field">
-                    <label for="wallet-content-kind">NDEF 内容</label>
-                    <select id="wallet-content-kind">
-                        <option value="text">文本</option>
-                        <option value="uri">HTTP(S) 网址</option>
-                        <option value="file">导入 .ndef</option>
-                    </select>
                 </div>
                 <div class="field" id="wallet-text-field">
                     <label for="wallet-ndef">文本</label>
@@ -981,8 +982,13 @@
                     <input id="wallet-ndef-file" type="file" accept=".ndef,application/octet-stream">
                     <p class="field-hint">文件应只包含一条二进制 NDEF 消息。卡片名称、UID 和封面在此页设置。</p>
                 </div>
+                <div class="field" id="wallet-backup-field" hidden>
+                    <label for="wallet-backup-file">Ark 备份文件</label>
+                    <input id="wallet-backup-file" type="file" accept=".arkntag,application/json">
+                    <p class="field-hint">恢复后会新增一张卡并生成 UID。封面可在卡片上重新添加。</p>
+                </div>
                 <p class="field-hint" id="wallet-capacity" role="status"></p>
-                <div class="field">
+                <div class="field" id="wallet-create-cover">
                     <label>封面（可选）</label>
                     <div class="wallet-cover-summary">
                         <div class="wallet-cover-thumb" id="wallet-cover-thumb" hidden>

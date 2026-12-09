@@ -122,6 +122,19 @@ int wallet_store_save(void)
     for (int i = 0; i < wallet_store_count(); ++i) sd_flags[i] = cards[i].flags;
     return 0;
 }
+int wallet_store_restore_ntag(const wallet_card_t *card, uint8_t mode, int *idx)
+{
+    if (sd_failed) {
+        ++saves;
+        return -1;
+    }
+    int rc = wallet_store_upsert(card, idx);
+    assert(rc == 0);
+    cards[*idx].flags = (cards[*idx].flags & ~WALLET_FLAG_WRITE_MODE) | (mode << WALLET_WRITE_MODE_SHIFT);
+    wallet_store_select(*idx);
+    return wallet_store_save();
+}
+
 bool wallet_card_supports_write_mode(const wallet_card_t *card)
 {
     return card && card->data_format == HAL_NFC_DATA_NTAG_PAGES;
@@ -505,12 +518,52 @@ static void test_ndef_upload_limits(void)
     read_ndef(1, 1, sizeof(message), WST_PARAM);
 }
 
+static void upload_backup(int idx, const uint8_t *payload, uint16_t len, uint8_t status)
+{
+    uint32_t crc = crc32_end(crc32_feed(crc32_begin(), payload, len));
+    upload_begin(idx, WALLET_CONTENT_NDEF_BACKUP, len, crc, WST_OK);
+    for (uint16_t off = 0; off < len; off += BLE_NFC_CHUNK_MAX) {
+        uint16_t chunk = len - off;
+        if (chunk > BLE_NFC_CHUNK_MAX) chunk = BLE_NFC_CHUNK_MAX;
+        upload_data(off, payload + off, (uint8_t)chunk, WST_OK, off + chunk);
+    }
+    upload_commit(idx, status);
+}
+
+static void test_ndef_backup_restore(void)
+{
+    reset();
+    cards[1].kind = HAL_NFC_KIND_NTAG216;
+    cards[1].mem_len = 924;
+    // The largest NTAG216 NDEF message contains a 6-byte Unknown record header.
+    uint8_t payload[869] = { HAL_NFC_WRITE_TEMPORARY, 0xC5, 0, 0, 0, 3, 0x5E };
+    upload_begin(1, WALLET_CONTENT_NDEF_BACKUP, sizeof(payload) + 1, 0, WST_PARAM);
+    upload_begin(1, WALLET_CONTENT_NDEF_BACKUP, 1, 0, WST_PARAM);
+    payload[0] = 3;
+    upload_backup(1, payload, sizeof(payload), WST_PARAM);
+    payload[0] = HAL_NFC_WRITE_TEMPORARY;
+    payload[1] = 0x45; // Missing MB.
+    upload_backup(1, payload, sizeof(payload), WST_BAD_NDEF);
+    assert(rf_stops == 0 && saves == 0 && selected == 0);
+
+    payload[1] = 0xC5;
+    sd_failed = true;
+    upload_backup(1, payload, sizeof(payload), WST_SAVE);
+    assert(selected == 0 && sd_images[1][16] == 0x22);
+    sd_failed = false;
+    upload_backup(1, payload, sizeof(payload), WST_OK);
+    assert(saves == 2 && rf_mode == HAL_NFC_WRITE_TEMPORARY);
+    assert(sd_flags[1] == (HAL_NFC_WRITE_TEMPORARY << WALLET_WRITE_MODE_SHIFT));
+    assert(memcmp(sd_images[1] + 20, payload + 1, sizeof(payload) - 1) == 0);
+}
+
 int main(void)
 {
     test_temporary();
     test_persistent();
     test_ndef_sources();
     test_ndef_upload_limits();
+    test_ndef_backup_restore();
     puts("Wallet NTAG mode lifecycle and BLE NDEF integration passed");
     return 0;
 }

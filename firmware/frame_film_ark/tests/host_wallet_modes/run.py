@@ -45,7 +45,7 @@ def main():
     source = (WALLET / "app_wallet.c").read_text(encoding="utf-8")
     store = (WALLET / "app_wallet_store.c").read_text(encoding="utf-8")
     ble = (ARK / "components/film_service/inc/service_ble.h").read_text(encoding="utf-8")
-    definitions = r"^#define (?:WALLET_(?:TAG|CFG_VER|MODE_|SCAN_|CMD_|NDEF_CHUNK)|WST_|APP_UI_REQ_WALLET_CMD)[^\n]+"
+    definitions = r"^#define (?:WALLET_(?:TAG|CFG_VER|MODE_|SCAN_|CMD_|CONTENT_|NDEF_CHUNK)|WST_|APP_UI_REQ_WALLET_CMD)[^\n]+"
     declarations = re.findall(definitions, source, re.MULTILINE)
     declarations.extend(re.findall(r"^#define (?:BLE_FILM_TRANS_CH_NFC_|BLE_NFC_CHUNK_MAX)[^\n]+", ble, re.MULTILINE))
     for name in ("wallet_snapshot_t", "wallet_cfg_t", "wallet_ble_sess_t"):

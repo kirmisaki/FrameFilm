@@ -57,6 +57,8 @@ hal_nfc_write_mode_t wallet_card_write_mode(const wallet_card_t *card);
 
 int  wallet_store_save(void);
 int  wallet_store_upsert(const wallet_card_t *card, int *out_idx);
+/* Restore and select a synthesized NTAG image and its write mode in one save. */
+int  wallet_store_restore_ntag(const wallet_card_t *card, uint8_t mode, int *out_idx);
 int  wallet_store_select(int idx);
 int  wallet_store_rename(int idx, const char *name, int len);
 int  wallet_store_delete(int idx);

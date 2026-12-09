@@ -1220,6 +1220,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
 #if (SYS_NFC_ENABLE == 1)
             capabilities[2] |= 0x02; /* bit17: per-card NTAG write modes */
             capabilities[2] |= 0x04; /* bit18: import/export NFC Forum NDEF messages */
+            capabilities[2] |= 0x08; /* bit19: portable NTAG NDEF backup restore */
             capabilities[4] |= 0x80;
 #endif
             service_ble_send_resp(cmd->ch, capabilities, sizeof(capabilities));

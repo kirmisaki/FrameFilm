@@ -481,7 +481,7 @@ int wallet_store_set_write_mode(int idx, uint8_t mode)
     return -2;
 }
 
-int wallet_store_upsert(const wallet_card_t *card, int *out_idx)
+static int wallet_store_upsert_impl(const wallet_card_t *card, int restore_mode, int *out_idx)
 {
     if(card == NULL || !m_loaded) return -1;
     if(card->uid_len > sizeof(card->uid)) return -1;
@@ -501,6 +501,9 @@ int wallet_store_upsert(const wallet_card_t *card, int *out_idx)
         if(mem == NULL) return -3;
         memcpy(mem, card->mem, card->mem_len);
     }
+    int previous_count = m_count;
+    int previous_current = m_current;
+    int previous_next_id = m_next_id;
     wallet_card_t replacement = *card;
     replacement.mem = mem;
     if(!replacement.data_ver) replacement.data_ver = WALLET_DATA_VER;
@@ -516,6 +519,11 @@ int wallet_store_upsert(const wallet_card_t *card, int *out_idx)
     wallet_card_t *dst = &m_cards[idx];
     replacement.id = dst->id;
     replacement.flags |= dst->flags;
+    if(restore_mode >= 0)
+    {
+        replacement.flags = (replacement.flags & ~WALLET_FLAG_WRITE_MODE) |
+                            (restore_mode << WALLET_WRITE_MODE_SHIFT);
+    }
     replacement.cover_len = dst->cover_len;
     replacement.cover_crc32 = dst->cover_crc32;
 
@@ -534,10 +542,35 @@ int wallet_store_upsert(const wallet_card_t *card, int *out_idx)
         card_default_name(&replacement);
     }
 
-    card_mem_free(dst);
+    wallet_card_t previous = *dst;
     *dst = replacement;
+    if(restore_mode >= 0)
+    {
+        m_current = idx;
+        if(wallet_store_save() != 0)
+        {
+            card_mem_free(dst);
+            *dst = previous;
+            m_count = previous_count;
+            m_current = previous_current;
+            m_next_id = previous_next_id;
+            return -1;
+        }
+    }
+    card_mem_free(&previous);
     if(out_idx) *out_idx = idx;
     return 0;
+}
+
+int wallet_store_upsert(const wallet_card_t *card, int *out_idx)
+{
+    return wallet_store_upsert_impl(card, -1, out_idx);
+}
+
+int wallet_store_restore_ntag(const wallet_card_t *card, uint8_t mode, int *out_idx)
+{
+    if(!wallet_card_supports_write_mode(card) || mode > HAL_NFC_WRITE_PERSISTENT) return -2;
+    return wallet_store_upsert_impl(card, mode, out_idx);
 }
 
 int wallet_store_select(int idx)

@@ -758,7 +758,7 @@ typedef struct {
 
 > ForFilm 的建卡表单支持 NTAG213、215 和 216，可输入文本、输入 HTTP(S) 网址或导入标准二进制 `.ndef` 文件。
 
-- ForFilm 读取 `0x59 CAPABILITIES_GET`。bit7 控制卡包入口，bit17 控制逐卡模式设置，bit18 控制标准 NDEF 消息上传和读取。只支持 bit7 的固件仍可通过页镜像接收文本、网址和导入文件的内容。
+- ForFilm 读取 `0x59 CAPABILITIES_GET`。bit7 控制卡包入口，bit17 控制逐卡模式设置，bit18 控制标准 NDEF 消息上传和读取，bit19 增加 Ark 单卡备份恢复。只支持 bit7 的固件仍可通过页镜像接收文本、网址和导入文件的内容。
 - 安全提示：BLE 建卡等价于允许连接端指定任意 UID，属于克隆能力。本期沿用现有 BLE 连接权限（无额外认证），客户端必须做一次用户确认；后续如需收紧，可在 BEGIN 增加一次性 token 或要求设备端物理确认。
 
 ### 11.2 通道分配
@@ -800,7 +800,7 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 | 偏移 | 长度 | 字段 | 说明 |
 |---|---|---|---|
 | 0 | 1 | kind | 0=M1_UID，1=NTAG213，2=NTAG215，3=NTAG216，4=M1_1K，5=M1_2K，6=M1_4K |
-| 1 | 1 | content_mode | 0=完整页镜像，1=NTAG UTF-8 文本，2=M1 原始块镜像，3=标准 NDEF 消息（需 bit18） |
+| 1 | 1 | content_mode | 0=完整页镜像，1=NTAG UTF-8 文本，2=M1 原始块镜像，3=标准 NDEF 消息（需 bit18），4=写入模式字节 + 标准 NDEF 消息（需 bit19） |
 | 2 | 1 | uid_len | M1=4，NTAG=7 |
 | 3 | 1 | sak | M1：0x08/0x18/0x38；NTAG 固定 0x00 |
 | 4 | 2 | atqa | 空中顺序：M1 1K=`04 00`，NTAG=`44 00` |
@@ -817,6 +817,7 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 - NTAG 完整镜像使用 `content_mode=0`，`total` 等于所选型号的镜像长度（180 / 540 / 924 字节）。镜像中的 UID 必须与 BEGIN 一致。设备校验两段 BCC，并将早期 Ark 客户端的 BCC0 转成标准值。启动模拟时，设备按型号、UID 和写入模式生成前四页，从镜像装入用户页。
 - NTAG NDEF 文本：`content_mode=1`，`total` = UTF-8 字节数；设备生成 Text 记录与 TLV，其余用户页清零。容量不足返回参数错误。
 - NTAG 标准消息使用 `content_mode=3`。ForFilm 生成文本记录或压缩前缀的网址记录，也可直接上传 `.ndef` 文件内容。设备校验记录并按型号加 Type 2 TLV。三种型号的消息上限依次为 142、492、868 字节。支持卡包的旧固件可用现有页镜像建卡入口接收相同内容。
+- ForFilm 通过 `content_mode=4` 恢复 `.arkntag`。文件是 UTF-8 JSON，包含 `format: "framefilm-ark-ntag"`、`version: 1`、`name`、数值 `kind`、数值 `mode` 和 Base64 编码的 `ndef`。卡名、型号、模式和存档消息一起恢复。设备为导入卡使用 ForFilm 生成的 UID，封面可在恢复后上传。
 - `total` 上限 `HAL_NFC_MAX_CARD_BYTES(4096)`；超出返回参数错误。
 - `atqa/sak` 与 `kind` 不符、`uid_len` 不符、`name` 含 `\0` → 参数错误。
 - 无 SD / 存储不可用 → 无 SD；分配缓冲失败 → 内存不足。

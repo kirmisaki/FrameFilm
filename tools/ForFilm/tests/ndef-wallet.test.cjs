@@ -25,7 +25,8 @@ function setup(supportsNdef = true) {
         ['kind', '2'], ['uid', Buffer.from(uid).toString('hex')], ['name', '卡片'],
         ['content-kind', 'text'], ['ndef', '示例'], ['uri', 'https://www.example.com/x'],
         ['create'], ['connection'], ['capacity'], ['toast'], ['list'],
-        ['ndef-file'], ['text-field'], ['uri-field'], ['file-field']
+        ['ndef-file'], ['text-field'], ['uri-field'], ['file-field'], ['backup-file'], ['backup-field'],
+        ['create-identity'], ['create-name'], ['create-cover']
     ].map(([name, value]) => ['wallet-' + name, fakeElement(value)]));
     const messages = {
         0: ndef.textMessage('x'.repeat(420)),
@@ -40,6 +41,10 @@ function setup(supportsNdef = true) {
         listReply: () => Uint8Array.of(0, 2, 0, 0, 2,
             8, 2, 7, 0, 0x44, 0, ...otherUid, 0, 0,
             20, 1, 7, 0, 0x44, 0, ...otherUid, 0, 0),
+        getReply: (id) => {
+            const name = new TextEncoder().encode('旅行卡');
+            return Uint8Array.of(0,id,2,7,0,0x44,0,...otherUid,2,name.length,...name,2,28,0,0);
+        },
         dataReply(frame) {
             const received = (frame[0] << 8) + frame[1] + frame.length - 2;
             return Uint8Array.of(0, received >> 8, received & 0xFF);
@@ -72,6 +77,7 @@ function setup(supportsNdef = true) {
                 if (channel === 0x64) return device.dataReply(frame);
                 if (channel === 0x65) return device.commitReply();
                 assert.equal(channel, 0x66);
+                if (frame[0] === 0x03) return device.getReply(frame[1]);
                 if (frame[0] === 0x08) {
                     assert.equal(frame.length, 5);
                     return device.exportReply(frame[1], frame[2], (frame[3] << 8) | frame[4]);
@@ -111,12 +117,87 @@ function setup(supportsNdef = true) {
         fields['wallet-list'].emit('click', { target: { closest: () => button } });
     }
 
+    function clickBackup(id) {
+        const button = { dataset: { walletBackup: String(id) } };
+        fields['wallet-list'].emit('click', { target: { closest: () => button } });
+    }
+
     function create() {
         return fields['wallet-create'].emit('click');
     }
 
-    return { requests, downloads, fields, device, messages, choose, clickExport, create, wallet: window.NfcWallet };
+    return { requests, downloads, fields, device, messages, choose, clickExport, clickBackup, create, wallet: window.NfcWallet };
 }
+
+test('Ark backup round-trips name, model, mode and message and rejects incompatible files', () => {
+    const bytes = ndef.textMessage('中'.repeat(286));
+    const json = ndef.encodeBackup('旅行卡', 3, 2, bytes);
+    assert.deepEqual(ndef.decodeBackup(Buffer.from(json)), { name: '旅行卡', kind: 3, mode: 2, message: bytes });
+    for (const field of [{ kind: 1 }, { name: '越'.repeat(8) }, { mode: 3 }, { version: 2 }, { ndef: '?' }]) {
+        const bad = { ...JSON.parse(json), ...field };
+        assert.throws(() => ndef.decodeBackup(Buffer.from(JSON.stringify(bad))), /备份/);
+    }
+    assert.throws(() => ndef.decodeBackup(Buffer.alloc(4097)), /4 KiB/);
+});
+
+test('backup uses fresh stored metadata and the stored message and restores with a new UID in one commit', async () => {
+    const app = setup();
+    app.device.caps = 14;
+    await app.wallet.refresh();
+    assert.match(app.fields['wallet-list'].innerHTML, /data-wallet-backup="8"/);
+    app.clickBackup(8);
+    await settled();
+    assert.equal(app.downloads[0].filename, '旅行卡-8.arkntag');
+    const blob = app.downloads[0].blob;
+    const data = ndef.decodeBackup(new Uint8Array(await blob.arrayBuffer()));
+    assert.deepEqual(data, { name: '旅行卡', kind: 2, mode: 1, message: app.messages[0] });
+    assert.ok(app.requests.filter(([, frame]) => frame[0] === 8).every(([, frame]) => frame[2] === 0));
+
+    const input = app.fields['wallet-backup-file'];
+    app.choose('backup');
+    input.files = [{ size: blob.size, arrayBuffer: () => blob.arrayBuffer() }];
+    await input.emit('change');
+    assert.match(app.fields['wallet-capacity'].textContent, /旅行卡.*NTAG215.*临时可写/);
+    const originalCommit = app.device.commitReply;
+    app.device.commitReply = () => { throw new Error('丢失提交回执'); };
+    await app.create();
+    assert.match(app.fields['wallet-toast'].textContent, /重试同一张卡/);
+    const first = app.device.begin.slice(6, 13);
+    assert.notDeepEqual(first, [...uid]);
+    assert.notDeepEqual(first, [...otherUid]);
+    app.device.commitReply = originalCommit;
+    await app.create();
+    assert.equal(app.fields['wallet-uid'].value, Buffer.from(uid).toString('hex'));
+    assert.deepEqual(app.device.begin.slice(0, 6), [2, 4, 7, 0, 0x44, 0]);
+    assert.deepEqual(app.device.begin.slice(6, 13), first);
+    const chunks = app.requests.filter(([channel]) => channel === 0x64).slice(-3);
+    assert.deepEqual(Buffer.concat(chunks.map(([, frame]) => Buffer.from(frame.slice(2)))),
+        Buffer.concat([Buffer.from([1]), Buffer.from(data.message)]));
+});
+
+test('backup rejects stale metadata and restore waits for a capable device', async () => {
+    const app = setup();
+    app.device.caps = 14;
+    const oldReply = app.device.getReply;
+    let reads = 0;
+    app.device.getReply = (id) => {
+        const frame = oldReply(id);
+        if (++reads === 2) frame[14] = 4;
+        return frame;
+    };
+    await app.wallet.refresh();
+    app.clickBackup(8);
+    await settled();
+    assert.equal(app.downloads.length, 0);
+    assert.match(app.fields['wallet-toast'].textContent, /资料已变化/);
+    app.device.caps = 6;
+    await app.wallet.refresh();
+    assert.doesNotMatch(app.fields['wallet-list'].innerHTML, /data-wallet-backup/);
+    app.choose('backup');
+    await app.create();
+    assert.match(app.fields['wallet-toast'].textContent, /升级固件/);
+    assert.equal(app.requests.some(([channel]) => channel === 0x63), false);
+});
 
 test('NDEF text and URI use the correct UTF-8 and short/long wire layouts', () => {
     assert.deepEqual([...ndef.textMessage('例')], [0xD1, 1, 6, 0x54, 2, 0x65, 0x6E, 0xE4, 0xBE, 0x8B]);

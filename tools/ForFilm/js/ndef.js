@@ -9,6 +9,8 @@
     };
     var encoder = new TextEncoder();
     var URI_PREFIXES = ['http://www.', 'https://www.', 'http://', 'https://'];
+    var BACKUP_FORMAT = 'framefilm-ark-ntag';
+    var maxBackupBytes = 4096;
 
     function singleRecord(type, payload) {
         var short = payload.length < 256;
@@ -118,8 +120,49 @@
         return image;
     }
 
+    function validateBackup(name, kind, mode, message) {
+        if (typeof name !== 'string' || !name.trim() || name.includes('\0') ||
+            encoder.encode(name).length > 23) {
+            throw new Error('备份卡名需要 1–23 个 UTF-8 字节');
+        }
+        if (!Number.isInteger(kind) || !TAGS[kind] || !Number.isInteger(mode) || mode < 0 || mode > 2) {
+            throw new Error('备份中的 NTAG 型号或写入模式无效');
+        }
+        if (!validMessage(message) || layout(kind, message.length).overflow) {
+            throw new Error('备份中的 NDEF 消息无效或超出所选型号容量');
+        }
+    }
+
+    function encodeBackup(name, kind, mode, message) {
+        validateBackup(name, kind, mode, message);
+        var ndef = btoa(String.fromCharCode(...message));
+        return JSON.stringify({ format: BACKUP_FORMAT, version: 1, name: name, kind: kind, mode: mode, ndef: ndef }, null, 2) + '\n';
+    }
+
+    function decodeBackup(bytes) {
+        if (bytes.length > maxBackupBytes) throw new Error('Ark 备份文件超过 4 KiB');
+        var data;
+        try {
+            data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+        } catch (e) {
+            throw new Error('Ark 备份文件格式无效');
+        }
+        if (!data || data.format !== BACKUP_FORMAT || data.version !== 1 || typeof data.ndef !== 'string') {
+            throw new Error('Ark 备份格式或版本不受支持');
+        }
+        var message;
+        try {
+            message = Uint8Array.from(atob(data.ndef), function (ch) { return ch.charCodeAt(0); });
+        } catch (e) {
+            throw new Error('备份中的 Base64 数据无效');
+        }
+        validateBackup(data.name, data.kind, data.mode, message);
+        return { name: data.name, kind: data.kind, mode: data.mode, message: message };
+    }
+
     var api = { textMessage: textMessage, uriMessage: uriMessage, validMessage: validMessage,
-        layout: layout, pageImage: pageImage, maxMessageBytes: 868 };
+        layout: layout, pageImage: pageImage, maxMessageBytes: 868,
+        encodeBackup: encodeBackup, decodeBackup: decodeBackup, maxBackupBytes: maxBackupBytes };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.WalletNdef = api;
 })(typeof window === 'undefined' ? globalThis : window);
