@@ -11,6 +11,7 @@
     var CH_COVER_BEGIN = 0x67;
     var CH_COVER_DATA = 0x68;
     var CH_COVER_COMMIT = 0x69;
+    var WALLET_EMU_FAIL = 7;
     var CHUNK = 180;
     var COVER_W = 440;
     var COVER_H = 200;
@@ -143,17 +144,21 @@
     async function walletCtrl(ctx, payload) {
         var rsp = await ctx.request(CH_WALLET_CTRL, new Uint8Array(payload), 10000);
         if (!rsp || rsp.length < 1) throw new Error('卡包无响应');
-        if (rsp[0] !== 0) throw new Error('卡包错误：' + statusText(rsp[0]));
+        if (rsp[0] !== 0) {
+            var error = new Error('卡包错误：' + statusText(rsp[0]));
+            if (rsp.length === 1) error.walletStatus = rsp[0];
+            throw error;
+        }
         return rsp;
     }
 
     /* 解析一页 LIST 回复并追加到 out；返回本页卡片数。
        固件一帧最多 192 字节，卡片多/名字长时会分页，靠 start 参数翻页。 */
     function parsePage(rsp, out) {
-        var n = rsp[4] || 0;
+        var n = rsp[4];
         var pos = 5;
         for (var i = 0; i < n; i++) {
-            if (pos + 15 > rsp.length) break;
+            if (pos + 15 > rsp.length) throw new Error('卡包列表记录不完整');
             var id = rsp[pos++];
             var kind = rsp[pos++];
             var uidLen = rsp[pos++];
@@ -162,13 +167,14 @@
             var uid = rsp.slice(pos, pos + 7); pos += 7;
             var flags = rsp[pos++];
             var nameLen = rsp[pos++];
-            if (pos + nameLen > rsp.length) nameLen = rsp.length - pos;
+            if (pos + nameLen > rsp.length) throw new Error('卡包列表名称不完整');
             /* 固件里 name 是 UTF-8 字节（改名时同样按 UTF-8 下发），
                逐字节 fromCharCode 会把中文拆成乱码，必须整体解码。 */
             var name = new TextDecoder('utf-8').decode(new Uint8Array(rsp.slice(pos, pos + nameLen)));
             pos += nameLen;
             out.push({ id: id, kind: kind, uidLen: uidLen, sak: sak, atqa: atqa, uid: uid, flags: flags, name: name });
         }
+        if (pos !== rsp.length) throw new Error('卡包列表长度不符');
         return n;
     }
 
@@ -222,35 +228,72 @@
         list.innerHTML = html;
     }
 
+    async function readWalletList(ctx, caps, version) {
+        var cards = [];
+        var current = 0;
+        do {
+            if (version !== m_connectionVersion) return;
+            var start = cards.length;
+            var rsp = await walletCtrl(ctx, [0x00, start]);
+            if (rsp.length < 5 || rsp[3] !== start) throw new Error('卡包列表响应无效');
+            var total = rsp[1];
+            current = rsp[2];
+            var count = parsePage(rsp, cards);
+            if (cards.length > total || (count === 0 && start < total)) {
+                throw new Error('卡包列表页数不符');
+            }
+        } while (cards.length < total);
+
+        if (version !== m_connectionVersion) return;
+        m_cards = cards;
+        m_current = current;
+        m_writeModesSupported = hasWriteModeCapability(caps);
+        renderList();
+    }
+
     async function refresh() {
         if (!connected()) { setConnection('请先连接 Ark（n16r8）。'); return; }
         var version = m_connectionVersion;
         setConnection('正在读取卡包…');
         try {
-            await run('刷新 NFC 卡包', async function (ctx, caps) {
-                var all = [];
-                var current = 0;
-                var total = 0;
-                var start = 0;
-                for (var guard = 0; guard < 256 && version === m_connectionVersion; guard++) {
-                    var rsp = await walletCtrl(ctx, [0x00, start]);
-                    total = rsp[1] || 0;
-                    current = rsp[2] || 0;
-                    var cnt = parsePage(rsp, all);
-                    if (!cnt) break;               // 没有更多卡
-                    start += cnt;
-                    if (start >= total) break;
-                }
-                if (version !== m_connectionVersion) return;
-                m_cards = all;
-                m_current = current;
-                m_writeModesSupported = hasWriteModeCapability(caps);
-                renderList();
+            await run('刷新 NFC 卡包', function (ctx, caps) {
+                return readWalletList(ctx, caps, version);
             });
             if (version === m_connectionVersion) setConnection('卡包已刷新 · ' + m_cards.length + ' 张卡');
         } catch (e) {
             if (version === m_connectionVersion) setConnection('刷新失败：' + e.message);
         }
+    }
+
+    async function reconcileWriteMode(ctx, caps, version, card, mode, error) {
+        if (version !== m_connectionVersion) return;
+        var message = error.walletStatus === WALLET_EMU_FAIL ? 'NFC 模拟启动失败' : error.message;
+        try {
+            await readWalletList(ctx, caps, version);
+        } catch (e) {
+            if (version !== m_connectionVersion) return;
+            card.flags |= 0x06;
+            renderList();
+            walletToast(message + '，未能读回写入模式，请刷新卡包确认', true);
+            return;
+        }
+        if (version !== m_connectionVersion) return;
+
+        var actual = m_cards.find(function (item) { return item.id === card.id; });
+        if (!actual) {
+            walletToast(message + '，设备卡包中已找不到这张卡', true);
+            return;
+        }
+        var actualMode = (actual.flags >> 1) & 0x03;
+        if (actualMode === mode) {
+            if (error.walletStatus === WALLET_EMU_FAIL) {
+                walletToast('写入模式已保存为' + WRITE_MODES[actualMode] + '，NFC 模拟启动失败', true);
+            } else {
+                walletToast('已从设备确认写入模式为' + WRITE_MODES[actualMode]);
+            }
+            return;
+        }
+        walletToast(message + '，设备当前模式为' + (WRITE_MODES[actualMode] || '未知'), true);
     }
 
     async function setWriteMode(select) {
@@ -266,15 +309,22 @@
         var version = m_connectionVersion;
         select.disabled = true;
         try {
-            await run('设置 NTAG 写入模式', async function (ctx, caps) {
+            var acknowledged = await run('设置 NTAG 写入模式', async function (ctx, caps) {
                 if (!hasWriteModeCapability(caps)) throw new Error('此固件不支持设置 NTAG 写入模式');
                 if (version !== m_connectionVersion) return;
-                var rsp = await walletCtrl(ctx, [0x07, id, mode]);
-                if (rsp.length !== 3 || rsp[1] !== id || rsp[2] !== mode) {
-                    throw new Error('设备确认的卡片或写入模式与请求不一致，请刷新卡包');
+                try {
+                    var rsp = await walletCtrl(ctx, [0x07, id, mode]);
+                    if (rsp.length !== 3 || rsp[1] !== id || rsp[2] !== mode) {
+                        throw new Error('设备确认的卡片或写入模式与请求不一致');
+                    }
+                    return true;
+                } catch (e) {
+                    if (e.walletStatus >= 1 && e.walletStatus < WALLET_EMU_FAIL) throw e;
+                    await reconcileWriteMode(ctx, caps, version, card, mode, e);
+                    return false;
                 }
             });
-            if (version !== m_connectionVersion) return;
+            if (!acknowledged || version !== m_connectionVersion) return;
             card.flags = (card.flags & ~0x06) | (mode << 1);
             select.value = String(mode);
             walletToast('写入模式已设为' + WRITE_MODES[mode]);
