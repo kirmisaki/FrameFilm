@@ -72,35 +72,57 @@ size_t wallet_ndef_text_capacity(size_t area_size)
     return message_capacity > TEXT_SHORT_OVERHEAD ? message_capacity - TEXT_SHORT_OVERHEAD : 0;
 }
 
-static bool utf8_valid(const uint8_t *text, size_t text_len)
+static size_t utf8_scalar(const uint8_t *text, size_t len, uint32_t *scalar)
 {
-    for (size_t pos = 0; pos < text_len;) {
-        uint8_t lead = text[pos++];
-        if (lead < 0x80) {
-            continue;
+    uint8_t lead = text[0];
+    if (lead < 0x80) {
+        *scalar = lead;
+        return 1;
+    }
+    if (lead < 0xC2 || lead > 0xF4) {
+        return 0;
+    }
+    size_t width = lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4);
+    if (width > len) {
+        return 0;
+    }
+    uint32_t value = lead & (0x7F >> width);
+    for (size_t i = 1; i < width; ++i) {
+        if ((text[i] & 0xC0) != 0x80) {
+            return 0;
         }
-        if (lead < 0xC2 || lead > 0xF4) {
+        value = (value << 6) | (text[i] & 0x3F);
+    }
+    const uint32_t minimum[] = { 0, 0, 0x80, 0x800, 0x10000 };
+    if (value < minimum[width] || (value >= 0xD800 && value <= 0xDFFF) || value > 0x10FFFF) {
+        return 0;
+    }
+    *scalar = value;
+    return width;
+}
+
+static bool utf8_valid(const uint8_t *text, size_t len)
+{
+    for (size_t pos = 0; pos < len;) {
+        uint32_t scalar;
+        size_t width = utf8_scalar(text + pos, len - pos, &scalar);
+        if (!width) {
             return false;
         }
-        size_t trailing = lead < 0xE0 ? 1 : (lead < 0xF0 ? 2 : 3);
-        if (trailing > text_len - pos) {
-            return false;
-        }
-        uint8_t first = text[pos];
-        if ((lead == 0xE0 && first < 0xA0) || (lead == 0xED && first >= 0xA0) ||
-            (lead == 0xF0 && first < 0x90) || (lead == 0xF4 && first >= 0x90)) {
-            return false;
-        }
-        while (trailing-- > 0) {
-            if ((text[pos++] & 0xC0) != 0x80) {
-                return false;
-            }
-        }
+        pos += width;
     }
     return true;
 }
 
-static bool message_valid(const uint8_t *message, size_t message_len)
+typedef struct {
+    uint8_t flags;
+    size_t type_len;
+    const uint8_t *type;
+    size_t payload_len;
+    const uint8_t *payload;
+} WalletNdefRecord_t;
+
+static bool message_valid(const uint8_t *message, size_t message_len, WalletNdefRecord_t *first_record)
 {
     size_t pos = 0;
     bool first = true;
@@ -138,6 +160,15 @@ static bool message_valid(const uint8_t *message, size_t message_len)
             return false;
         }
 
+        if (first && first_record) {
+            *first_record = (WalletNdefRecord_t){
+                .flags = flags,
+                .type_len = type_len,
+                .type = message + pos,
+                .payload_len = payload_len,
+                .payload = message + pos + metadata_len,
+            };
+        }
         pos += metadata_len + payload_len;
         if (flags & RECORD_ME) {
             return pos == message_len;
@@ -205,7 +236,7 @@ bool wallet_ndef_write_message(uint8_t *area, size_t area_size,
                                const uint8_t *message, size_t message_len)
 {
     if (!area || !message || message_len > wallet_ndef_message_capacity(area_size) ||
-        !message_valid(message, message_len)) {
+        !message_valid(message, message_len, NULL)) {
         return false;
     }
     memmove(area + tlv_header_size(message_len), message, message_len);
@@ -278,7 +309,7 @@ wallet_ndef_result_t wallet_ndef_find(const uint8_t *area, size_t area_size,
             if (len == 0) {
                 return WALLET_NDEF_EMPTY;
             }
-            if (!message_valid(area + pos, len)) {
+            if (!message_valid(area + pos, len, NULL)) {
                 return WALLET_NDEF_INVALID;
             }
             *message = area + pos;
@@ -294,4 +325,124 @@ wallet_ndef_result_t wallet_ndef_find(const uint8_t *area, size_t area_size,
         pos += len;
     }
     return WALLET_NDEF_EMPTY;
+}
+
+static bool display_control(uint32_t scalar)
+{
+    return scalar < 0x20 || (scalar >= 0x7F && scalar <= 0x9F) ||
+           scalar == 0x2028 || scalar == 0x2029;
+}
+
+static bool append_preview(char *out, size_t cap, size_t *used, const uint8_t *text, size_t len)
+{
+    for (size_t pos = 0; pos < len;) {
+        uint32_t scalar;
+        size_t width = utf8_scalar(text + pos, len - pos, &scalar);
+        if (!width) {
+            return false;
+        }
+        bool control = display_control(scalar);
+        size_t display_width = control ? 1 : width;
+        if (display_width > cap - *used) {
+            return false;
+        }
+        if (control) {
+            out[*used] = ' ';
+        } else {
+            memcpy(out + *used, text + pos, width);
+        }
+        *used += display_width;
+        pos += width;
+    }
+    return true;
+}
+
+static void format_preview(char *out, size_t out_size, const char *prefix,
+                           const uint8_t *text, size_t len)
+{
+    if (!out_size) {
+        return;
+    }
+    size_t cap = out_size - 1;
+    size_t used = 0;
+    bool complete = append_preview(out, cap, &used, (const uint8_t *)prefix, strlen(prefix)) &&
+                    append_preview(out, cap, &used, text, len);
+    if (!complete && cap >= 3) {
+        while (used > cap - 3) {
+            do {
+                --used;
+            } while (((uint8_t)out[used] & 0xC0) == 0x80);
+        }
+        memcpy(out + used, "...", 3);
+        used += 3;
+    }
+    out[used] = '\0';
+}
+
+static bool ascii_prefix(const uint8_t *data, size_t len, const char *prefix)
+{
+    size_t prefix_len = strlen(prefix);
+    if (len <= prefix_len) {
+        return false;
+    }
+    for (size_t i = 0; i < prefix_len; ++i) {
+        uint8_t c = data[i];
+        if (c >= 'A' && c <= 'Z') {
+            c += 'a' - 'A';
+        }
+        if (c != (uint8_t)prefix[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+wallet_ndef_preview_t wallet_ndef_preview(const uint8_t *message, size_t message_len,
+                                        char *out, size_t out_size)
+{
+    if (!out) {
+        out_size = 0;
+    }
+    if (out_size) {
+        out[0] = '\0';
+    }
+    WalletNdefRecord_t record;
+    if (!message || !message_valid(message, message_len, &record) ||
+        (record.flags & (RECORD_CF | RECORD_TNF_MASK)) != TNF_WELL_KNOWN ||
+        record.type_len != 1 || !record.payload_len) {
+        return WALLET_NDEF_PREVIEW_OTHER;
+    }
+
+    uint8_t code = record.payload[0];
+    const uint8_t *text = record.payload + 1;
+    size_t len = record.payload_len - 1;
+    if (record.type[0] == 'T') {
+        size_t lang_len = code & 0x3F;
+        if ((code & 0x80) || !lang_len || lang_len > len) {
+            return WALLET_NDEF_PREVIEW_OTHER;
+        }
+        for (size_t i = 0; i < lang_len; ++i) {
+            if (text[i] <= 0x20 || text[i] >= 0x7F) {
+                return WALLET_NDEF_PREVIEW_OTHER;
+            }
+        }
+        text += lang_len;
+        len -= lang_len;
+        if (!utf8_valid(text, len)) {
+            return WALLET_NDEF_PREVIEW_OTHER;
+        }
+        format_preview(out, out_size, "", text, len);
+        return WALLET_NDEF_PREVIEW_TEXT;
+    }
+
+    static const char *const prefixes[] = { "", "http://www.", "https://www.", "http://", "https://" };
+    if (record.type[0] != 'U' || !len || code >= sizeof(prefixes) / sizeof(prefixes[0]) ||
+        !utf8_valid(text, len)) {
+        return WALLET_NDEF_PREVIEW_OTHER;
+    }
+    if (code == 0 && !ascii_prefix(text, len, "http://") && !ascii_prefix(text, len, "https://")) {
+        return WALLET_NDEF_PREVIEW_OTHER;
+    }
+    format_preview(out, out_size, prefixes[code], text, len);
+    return WALLET_NDEF_PREVIEW_URI;
 }

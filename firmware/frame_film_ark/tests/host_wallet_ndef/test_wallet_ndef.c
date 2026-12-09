@@ -162,12 +162,80 @@ static void test_message(void)
     assert(!wallet_ndef_write_message(area, sizeof(area), trailing, 0));
 }
 
+static void test_preview_text(void)
+{
+    char out[32];
+    const uint8_t text[] = {
+        0x91, 1, 11, 'T', 2, 'e', 'n',
+        'A', 0xE7, 0x94, 0xB5, '\n', 0, 0xC2, 0x85,
+        0x50, 0, 0,
+    };
+    assert(wallet_ndef_preview(text, sizeof(text), out, sizeof(out)) == WALLET_NDEF_PREVIEW_TEXT);
+    assert(strcmp(out, "A\xE7\x94\xB5   ") == 0);
+    assert(wallet_ndef_preview(text, sizeof(text), out, 7) == WALLET_NDEF_PREVIEW_TEXT);
+    assert(strcmp(out, "A...") == 0);
+    assert(wallet_ndef_preview(text, sizeof(text), out, 5) == WALLET_NDEF_PREVIEW_TEXT);
+    assert(strcmp(out, "A...") == 0);
+    assert(wallet_ndef_preview(text, sizeof(text), out, 3) == WALLET_NDEF_PREVIEW_TEXT);
+    assert(strcmp(out, "A") == 0);
+    assert(wallet_ndef_preview(text, sizeof(text), NULL, 0) == WALLET_NDEF_PREVIEW_TEXT);
+
+    const uint8_t empty[] = { 0xD1, 1, 3, 'T', 2, 'e', 'n' };
+    assert(wallet_ndef_preview(empty, sizeof(empty), out, sizeof(out)) == WALLET_NDEF_PREVIEW_TEXT);
+    assert(out[0] == '\0');
+    const uint8_t utf16[] = { 0xD1, 1, 4, 'T', 0x82, 'e', 'n', 'A' };
+    assert(wallet_ndef_preview(utf16, sizeof(utf16), out, sizeof(out)) == WALLET_NDEF_PREVIEW_OTHER);
+    const uint8_t invalid[] = { 0xD1, 1, 5, 'T', 2, 'e', 'n', 'A', 0xFF };
+    assert(wallet_ndef_preview(invalid, sizeof(invalid), out, 1) == WALLET_NDEF_PREVIEW_OTHER);
+    const uint8_t wrong_lang_len[] = { 0xD1, 1, 2, 'T', 2, 'e' };
+    assert(wallet_ndef_preview(wrong_lang_len, sizeof(wrong_lang_len), out, sizeof(out)) == WALLET_NDEF_PREVIEW_OTHER);
+
+    uint8_t area[496], body[300];
+    memset(body, 'z', sizeof(body));
+    assert(wallet_ndef_write_text(area, sizeof(area), body, sizeof(body)));
+    const uint8_t *message;
+    size_t len;
+    assert(wallet_ndef_find(area, sizeof(area), &message, &len) == WALLET_NDEF_OK);
+    assert(wallet_ndef_preview(message, len, out, 6) == WALLET_NDEF_PREVIEW_TEXT);
+    assert(strcmp(out, "zz...") == 0);
+}
+
+static void test_preview_uri(void)
+{
+    char out[32];
+    uint8_t uri[] = { 0xD1, 1, 2, 'U', 1, 'a' };
+    const char *expected[] = { "http://www.a", "https://www.a", "http://a", "https://a" };
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+        uri[4] = (uint8_t)(i + 1);
+        assert(wallet_ndef_preview(uri, sizeof(uri), out, sizeof(out)) == WALLET_NDEF_PREVIEW_URI);
+        assert(strcmp(out, expected[i]) == 0);
+    }
+    assert(wallet_ndef_preview(uri, sizeof(uri), out, 8) == WALLET_NDEF_PREVIEW_URI);
+    assert(strcmp(out, "http...") == 0);
+    uri[4] = 5;
+    assert(wallet_ndef_preview(uri, sizeof(uri), out, sizeof(out)) == WALLET_NDEF_PREVIEW_OTHER);
+    assert(out[0] == '\0');
+
+    const uint8_t literal[] = { 0xD1, 1, 10, 'U', 0, 'H', 't', 't', 'p', 's', ':', '/', '/', 'a' };
+    assert(wallet_ndef_preview(literal, sizeof(literal), out, sizeof(out)) == WALLET_NDEF_PREVIEW_URI);
+    assert(strcmp(out, "Https://a") == 0);
+    const uint8_t not_http[] = { 0xD1, 1, 7, 'U', 0, 'f', 't', 'p', ':', '/', '/' };
+    assert(wallet_ndef_preview(not_http, sizeof(not_http), out, sizeof(out)) == WALLET_NDEF_PREVIEW_OTHER);
+    const uint8_t chunked[] = { 0xB1, 1, 1, 'U', 4, 0x56, 0, 1, 'a' };
+    assert(wallet_ndef_preview(chunked, sizeof(chunked), out, sizeof(out)) == WALLET_NDEF_PREVIEW_OTHER);
+    const uint8_t other_first[] = { 0x90, 0, 0, 0x51, 1, 2, 'U', 4, 'a' };
+    assert(wallet_ndef_preview(other_first, sizeof(other_first), out, sizeof(out)) == WALLET_NDEF_PREVIEW_OTHER);
+    assert(wallet_ndef_preview(literal, sizeof(literal) - 1, out, sizeof(out)) == WALLET_NDEF_PREVIEW_OTHER);
+}
+
 int main(void)
 {
     test_text();
     test_boundaries();
     test_extract();
     test_message();
+    test_preview_text();
+    test_preview_uri();
     puts("wallet NDEF codec tests passed");
     return 0;
 }

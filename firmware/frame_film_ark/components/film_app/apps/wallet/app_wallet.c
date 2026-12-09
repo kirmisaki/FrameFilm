@@ -94,6 +94,9 @@ typedef struct {
     uint8_t copy_uid_len;
     uint8_t copy_uid[10];
     uint16_t copy_mem_len;
+    uint8_t copy_ndef_result;
+    uint8_t copy_preview_kind;
+    char copy_preview[42];
 } wallet_snapshot_t;
 
 _Static_assert(sizeof(wallet_snapshot_t) <= UI_CMD_DATA_MAX, "wallet snapshot exceeds the UI queue payload");
@@ -416,6 +419,32 @@ void app_wallet_set_nfc_enabled(uint8_t enable)
     sys_logi(WALLET_TAG, "nfc %s", enable ? "on" : "off");
 }
 
+static const uint8_t *wallet_card_ndef_area(const wallet_card_t *card, size_t *len)
+{
+    if(card->data_format != HAL_NFC_DATA_NTAG_PAGES || !card->mem || card->mem_len < 16) return NULL;
+    const uint8_t *cc = card->mem + 12;
+    size_t declared = (size_t)cc[2] * 8;
+    if(cc[0] != 0xE1 || (cc[1] >> 4) != 1 || (cc[3] >> 4) != 0 ||
+       !declared || declared > wallet_ndef_area_size(card->kind) || 16 + declared > card->mem_len)
+        return NULL;
+    *len = declared;
+    return card->mem + 16;
+}
+
+static void wallet_scan_preview(wallet_snapshot_t *snap, const wallet_card_t *card)
+{
+    size_t area_len = 0;
+    const uint8_t *area = wallet_card_ndef_area(card, &area_len);
+    const uint8_t *message;
+    size_t message_len;
+    snap->copy_ndef_result = wallet_ndef_find(area, area_len, &message, &message_len);
+    if(snap->copy_ndef_result == WALLET_NDEF_OK)
+    {
+        snap->copy_preview_kind = wallet_ndef_preview(message, message_len, snap->copy_preview,
+                                                     sizeof(snap->copy_preview));
+    }
+}
+
 static void wallet_build_snapshot(wallet_snapshot_t *snap)
 {
     memset(snap, 0, sizeof(*snap));
@@ -437,6 +466,20 @@ static void wallet_build_snapshot(wallet_snapshot_t *snap)
         snprintf(snap->name, sizeof(snap->name), "%s", c->name);
         snprintf(snap->type, sizeof(snap->type), "%s",
                  wallet_type_name(c->kind, c->data_format));
+    }
+
+    if(m_mode == WALLET_MODE_COPY && m_scan_state == WALLET_SCAN_DONE)
+    {
+        const wallet_card_t *p = atomic_load(&m_scan_result);
+        if(p != NULL)
+        {
+            snap->copy_kind = p->kind;
+            snap->copy_format = p->data_format;
+            snap->copy_uid_len = p->uid_len;
+            memcpy(snap->copy_uid, p->uid, sizeof(snap->copy_uid));
+            snap->copy_mem_len = p->mem_len;
+            if(p->data_format == HAL_NFC_DATA_NTAG_PAGES) wallet_scan_preview(snap, p);
+        }
     }
 
     if(m_save_failed || m_command_status == WST_SAVE)
@@ -467,18 +510,6 @@ static void wallet_build_snapshot(wallet_snapshot_t *snap)
                                               app_text("暂不支持", "UNSUPPORTED CARD")); break;
         default:                   snprintf(snap->status, sizeof(snap->status), "%s",
                                            app_text("读取失败", "READ FAILED")); break;
-        }
-        if(m_scan_state == WALLET_SCAN_DONE)
-        {
-            wallet_card_t *p = atomic_load(&m_scan_result);
-            if(p != NULL)
-            {
-                snap->copy_kind = p->kind;
-                snap->copy_format = p->data_format;
-                snap->copy_uid_len = p->uid_len;
-                memcpy(snap->copy_uid, p->uid, sizeof(snap->copy_uid));
-                snap->copy_mem_len = p->mem_len;
-            }
         }
     }
     else
@@ -1116,6 +1147,29 @@ static lv_obj_t *wallet_black_box(lv_obj_t *parent, int w, int h)
     return o;
 }
 
+static void wallet_show_copy_content(void)
+{
+    char summary[72];
+    const char *content;
+    if(m_snap.copy_format == HAL_NFC_DATA_NONE) content = app_text("内容   仅卡号", "DATA   UID ONLY");
+    else if(m_snap.copy_format != HAL_NFC_DATA_NTAG_PAGES) content = app_text("内容   已读镜像", "DATA   IMAGE READ");
+    else if(m_snap.copy_ndef_result == WALLET_NDEF_EMPTY) content = app_text("未写入 NDEF", "NO NDEF CONTENT");
+    else if(m_snap.copy_ndef_result != WALLET_NDEF_OK) content = app_text("无法预览 NDEF", "NDEF PREVIEW UNAVAILABLE");
+    else if(m_snap.copy_preview_kind == WALLET_NDEF_PREVIEW_TEXT)
+    {
+        const char *text = m_snap.copy_preview[0] ? m_snap.copy_preview : app_text("空文本", "EMPTY TEXT");
+        snprintf(summary, sizeof(summary), app_text("文本   %s", "TEXT   %s"), text);
+        content = summary;
+    }
+    else if(m_snap.copy_preview_kind == WALLET_NDEF_PREVIEW_URI)
+    {
+        snprintf(summary, sizeof(summary), app_text("网址   %s", "URL   %s"), m_snap.copy_preview);
+        content = summary;
+    }
+    else content = app_text("含 NDEF 记录", "NDEF PRESENT");
+    lv_label_set_text(m_copy_meta[3], content);
+}
+
 static void wallet_ui_apply_snapshot(void)
 {
     if(m_snap.mode == WALLET_MODE_EMU)
@@ -1268,9 +1322,7 @@ static void wallet_ui_apply_snapshot(void)
         lv_label_set_text_fmt(m_copy_meta[1], app_text("UID    %s", "UID    %s"), uid);
         lv_label_set_text_fmt(m_copy_meta[2], app_text("容量   %u 字节", "SIZE   %u BYTES"),
                               (unsigned)m_snap.copy_mem_len);
-        lv_label_set_text(m_copy_meta[3], m_snap.copy_format == HAL_NFC_DATA_NONE ?
-                          app_text("内容   仅卡号", "DATA   UID ONLY") :
-                          app_text("内容   已读取整片镜像", "DATA   IMAGE READ"));
+        wallet_show_copy_content();
         lv_obj_set_hidden(m_copy_cta, false);
         lv_obj_set_hidden(m_copy_action, true);
     }
@@ -1468,6 +1520,9 @@ static void wallet_ui_create(lv_obj_t *root)
     {
         m_copy_meta[i] = wallet_label(m_copy_page, app_font_small(), lv_color_black(), "");
     }
+    lv_obj_set_style_text_font(m_copy_meta[3], &ui_font_wallet_name, LV_PART_MAIN);
+    lv_obj_set_size(m_copy_meta[3], WALLET_COVER_W, ui_font_wallet_name.line_height);
+    lv_label_set_long_mode(m_copy_meta[3], LV_LABEL_LONG_DOT);
 
     m_copy_cta = wallet_black_box(m_copy_page, WALLET_COVER_W, 44);
     lv_obj_set_flex_flow(m_copy_cta, LV_FLEX_FLOW_ROW);
@@ -1952,12 +2007,9 @@ static uint8_t wallet_export_ndef(const wallet_card_t *card, uint8_t source, uin
 
     if(m_emu_id == card->id && !wallet_capture(false)) return WST_SAVE;
     if(!wallet_flush()) return WST_SAVE;
-    if(!card->mem || card->mem_len < 16) return WST_BAD_NDEF;
-    const uint8_t *cc = card->mem + 12;
-    size_t declared = (size_t)cc[2] * 8;
-    if(cc[0] != 0xE1 || (cc[1] >> 4) != 1 || (cc[3] >> 4) != 0 ||
-       !declared || declared > area_size || 16 + declared > card->mem_len) return WST_BAD_NDEF;
-    return wallet_ndef_chunk(card->mem + 16, declared, offset, out, out_len);
+    size_t declared = 0;
+    const uint8_t *area = wallet_card_ndef_area(card, &declared);
+    return area ? wallet_ndef_chunk(area, declared, offset, out, out_len) : WST_BAD_NDEF;
 }
 
 static void ble_wallet_ctrl(const uint8_t *d, uint8_t n)

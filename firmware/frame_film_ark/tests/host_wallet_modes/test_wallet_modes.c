@@ -60,6 +60,7 @@ static int service_param_app_load(int id, void *data, uint16_t len, int ver)
     return -1;
 }
 static void app_shell_on_event(const app_event_t *event) { (void)event; }
+static const char *app_text(const char *zh, const char *en) { (void)zh; return en; }
 static void wallet_post_snapshot(void) {}
 static void wallet_free_card(wallet_card_t *card) { free(card); }
 static void wallet_back_to_emu(void) { abort(); }
@@ -226,6 +227,9 @@ static void reset(void)
     rf_start_failure_idx = -1;
     sd_failed = rf_running = false;
     now = 0;
+    m_mode = WALLET_MODE_EMU;
+    m_command_status = WST_OK;
+    atomic_store(&m_scan_result, NULL);
     m_emu_id = -1;
     m_cfg_loaded = false;
     m_store_dirty = m_selection_pending = m_save_failed = m_sleep_prepared = false;
@@ -629,6 +633,39 @@ static void test_ndef_backup_restore(void)
     assert(memcmp(sd_images[1] + 20, payload + 1, sizeof(payload) - 1) == 0);
 }
 
+static void test_scan_preview_snapshot(void)
+{
+    reset();
+    m_mode = WALLET_MODE_COPY;
+    m_scan_state = WALLET_SCAN_DONE;
+    atomic_store(&m_scan_result, &cards[1]);
+    memcpy(images[1] + 12, (const uint8_t[]){0xE1, 0x10, 0x12, 0}, 4);
+
+    wallet_snapshot_t snap;
+    const uint8_t text[] = "Hello Ark";
+    assert(wallet_ndef_write_text(images[1] + 16, 144, text, sizeof(text) - 1));
+    wallet_build_snapshot(&snap);
+    assert(snap.copy_ndef_result == WALLET_NDEF_OK && snap.copy_preview_kind == WALLET_NDEF_PREVIEW_TEXT);
+    assert(strcmp(snap.copy_preview, "Hello Ark") == 0);
+    assert(snap.copy_mem_len == 180 && saves == 0 && selected == 0);
+
+    assert(wallet_ndef_write_message(images[1] + 16, 144, uri_record, sizeof(uri_record)));
+    m_save_failed = true; /* A previous SD error must not replace the scan result. */
+    wallet_build_snapshot(&snap);
+    assert(snap.copy_ndef_result == WALLET_NDEF_OK && snap.copy_preview_kind == WALLET_NDEF_PREVIEW_URI);
+    assert(strcmp(snap.copy_preview, "https://example.com") == 0);
+
+    images[1][14] = 0x13; /* CC exceeds the NTAG213 area. */
+    wallet_build_snapshot(&snap);
+    assert(snap.copy_ndef_result == WALLET_NDEF_INVALID && snap.copy_preview[0] == '\0');
+    images[1][14] = 0x12;
+    images[1][16] = 0xFE;
+    wallet_build_snapshot(&snap);
+    assert(snap.copy_ndef_result == WALLET_NDEF_EMPTY && snap.copy_preview[0] == '\0');
+    assert(saves == 0 && selected == 0);
+    atomic_store(&m_scan_result, NULL);
+}
+
 int main(void)
 {
     test_key_switch_save();
@@ -638,6 +675,7 @@ int main(void)
     test_ndef_sources();
     test_ndef_upload_limits();
     test_ndef_backup_restore();
+    test_scan_preview_snapshot();
     puts("Wallet NTAG mode lifecycle and BLE NDEF integration passed");
     return 0;
 }

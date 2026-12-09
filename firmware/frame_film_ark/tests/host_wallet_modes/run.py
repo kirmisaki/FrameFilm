@@ -12,7 +12,8 @@ APP = ARK / "components/film_app"
 WALLET = APP / "apps/wallet"
 FUNCTIONS = """
 wallet_index_for_id wallet_cfg_load app_wallet_nfc_enabled wallet_schedule_save wallet_capture wallet_flush
-wallet_end_emu wallet_stop_emu wallet_card_to_hal wallet_start_emu app_wallet_emu_sync app_wallet_emu_active
+wallet_end_emu wallet_stop_emu wallet_type_name wallet_card_to_hal wallet_start_emu
+app_wallet_emu_sync app_wallet_emu_active wallet_card_ndef_area wallet_scan_preview wallet_build_snapshot
 wallet_cancel_scan wallet_take_pending wallet_select wallet_set_write_mode wallet_next_prev
 app_wallet_tick wallet_on_event app_wallet_leave app_wallet_sleep_prepare wallet_ui_on_key
 crc32_begin crc32_feed crc32_end get16be get32be sess_free sess_expire resp
