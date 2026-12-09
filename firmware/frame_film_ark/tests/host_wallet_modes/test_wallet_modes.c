@@ -67,14 +67,38 @@ static esp_err_t reader_poll_result;
 
 static bool ui_queue_full;
 static wallet_snapshot_t visible_snapshot;
+static uint32_t visible_message;
 typedef struct wallet_cover wallet_cover_t;
+typedef struct { int height; } lv_font_t;
+typedef struct { const lv_font_t *font; char text[24]; unsigned updates; } status_label_t;
+static const lv_font_t ui_font_wallet_name = {22}, status_font = {18};
+static status_label_t status_label;
+static status_label_t *m_status_label = &status_label;
+#define LV_PART_MAIN 0
+static const lv_font_t *app_font_small(void) { return &status_font; }
+static const lv_font_t *lv_obj_get_style_text_font(status_label_t *label, int part)
+{
+    (void)part;
+    return label->font;
+}
+static void lv_obj_set_style_text_font(status_label_t *label, const lv_font_t *font, int part)
+{
+    (void)part;
+    label->font = font;
+}
+static void lv_label_set_text(status_label_t *label, const char *text)
+{
+    snprintf(label->text, sizeof(label->text), "%s", text);
+    label->updates++;
+}
 
 static wallet_cover_t *wallet_load_cover(int idx) { (void)idx; return NULL; }
 static int ui_core_post(uint32_t cmd, const void *data, uint8_t len)
 {
-    assert(cmd == APP_UI_MSG_WALLET_SNAP && len == sizeof(visible_snapshot));
+    assert((cmd == APP_UI_MSG_WALLET_SNAP || cmd == APP_UI_MSG_WALLET_STATUS) && len == sizeof(visible_snapshot));
     if(ui_queue_full) return -1;
     memcpy(&visible_snapshot, data, len);
+    visible_message = cmd;
     return 0;
 }
 
@@ -334,6 +358,7 @@ static void reset(void)
     m_scan_state = WALLET_SCAN_FAIL;
     m_snapshot_pending = ui_queue_full = false;
     memset(&visible_snapshot, 0, sizeof(visible_snapshot));
+    visible_message = 0;
     m_command_status = WST_OK;
     atomic_store(&m_scan_result, NULL);
     atomic_store(&m_scan_running, false);
@@ -850,6 +875,72 @@ static void test_replace_saved_ndef(void)
     assert(saves == written && rf_running && rf_mode == HAL_NFC_WRITE_TEMPORARY && rf_image[16] == 3);
 }
 
+static void test_saved_preview_updates_after_commit(void)
+{
+    reset();
+    const uint8_t cc[] = {0xE1, 0x10, 0x12, 0};
+    const size_t area_size = 144;
+    memcpy(images[0] + 12, cc, sizeof(cc));
+    assert(wallet_ndef_write_text(images[0] + 16, area_size, (const uint8_t *)"Saved A", 7));
+    memcpy(images[1] + 12, cc, sizeof(cc));
+    assert(wallet_ndef_write_message(images[1] + 16, area_size, uri_record, sizeof(uri_record)));
+    ble_mode(0, HAL_NFC_WRITE_TEMPORARY);
+    assert(visible_snapshot.status[0] == '\0');
+    assert(visible_snapshot.ndef_preview_kind == WALLET_NDEF_PREVIEW_TEXT);
+    assert(strcmp(visible_snapshot.ndef_preview, "Saved A") == 0);
+
+    assert(wallet_ndef_write_text(rf_image + 16, area_size, (const uint8_t *)"Temporary", 9));
+    rf_dirty = true;
+    tick_at(100);
+    wallet_post_snapshot();
+    assert(strcmp(visible_snapshot.ndef_preview, "Saved A") == 0);
+
+    ble_mode(0, HAL_NFC_WRITE_PERSISTENT);
+    assert(wallet_ndef_write_text(rf_image + 16, area_size, (const uint8_t *)"Saved B", 7));
+    rf_dirty = true;
+    tick_at(200);
+    tick_at(499);
+    assert(visible_message == APP_UI_MSG_WALLET_SNAP && strcmp(visible_snapshot.ndef_preview, "Saved A") == 0);
+
+    sd_failed = true;
+    tick_at(500);
+    assert(visible_message == APP_UI_MSG_WALLET_STATUS && strcmp(visible_snapshot.status, "SD SAVE FAILED") == 0);
+    assert(visible_snapshot.ndef_preview_kind == WALLET_NDEF_PREVIEW_OTHER);
+
+    sd_failed = false;
+    tick_at(1500);
+    assert(visible_message == APP_UI_MSG_WALLET_STATUS && visible_snapshot.status[0] == '\0');
+    assert(strcmp(visible_snapshot.ndef_preview, "Saved B") == 0);
+
+    assert(wallet_ndef_write_text(rf_image + 16, area_size, (const uint8_t *)"Saved C", 7));
+    rf_dirty = true;
+    tick_at(1600);
+    tick_at(1900);
+    assert(visible_message == APP_UI_MSG_WALLET_STATUS && strcmp(visible_snapshot.ndef_preview, "Saved C") == 0);
+
+    key_select(true);
+    assert(visible_message == APP_UI_MSG_WALLET_SNAP && visible_snapshot.ndef_preview_kind == WALLET_NDEF_PREVIEW_URI);
+    assert(strcmp(visible_snapshot.ndef_preview, "https://example.com") == 0);
+}
+
+static void test_status_row_avoids_duplicate_draw(void)
+{
+    m_snap = (wallet_snapshot_t){.ndef_preview_kind = WALLET_NDEF_PREVIEW_URI,
+                                 .ndef_preview = "https://example.com/long-path"};
+    m_status_text[0] = '\0';
+    status_label = (status_label_t){.font = &status_font};
+    wallet_show_emu_status();
+    assert(status_label.font == &ui_font_wallet_name && status_label.updates == 1);
+    assert(strncmp(status_label.text, "SAVED URL", 9) == 0);
+    wallet_show_emu_status();
+    assert(status_label.updates == 1); /* A truncated label is still the same preview. */
+
+    snprintf(m_snap.status, sizeof(m_snap.status), "%s", "SD SAVE FAILED");
+    wallet_show_emu_status();
+    assert(status_label.font == &status_font && status_label.updates == 2);
+    assert(strcmp(status_label.text, "SD SAVE FAILED") == 0);
+}
+
 static void test_scan_preview_snapshot(void)
 {
     reset();
@@ -862,23 +953,23 @@ static void test_scan_preview_snapshot(void)
     const uint8_t text[] = "Hello Ark";
     assert(wallet_ndef_write_text(images[1] + 16, 144, text, sizeof(text) - 1));
     wallet_build_snapshot(&snap);
-    assert(snap.copy_ndef_result == WALLET_NDEF_OK && snap.copy_preview_kind == WALLET_NDEF_PREVIEW_TEXT);
-    assert(strcmp(snap.copy_preview, "Hello Ark") == 0);
+    assert(snap.ndef_result == WALLET_NDEF_OK && snap.ndef_preview_kind == WALLET_NDEF_PREVIEW_TEXT);
+    assert(strcmp(snap.ndef_preview, "Hello Ark") == 0);
     assert(snap.copy_mem_len == 180 && saves == 0 && selected == 0);
 
     assert(wallet_ndef_write_message(images[1] + 16, 144, uri_record, sizeof(uri_record)));
     m_save_failed = true; /* A previous SD error must not replace the scan result. */
     wallet_build_snapshot(&snap);
-    assert(snap.copy_ndef_result == WALLET_NDEF_OK && snap.copy_preview_kind == WALLET_NDEF_PREVIEW_URI);
-    assert(strcmp(snap.copy_preview, "https://example.com") == 0);
+    assert(snap.ndef_result == WALLET_NDEF_OK && snap.ndef_preview_kind == WALLET_NDEF_PREVIEW_URI);
+    assert(strcmp(snap.ndef_preview, "https://example.com") == 0);
 
     images[1][14] = 0x13; /* CC exceeds the NTAG213 area. */
     wallet_build_snapshot(&snap);
-    assert(snap.copy_ndef_result == WALLET_NDEF_INVALID && snap.copy_preview[0] == '\0');
+    assert(snap.ndef_result == WALLET_NDEF_INVALID && snap.ndef_preview[0] == '\0');
     images[1][14] = 0x12;
     images[1][16] = 0xFE;
     wallet_build_snapshot(&snap);
-    assert(snap.copy_ndef_result == WALLET_NDEF_EMPTY && snap.copy_preview[0] == '\0');
+    assert(snap.ndef_result == WALLET_NDEF_EMPTY && snap.ndef_preview[0] == '\0');
     assert(saves == 0 && selected == 0);
     atomic_store(&m_scan_result, NULL);
 }
@@ -950,7 +1041,7 @@ static void prepare_tag_write(void)
     *scan = physical_tag;
     atomic_store(&m_scan_result, scan);
     wallet_build_snapshot(&m_snap);
-    assert(m_snap.can_write_tag && m_snap.copy_ndef_result == WALLET_NDEF_EMPTY);
+    assert(m_snap.can_write_tag && m_snap.ndef_result == WALLET_NDEF_EMPTY);
     wallet_ui_on_key(INPUT_PRESS_DOWN);
     assert(ui_message.payload[0] == WALLET_CMD_ARM_TAG_WRITE);
     wallet_on_event(&ui_message);
@@ -996,6 +1087,8 @@ int main(void)
     test_ndef_upload_limits();
     test_ndef_backup_restore();
     test_replace_saved_ndef();
+    test_saved_preview_updates_after_commit();
+    test_status_row_avoids_duplicate_draw();
     test_scan_preview_snapshot();
     test_scan_completion_and_cancel();
     test_physical_write_confirmation();

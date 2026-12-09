@@ -79,6 +79,7 @@
 #define APP_UI_REQ_WALLET_CMD       0x21
 #define APP_UI_MSG_WALLET_SNAP      0x22
 #define APP_UI_MSG_WALLET_COVER     0x23
+#define APP_UI_MSG_WALLET_STATUS    0x24
 
 #define WALLET_UI_MAX_ROWS          8
 #define WALLET_UI_ROW_H             38
@@ -107,9 +108,9 @@ typedef struct {
     uint16_t write_ndef_len;
     bool can_write_tag;
     uint8_t tag_write_result;
-    uint8_t copy_ndef_result;
-    uint8_t copy_preview_kind;
-    char copy_preview[38];
+    uint8_t ndef_result;
+    uint8_t ndef_preview_kind;
+    char ndef_preview[38];
 } wallet_snapshot_t;
 
 _Static_assert(sizeof(wallet_snapshot_t) <= UI_CMD_DATA_MAX, "wallet snapshot exceeds the UI queue payload");
@@ -166,6 +167,7 @@ static lv_obj_t *m_type_label;
 static lv_obj_t *m_count_label;
 static lv_obj_t *m_hint_label;
 static lv_obj_t *m_status_label;
+static char m_status_text[72];
 static lv_obj_t *m_row_obj[WALLET_UI_MAX_ROWS];
 static lv_obj_t *m_row_idx[WALLET_UI_MAX_ROWS];
 static lv_obj_t *m_row_name[WALLET_UI_MAX_ROWS];
@@ -500,17 +502,17 @@ static const uint8_t *wallet_card_ndef_area(const wallet_card_t *card, size_t *l
     return card->mem + 16;
 }
 
-static void wallet_scan_preview(wallet_snapshot_t *snap, const wallet_card_t *card)
+static void wallet_preview_ndef(wallet_snapshot_t *snap, const wallet_card_t *card)
 {
     size_t area_len = 0;
     const uint8_t *area = wallet_card_ndef_area(card, &area_len);
     const uint8_t *message;
     size_t message_len;
-    snap->copy_ndef_result = wallet_ndef_find(area, area_len, &message, &message_len);
-    if(snap->copy_ndef_result == WALLET_NDEF_OK)
+    snap->ndef_result = wallet_ndef_find(area, area_len, &message, &message_len);
+    if(snap->ndef_result == WALLET_NDEF_OK)
     {
-        snap->copy_preview_kind = wallet_ndef_preview(message, message_len, snap->copy_preview,
-                                                     sizeof(snap->copy_preview));
+        snap->ndef_preview_kind = wallet_ndef_preview(message, message_len, snap->ndef_preview,
+                                                     sizeof(snap->ndef_preview));
     }
 }
 
@@ -544,6 +546,8 @@ static void wallet_build_snapshot(wallet_snapshot_t *snap)
         snprintf(snap->name, sizeof(snap->name), "%s", c->name);
         snprintf(snap->type, sizeof(snap->type), "%s",
                  wallet_type_name(c->kind, c->data_format));
+        if(m_mode == WALLET_MODE_EMU && snap->can_set_write_mode && !m_store_dirty)
+            wallet_preview_ndef(snap, c);
     }
 
     if(m_mode == WALLET_MODE_COPY &&
@@ -559,10 +563,10 @@ static void wallet_build_snapshot(wallet_snapshot_t *snap)
             snap->copy_mem_len = p->mem_len;
             if(p->data_format == HAL_NFC_DATA_NTAG_PAGES)
             {
-                wallet_scan_preview(snap, p);
+                wallet_preview_ndef(snap, p);
                 const uint8_t *message;
                 size_t len;
-                snap->can_write_tag = p->uid_len == 7 && snap->copy_ndef_result == WALLET_NDEF_EMPTY &&
+                snap->can_write_tag = p->uid_len == 7 && snap->ndef_result == WALLET_NDEF_EMPTY &&
                                      p->mem[15] == 0 && wallet_saved_ndef(c, &message, &len);
             }
         }
@@ -603,7 +607,7 @@ static void wallet_build_snapshot(wallet_snapshot_t *snap)
                                            app_text("读取失败", "READ FAILED")); break;
         }
     }
-    else
+    else if(snap->ndef_preview_kind == WALLET_NDEF_PREVIEW_OTHER)
     {
         snprintf(snap->status, sizeof(snap->status), "%s",
                  c ? app_text("模拟中 · 等待读卡器", "EMULATING / TAP READER")
@@ -661,6 +665,14 @@ static void wallet_post_snapshot(void)
             heap_caps_free(c);
         }
     }
+}
+
+static void wallet_post_emu_status(void)
+{
+    wallet_snapshot_t snap;
+    wallet_build_snapshot(&snap);
+    if(ui_core_post(APP_UI_MSG_WALLET_STATUS, &snap, sizeof(snap)) != 0)
+        m_snapshot_pending = true;
 }
 
 static void wallet_cancel_scan(void)
@@ -1245,9 +1257,14 @@ void app_wallet_tick(void)
     if(m_save_failed && now - m_last_save_attempt < pdMS_TO_TICKS(1000)) return;
     if(now - m_last_write < pdMS_TO_TICKS(300) && now - m_dirty_since < pdMS_TO_TICKS(2000)) return;
     bool previous_failure = m_save_failed;
-    (void)wallet_flush();
-    if(previous_failure != m_save_failed && app_manager_get_current() == APP_ID_WALLET)
-        wallet_post_snapshot();
+    bool content_changed = m_store_dirty;
+    bool saved = wallet_flush();
+    if(app_manager_get_current() != APP_ID_WALLET) return;
+    if(m_mode == WALLET_MODE_EMU)
+    {
+        if(previous_failure != m_save_failed || (saved && content_changed)) wallet_post_emu_status();
+    }
+    else if(previous_failure != m_save_failed) wallet_post_snapshot();
 }
 
 static void wallet_on_event(const app_event_t *e)
@@ -1403,21 +1420,43 @@ static void wallet_show_copy_content(void)
     const char *content;
     if(m_snap.copy_format == HAL_NFC_DATA_NONE) content = app_text("内容   仅卡号", "DATA   UID ONLY");
     else if(m_snap.copy_format != HAL_NFC_DATA_NTAG_PAGES) content = app_text("内容   已读镜像", "DATA   IMAGE READ");
-    else if(m_snap.copy_ndef_result == WALLET_NDEF_EMPTY) content = app_text("未写入 NDEF", "NO NDEF CONTENT");
-    else if(m_snap.copy_ndef_result != WALLET_NDEF_OK) content = app_text("无法预览 NDEF", "NDEF PREVIEW UNAVAILABLE");
-    else if(m_snap.copy_preview_kind == WALLET_NDEF_PREVIEW_TEXT)
+    else if(m_snap.ndef_result == WALLET_NDEF_EMPTY) content = app_text("未写入 NDEF", "NO NDEF CONTENT");
+    else if(m_snap.ndef_result != WALLET_NDEF_OK) content = app_text("无法预览 NDEF", "NDEF PREVIEW UNAVAILABLE");
+    else if(m_snap.ndef_preview_kind == WALLET_NDEF_PREVIEW_TEXT)
     {
-        const char *text = m_snap.copy_preview[0] ? m_snap.copy_preview : app_text("空文本", "EMPTY TEXT");
+        const char *text = m_snap.ndef_preview[0] ? m_snap.ndef_preview : app_text("空文本", "EMPTY TEXT");
         snprintf(summary, sizeof(summary), app_text("文本   %s", "TEXT   %s"), text);
         content = summary;
     }
-    else if(m_snap.copy_preview_kind == WALLET_NDEF_PREVIEW_URI)
+    else if(m_snap.ndef_preview_kind == WALLET_NDEF_PREVIEW_URI)
     {
-        snprintf(summary, sizeof(summary), app_text("网址   %s", "URL   %s"), m_snap.copy_preview);
+        snprintf(summary, sizeof(summary), app_text("网址   %s", "URL   %s"), m_snap.ndef_preview);
         content = summary;
     }
     else content = app_text("含 NDEF 记录", "NDEF PRESENT");
     lv_label_set_text(m_copy_meta[3], content);
+}
+
+static void wallet_show_emu_status(void)
+{
+    char text[sizeof(m_status_text)];
+    const lv_font_t *font = app_font_small();
+    const char *label = m_snap.status;
+    if(!label[0] && m_snap.ndef_preview_kind != WALLET_NDEF_PREVIEW_OTHER)
+    {
+        font = &ui_font_wallet_name;
+        const char *prefix = m_snap.ndef_preview_kind == WALLET_NDEF_PREVIEW_URI
+                           ? app_text("存档网址", "SAVED URL") : app_text("存档文本", "SAVED TEXT");
+        const char *value = m_snap.ndef_preview[0] ? m_snap.ndef_preview : app_text("空文本", "EMPTY TEXT");
+        snprintf(text, sizeof(text), "%s   %s", prefix, value);
+        label = text;
+    }
+    /* LVGL may shorten its own text buffer in LV_LABEL_LONG_DOT mode. */
+    if(strcmp(m_status_text, label) == 0 &&
+       lv_obj_get_style_text_font(m_status_label, LV_PART_MAIN) == font) return;
+    snprintf(m_status_text, sizeof(m_status_text), "%s", label);
+    lv_obj_set_style_text_font(m_status_label, font, LV_PART_MAIN);
+    lv_label_set_text(m_status_label, label);
 }
 
 static const char *wallet_write_failure(uint8_t result)
@@ -1563,7 +1602,7 @@ static void wallet_ui_apply_snapshot(void)
                 lv_obj_set_hidden(m_row_obj[i], true);
             }
         }
-        lv_label_set_text(m_status_label, m_snap.status);
+        wallet_show_emu_status();
         if(m_snap.can_set_write_mode)
         {
             const char *mode = app_text("只读", "READ ONLY");
@@ -1675,6 +1714,19 @@ static void wallet_ui_on_msg(uint32_t cmd, const void *data, uint8_t len)
         memcpy(&m_snap, data, sizeof(m_snap));
         if(!m_snap.has_cover) wallet_ui_clear_cover();
         wallet_ui_apply_snapshot();
+        return;
+    }
+    if(cmd == APP_UI_MSG_WALLET_STATUS && data != NULL && len == sizeof(wallet_snapshot_t))
+    {
+        wallet_snapshot_t snap;
+        memcpy(&snap, data, sizeof(snap));
+        if(m_snap.mode == WALLET_MODE_EMU && snap.card_id == m_snap.card_id)
+        {
+            memcpy(m_snap.status, snap.status, sizeof(m_snap.status));
+            m_snap.ndef_preview_kind = snap.ndef_preview_kind;
+            memcpy(m_snap.ndef_preview, snap.ndef_preview, sizeof(m_snap.ndef_preview));
+            wallet_show_emu_status();
+        }
         return;
     }
     if(cmd == APP_UI_MSG_WALLET_COVER && data != NULL && len == sizeof(wallet_cover_t *))
@@ -1815,6 +1867,9 @@ static void wallet_ui_create(lv_obj_t *root)
     }
 
     m_status_label = wallet_label(m_emu_page, app_font_small(), lv_color_black(), "");
+    m_status_text[0] = '\0';
+    lv_obj_set_size(m_status_label, WALLET_COVER_W, ui_font_wallet_name.line_height);
+    lv_label_set_long_mode(m_status_label, LV_LABEL_LONG_DOT);
 
     /* ---- COPY ---- */
     m_copy_page = lv_obj_create(body);

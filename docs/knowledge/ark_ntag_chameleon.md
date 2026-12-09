@@ -33,6 +33,8 @@ ForFilm 可以创建文本卡和 HTTP(S) 网址卡，也可以用标准二进制
 
 Ark 在读卡结果页预览首条 UTF-8 文本或 HTTP(S) 网址。贴一张实体 NTAG 后，可在墨水屏上核对内容，再决定复制进卡包还是按返回键继续扫描。
 
+模拟页的底部状态行也能预览当前 NTAG 的存档文本或 HTTP(S) 网址。持久写入成功落盘后会更新这一行，临时会话仍显示原存档。保存失败或 NFC 关闭等状态优先显示。
+
 ## 向实体 NTAG 写入 NDEF
 
 Chameleon Ultra 提供实体标签读写页操作，模拟卡的数据区则由独立命令管理。Ark 将实体写入做成卡包操作。用户选定普通 NDEF 后，设备沿用读卡端的 NTAG21x 型号识别，再由读卡任务把消息写入目标标签。[Chameleon Ultra 的实体标签写页入口](https://github.com/RfidResearchGroup/ChameleonUltra/blob/6009a5fb8adbb92d3efb548eaac9e501bd179801/software/script/chameleon_cli_unit.py#L4144) · [Ark 卡包](../../firmware/frame_film_ark/components/film_app/apps/wallet/app_wallet.c)
