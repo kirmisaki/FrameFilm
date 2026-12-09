@@ -233,8 +233,24 @@ bool st25r_picc_is_running(st25r_handle_t h);
  *
  * Only needed when the configuration asked for no internal task
  * (task_priority == 0); must be called in a tight loop then.
+ * Returns ESP_ERR_NOT_FINISHED while held for sleep.
  */
 esp_err_t st25r_picc_update(st25r_handle_t h);
+
+/** @brief Check a running PICC for an external field or asserted IRQ without clearing IRQ. */
+bool st25r_picc_wakeup_pending(st25r_handle_t h);
+
+/**
+ * @brief Pause software IRQ handling without changing the passive target configuration.
+ *
+ * Returns ESP_ERR_NOT_FINISHED if an external field or asserted IRQ is already present,
+ * ESP_ERR_INVALID_STATE if PICC is inactive or the reader owns the chip, or ESP_FAIL
+ * if the field status could not be read.
+ */
+esp_err_t st25r_picc_hold_for_sleep(st25r_handle_t h);
+
+/** @brief Resume software IRQ handling if entry to sleep was abandoned. */
+void st25r_picc_resume_from_sleep_hold(st25r_handle_t h);
 
 /**
  * @brief Replace the identity while emulation is running.

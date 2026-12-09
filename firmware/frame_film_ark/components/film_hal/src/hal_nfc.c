@@ -287,15 +287,20 @@ esp_err_t hal_nfc_ntag_read_data_area(uint8_t *out, size_t capacity, size_t *len
     return st25r_ntag_read_data_area(m_nfc, out, capacity, length);
 }
 
-bool hal_nfc_irq_active(void)
+bool hal_nfc_wakeup_pending(void)
 {
-    return gpio_get_level(HAL_NFC_PIN_IRQ) != 0;
+    return st25r_picc_wakeup_pending(m_nfc);
 }
 
 esp_err_t hal_nfc_sleep_arm(void)
 {
-    if(m_nfc == NULL) return ESP_ERR_INVALID_STATE;
+    if(!hal_nfc_emu_running()) return ESP_ERR_INVALID_STATE;
+    if(m_sleep_armed) return ESP_OK;
     esp_err_t err = st25r_wakeup_enable(m_nfc, ST25R_WAKE_DEEP_SLEEP);
+    if(err != ESP_OK) return err;
+
+    err = st25r_picc_hold_for_sleep(m_nfc);
+    if(err != ESP_OK) (void)st25r_wakeup_disable(m_nfc, ST25R_WAKE_DEEP_SLEEP);
     m_sleep_armed = (err == ESP_OK);
     return err;
 }
@@ -305,6 +310,7 @@ void hal_nfc_sleep_disarm(void)
     if(m_nfc != NULL && m_sleep_armed)
     {
         (void)st25r_wakeup_disable(m_nfc, ST25R_WAKE_DEEP_SLEEP);
+        st25r_picc_resume_from_sleep_hold(m_nfc);
     }
     m_sleep_armed = false;
 }

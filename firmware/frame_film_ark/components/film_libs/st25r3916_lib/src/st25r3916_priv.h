@@ -39,6 +39,7 @@ struct st25r_dev {
         SemaphoreHandle_t irq_sem; /* IRQ 唤醒用：芯片拉高 IRQ 脚时唤醒模拟任务 */
         volatile bool stop;
         bool external_step; /* no internal task, st25r_picc_update() drives it */
+        bool sleep_hold; /* preserve hardware IRQ latches for deep-sleep wake */
         st25r_card_t card;
         st25r_picc_cb_t cb;
         void *ctx;

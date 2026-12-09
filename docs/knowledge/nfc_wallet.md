@@ -279,8 +279,8 @@ esp_err_t hal_nfc_emu_set_card(const hal_nfc_card_t *card);
 bool      hal_nfc_emu_running(void);
 
 /* 休眠 */
-bool      hal_nfc_irq_active(void);
-esp_err_t hal_nfc_sleep_arm(void);    // st25r_wakeup_enable(DEEP_SLEEP)
+bool      hal_nfc_wakeup_pending(void);
+esp_err_t hal_nfc_sleep_arm(void);    // 配置 EXT1，暂停软件读取 PICC 中断
 void      hal_nfc_sleep_disarm(void);
 ```
 
@@ -318,7 +318,7 @@ hal_pwr_wake_cause_t hal_pwr_get_wakeup_cause(void);
 ```
 
 - `ESP_SLEEP_WAKEUP_EXT1` 时用 `esp_sleep_get_ext1_wakeup_status()` 判断 GPIO7 位，避免以后新增 EXT1 源时误判。
-- `hal_pwr_wake_condition_met()` 扩展为 `GPIO5 低有效 || hal_nfc_irq_active()`：贴卡场还在时不要入睡，等卡片离开再断电。
+- `hal_pwr_wake_condition_met()` 检查 GPIO5 和 `hal_nfc_wakeup_pending()`。只要按键仍按下、PICC 仍检测到外部场或 IRQ 待处理，就推迟入睡。
 - IDF 5.5 的 `esp_sleep_enable_ext0_wakeup()` 与 `esp_sleep_enable_ext1_wakeup_io()` 配置互不覆盖（已核对 `sleep_modes.c`），可以同时用：按键走 EXT0，NFC 走 EXT1。
 
 ---
@@ -534,28 +534,22 @@ CRC 用 `esp_rom_crc32_le`；加载时 magic/version/size/crc 任一不符即视
 ### 9.1 入睡时序（手动长按 / 自动休眠共用）
 
 ```text
-app_task                  monitor_task                    hal
-   │  APP_SLEEP_STOP_CMD        │
-   ├─ app_wallet_sleep_prepare()│
-   │    · 结束会话，保存持久修改 │
-   │    · NTAG 以只读镜像备唤醒  │
-   │    · 无卡 → emu_stop       │
-   ├─ ui_core_stop_for_sleep()  │
-   └─ stopped = true ──────────►│
-                                ├─ hal_pwr_wakeup_prepare()   （EXT0 按键）
-                                ├─ hal_nfc_sleep_arm()       （EXT1 GPIO7）
-                                ├─ hal_nfc_irq_active()?
-                                │    是 → pending，200ms 后重试
-                                ├─ 停心跳 / deinit LED 电池 SD EPD 输入
-                                ├─ 不 deinit NFC
-                                └─ hal_pwr_enter_sleep()
+monitor_task
+  ├─ 检查唤醒条件，配置 EXT0 和可选定时唤醒
+  ├─ 等待 app_task 保存持久内容、准备只读模拟并停屏
+  ├─ 等待 BLE 文件收尾，再检查唤醒条件
+  ├─ hal_nfc_sleep_arm()    （EXT1 GPIO7）
+  │    场或 IRQ 待处理 → 保持模拟，下一次心跳重试
+  │    成功 → 暂停软件读取 PICC 中断，保留 NFC
+  │    其他失败 → 释放 NFC，按键和定时唤醒仍可用
+  ├─ 停心跳、关闭网络并卸载外设
+  └─ hal_pwr_enter_sleep()
 ```
 
 关键点：
 
 - NFC 是独立常供电，`hal_pwr_enter_sleep()` **不需要**改 `PERI_PWR`（GPIO21 仍按原逻辑断电）；
-- 只有 `hal_nfc_sleep_arm()` 成功才保留 NFC；武装失败则 `hal_nfc_deinit()` 后照常睡（退化为纯按键/定时唤醒）；
-- NFC 的 IRQ 为高时延迟入睡，沿用 monitor 的 pending 重试机制；
+- PICC 在同一把锁下检查 `AUX_DISPLAY.efd_o` 和 IRQ。场还在时，即使 IRQ 已被软件读取，也会推迟入睡。交接成功后，软件暂停读取中断寄存器，晚到的 IRQ 由 EXT1 接收。 [ST25R3916 数据手册](https://www.st.com/resource/en/datasheet/st25r3916.pdf#page=125)
 - 深度休眠会停掉 MCU，但芯片已由 `st25r_picc_begin/ntag_begin` 配好，硬件自动应答 UID/ATQA/SAK，因此「贴卡即唤醒」。
 
 ### 9.2 唤醒路由
@@ -1199,7 +1193,7 @@ AGENTS.md                                      命令范围说明
 - [ ] 手动休眠与自动休眠两条路径都能在睡前启动当前卡模拟。
 - [ ] 贴卡唤醒：跳过开机画面，直接进卡包；模拟在页面首帧前恢复。
 - [ ] 按键唤醒（EXT0）与定时唤醒（TIMER）行为不变。
-- [ ] 休眠时有卡在场：不立即入睡，等场消失；无卡时正常入睡。
+- [ ] 手机持续贴近时申请休眠：移开手机前保持等待，随后可入睡。另在外设卸载期间贴近，观察是否由 NFC 唤醒。
 - [ ] IRQ 下拉确认：无卡、无场时整夜无自唤醒。
 - [ ] 实测深度休眠电流（NFC 模拟监听 / NFC 关闭两组）。
 

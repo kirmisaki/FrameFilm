@@ -1363,7 +1363,6 @@ bool app_wallet_sleep_prepare(void)
     m_sleep_prepared = true;
     /* A late reader can still wake Ark, but cannot dirty the just-saved image. */
     app_wallet_emu_sync();
-    if(!app_wallet_nfc_enabled()) hal_nfc_deinit();
     return true;
 }
 

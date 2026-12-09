@@ -116,7 +116,8 @@ esp_err_t hal_nfc_m1_read(const hal_nfc_card_t *card, uint8_t *blocks, uint16_t 
                           const uint8_t *keys, uint8_t key_count, bool try_key_b,
                           uint16_t *blocks_read, uint8_t *sectors_read);
 
-bool hal_nfc_irq_active(void);
+bool hal_nfc_wakeup_pending(void);
+/* ESP_ERR_NOT_FINISHED means a reader field or IRQ is still pending. */
 esp_err_t hal_nfc_sleep_arm(void);
 void hal_nfc_sleep_disarm(void);
 bool hal_nfc_sleep_armed(void);

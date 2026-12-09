@@ -20,6 +20,12 @@ static int app_prepare_count;
 static int ble_prepare_count;
 static bool wakeup_prepare_ok;
 static int wakeup_prepare_count;
+#if SYS_NFC_ENABLE
+static bool field_after_ble;
+static esp_err_t nfc_arm_result;
+static int nfc_arm_count;
+static int nfc_deinit_count;
+#endif
 
 static bool prepare_app(void)
 {
@@ -41,6 +47,11 @@ static void reset_case(void)
     app_prepare_count = ble_prepare_count = 0;
     wakeup_prepare_ok = true;
     wakeup_prepare_count = 0;
+#if SYS_NFC_ENABLE
+    field_after_ble = false;
+    nfc_arm_result = ESP_OK;
+    nfc_arm_count = nfc_deinit_count = 0;
+#endif
     service_monitor_set_sleep_prepare_cb(prepare_app);
 }
 
@@ -219,6 +230,41 @@ static void test_timeout_change_keeps_auto_sleep_disabled(void)
     assert_no_teardown();
 }
 
+#if SYS_NFC_ENABLE
+static void test_nfc_handoff_defers_until_field_and_irq_clear(void)
+{
+    reset_case();
+    app_ready = true;
+    monitor_enter_low_power();
+    assert(ble_prepare_count == 1 && nfc_arm_count == 0);
+    assert_no_teardown();
+
+    ble_file_closed = field_after_ble = true;
+    monitor_auto_sleep_manage_event();
+    assert(ble_prepare_count == 2 && wake_pressed && nfc_arm_count == 0);
+    assert_no_teardown();
+
+    field_after_ble = wake_pressed = false;
+    nfc_arm_result = ESP_ERR_NOT_FINISHED;
+    monitor_auto_sleep_manage_event();
+    assert(nfc_arm_count == 1 && nfc_deinit_count == 0);
+    assert_no_teardown();
+
+    nfc_arm_result = ESP_OK;
+    monitor_auto_sleep_manage_event();
+    assert(nfc_arm_count == 2 && nfc_deinit_count == 0 && sleep_count == 1);
+}
+
+static void test_nfc_unavailable_keeps_key_sleep_path(void)
+{
+    reset_case();
+    app_ready = ble_file_closed = true;
+    nfc_arm_result = ESP_ERR_INVALID_STATE;
+    monitor_enter_low_power();
+    assert(nfc_arm_count == 1 && nfc_deinit_count == 1 && sleep_count == 1);
+}
+#endif
+
 int main(void)
 {
     test_disabled_auto_sleep();
@@ -228,7 +274,13 @@ int main(void)
     test_manual_sleep_waits_for_transfer_and_release();
     test_auto_sleep_requires_both_barriers();
     test_sleep_defers_when_wakeup_source_unavailable();
-    puts("host_sleep: 7 tests passed");
+#if SYS_NFC_ENABLE
+    test_nfc_handoff_defers_until_field_and_irq_clear();
+    test_nfc_unavailable_keeps_key_sleep_path();
+    puts("host_sleep: 9 tests passed with NFC");
+#else
+    puts("host_sleep: 7 tests passed without NFC");
+#endif
     return 0;
 }
 
@@ -270,7 +322,24 @@ void hal_pwr_enter_sleep(void) { ++sleep_count; }
 bool hal_pwr_wakeup_prepare(void) { ++wakeup_prepare_count; return wakeup_prepare_ok; }
 bool service_ble_gatts_get_connect(void) { return false; }
 void service_ble_gatt_server_uninit(void) { ++peripheral_deinit_count; }
-bool service_ble_prepare_sleep(void) { ++ble_prepare_count; return ble_file_closed; }
+bool service_ble_prepare_sleep(void)
+{
+    ++ble_prepare_count;
+#if SYS_NFC_ENABLE
+    if (ble_file_closed && field_after_ble) wake_pressed = true;
+#endif
+    return ble_file_closed;
+}
+#if SYS_NFC_ENABLE
+esp_err_t hal_nfc_sleep_arm(void)
+{
+    assert(app_ready && ble_file_closed && !wake_pressed);
+    assert_no_teardown();
+    ++nfc_arm_count;
+    return nfc_arm_result;
+}
+void hal_nfc_deinit(void) { ++nfc_deinit_count; }
+#endif
 bool service_wifi_direct_busy(void) { return direct_busy; }
 void service_wifi_direct_cancel(void) { ++cancel_count; }
 void service_wifi_deinit(void) { ++wifi_deinit_count; }

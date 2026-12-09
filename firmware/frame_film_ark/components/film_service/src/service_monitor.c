@@ -563,25 +563,23 @@ static void monitor_enter_low_power(void)
         sys_logw(MONITOR_TAG, "sleep deferred: app/UI not stopped");
         return;
     }
-#if (SYS_NFC_ENABLE == 1)
-    /* 卡包已在先停 app 前启动模拟；这里武装 IRQ 并决定是否保留 NFC。
-       如果此时场还在（IRQ 高），先别睡，等场消失后由心跳重试。 */
-    bool nfc_armed = (hal_nfc_sleep_arm() == ESP_OK);
-    if(!nfc_armed)
-    {
-        hal_nfc_deinit();
-    }
-    else if(hal_nfc_irq_active())
-    {
-        sys_logi(MONITOR_TAG, "sleep deferred: NFC field present");
-        return;
-    }
-#endif
     if(!service_ble_prepare_sleep())
     {
         sys_logw(MONITOR_TAG, "sleep deferred: BLE file transfer not closed");
         return;
     }
+#if (SYS_NFC_ENABLE == 1)
+    /* 文件收尾可以等待。在最终交接前重新检查按键和射频场，
+       把未被 PICC 任务读取的后续 NFC 中断留给 EXT1。 */
+    if(hal_pwr_wake_condition_met()) return;
+    esp_err_t nfc_arm = hal_nfc_sleep_arm();
+    if(nfc_arm == ESP_ERR_NOT_FINISHED)
+    {
+        sys_logi(MONITOR_TAG, "sleep deferred: NFC field or IRQ pending");
+        return;
+    }
+    if(nfc_arm != ESP_OK) hal_nfc_deinit();
+#endif
     /* 网络写入和会话恢复完成后才允许卸载 SD、切断外设供电。 */
     service_wifi_deinit();
     xTimerStop(m_monitor_timer, 0);
