@@ -1,5 +1,7 @@
 # Chameleon Ultra 的卡槽设计如何用在 Ark 上
 
+本分支为测试修改。Ark N16R8 固件构建、相关主机测试和 ForFilm 模拟蓝牙测试已通过。Ark 实机验证待完成。
+
 本次对照以 FrameFilm 的 `35cd7c7` 为固件基线，Chameleon Ultra 的 `6009a5f` 为上游样本。Ark 现有的 16 张卡、卡片封面、常驻模拟和 ForFilm 管理可以继续使用。两者最值得共用的设计是把“收藏的卡”“正在模拟的镜像”和“什么时候保存”分开。[FrameFilm 基线](https://github.com/Rafael-Ikaros/FrameFilm/tree/35cd7c786b15ccd2167342867994fd58e43828c0/firmware/frame_film_ark) · [Chameleon Ultra 固件树](https://github.com/RfidResearchGroup/ChameleonUltra/tree/6009a5fb8adbb92d3efb548eaac9e501bd179801/firmware)
 
 ## 上游怎样运行
