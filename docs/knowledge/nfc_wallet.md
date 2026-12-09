@@ -432,7 +432,7 @@ Record（60 B 头 + 数据）
 |---|---|
 | 重命名 | 名称 1..23 字节 UTF-8，不含 `\0`；只改 record + 落盘，不碰封面/镜像 |
 | 删除 | 删除 record + `cover_<id>.bin`；若删的是当前卡，自动选下一张；没有剩余卡则停止模拟（`current=0xFF`）。`id` 删除后不重排，新卡取 `next_id` |
-| 选中 | 更新 `current`；卡包为当前 app 时重启模拟并重新加载封面 |
+| 选中 | 保存选中的卡并同步模拟。卡包在前台时刷新封面。 |
 | 上传/替换封面 | 覆盖 `cover_<id>.bin`，更新 CRC/flags；当前卡时立即刷新页面 |
 | 清除封面 | 删除文件 + flags 清零；页面回退到默认卡片板 |
 
@@ -510,9 +510,9 @@ CRC 用 `esp_rom_crc32_le`；加载时 magic/version/size/crc 任一不符即视
 
 ### 8.2 切卡
 
-- EMULATE 下 UP/DOWN 直接切到相邻卡（首尾环绕），一次按键 = 一次全屏刷新（约 410 ms），可以接受；
-- 切卡动作：`hal_nfc_emu_stop()` → `hal_nfc_emu_start(new)` → 更新 `wallet.bin` 的 `current` → 加载新卡封面；
-- 状态行提示「切卡完成，请重新贴卡」——库在字段关闭/重开后才应用新身份。
+- 在模拟页按上、下键切到相邻卡，首尾环绕。ForFilm 通过相同的切卡函数按卡 ID 选卡。
+- 切到另一张卡时，先结束旧会话并保存持久写入，再将新选中的卡写入 `wallet.bin` 并同步射频。卡包在前台时一并刷新封面。手机移开后重新贴卡即可读新卡。
+- 再次选中当前正在模拟的卡会保留工作镜像，包括临时写入。
 
 ### 8.3 封面加载与跨任务移交
 
@@ -523,18 +523,9 @@ CRC 用 `esp_rom_crc32_le`；加载时 magic/version/size/crc 任一不符即视
 
 ### 8.4 离开卡包
 
-UI 层 app 没有 `on_exit`，因此由 `app_manager` 在两个出口显式调用 `app_wallet_deactivate()`：
+切到学生证或主菜单时，`app_manager` 调用 `app_wallet_leave()` 收起读卡界面。如果正在扫描，会先取消扫描，再恢复当前卡的模拟。如果已经在模拟，原会话继续，手机能读回本次临时修改。持久写入在后台继续保存到 SD。
 
-- `app_do_switch_target()` 停旧 app 之前（当前 app == 卡包）；
-- `app_manager_sleep_from_app()` 停 app 之前。
-
-`app_wallet_deactivate()`：
-
-1. 取消扫描任务并释放 pending 镜像；
-2. `hal_nfc_emu_stop()`；
-3. 保留卡库缓存（下次进入免 SD 读）。
-
-> 例外：入睡路径不停模拟。`APP_SLEEP_STOP_CMD` 处理器在停 app 前调用 `app_wallet_sleep_prepare()`，让芯片以当前卡继续模拟（见 §9）。
+正常休眠会结束本次会话，见 §9。
 
 ---
 
@@ -546,7 +537,8 @@ UI 层 app 没有 `on_exit`，因此由 `app_manager` 在两个出口显式调�
 app_task                  monitor_task                    hal
    │  APP_SLEEP_STOP_CMD        │
    ├─ app_wallet_sleep_prepare()│
-   │    · 有当前卡 → emu_start  │
+   │    · 结束会话，保存持久修改 │
+   │    · NTAG 以只读镜像备唤醒  │
    │    · 无卡 → emu_stop       │
    ├─ ui_core_stop_for_sleep()  │
    └─ stopped = true ──────────►│
@@ -850,7 +842,7 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 
 1. 按 kind 计算去重键 `kind + uid`，已存在则更新（与本地复制一致）；
 2. 写 `wallet.bin`，把新卡设为 `current`；
-3. 若当前 app 是卡包，重启模拟到新卡；否则只落盘，等进入卡包时生效。
+3. 同步当前卡的模拟。NFC 已开启且处于模拟模式时，新卡在任意 app 页面都能生效。
 
 响应：
 
@@ -887,7 +879,7 @@ id(1) kind(1) uid_len(1) sak(1) atqa(2) uid(7) flags(1) name_len(1) name(name_le
 `flags` bit0 为 `has_cover`。bit1–2 中 `0` 为只读，`1` 为临时可写，`2` 为持久可写，`3` 保留。NTAG213/215/216 默认只读。临时写入保留到切卡、切模式、进入读卡、关闭 NFC 或休眠。持久写入由 app 任务合并保存到卡库，切卡和休眠前完成最后一次写回。
 
 - 条目固定开销 15 B；响应总长不得超过 192 B，设备按剩余空间打包，客户端用 `start` 续读。
-- `SELECT`：写回 `current`；卡包为当前 app 时立即重启模拟并加载封面，否则下次进入生效。
+- `SELECT` 写回 `current` 并同步当前卡的模拟。切卡时持久写入和临时写入的处理顺序见 §8.2。
 - `DELETE`：删除 record 与 `cover_<id>.bin`；若删的是当前卡，自动选中下一张；没有剩余卡则 `current=0xFF` 并停止模拟。
 - `RENAME`：名称 1..23 字节 UTF-8，不含 `\0`；只改名称，不动封面/镜像。
 - `CLEAR_COVER`：删除封面文件并把 `has_cover` 清零；当前卡时页面立即回退默认板。
