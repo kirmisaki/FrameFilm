@@ -26,8 +26,14 @@ function setup(supportsNdef = true) {
         ['content-kind', 'text'], ['ndef', '示例'], ['uri', 'https://www.example.com/x'],
         ['create'], ['connection'], ['capacity'], ['toast'], ['list'],
         ['ndef-file'], ['text-field'], ['uri-field'], ['file-field'], ['backup-file'], ['backup-field'],
-        ['create-identity'], ['create-name'], ['create-cover']
+        ['create-identity'], ['create-name'], ['create-cover'],
+        ['ndef-edit-dialog'], ['ndef-edit-target'], ['ndef-edit-format'], ['ndef-edit-text'],
+        ['ndef-edit-uri'], ['ndef-edit-file'], ['ndef-edit-text-field'], ['ndef-edit-uri-field'],
+        ['ndef-edit-file-field'], ['ndef-edit-status'], ['ndef-edit-save'], ['ndef-edit-cancel']
     ].map(([name, value]) => ['wallet-' + name, fakeElement(value)]));
+    const editDialog = fields['wallet-ndef-edit-dialog'];
+    editDialog.showModal = () => { editDialog.open = true; };
+    editDialog.close = () => { editDialog.open = false; };
     const messages = {
         0: ndef.textMessage('x'.repeat(420)),
         1: ndef.uriMessage('https://www.example.org/session')
@@ -50,6 +56,7 @@ function setup(supportsNdef = true) {
             return Uint8Array.of(0, received >> 8, received & 0xFF);
         },
         commitReply() {
+            if (device.begin[1] === 5) return Uint8Array.of(0, device.begin[2], 2, 0, 7, ...device.begin.slice(3, 10));
             const incoming = device.begin.slice(6, 13);
             const isExisting = device.begin[0] === 2 && incoming.every((byte, index) => byte === otherUid[index]);
             return Uint8Array.of(0, isExisting ? 8 : 23, isExisting ? 2 : 3, 0, 7, ...incoming);
@@ -126,8 +133,81 @@ function setup(supportsNdef = true) {
         return fields['wallet-create'].emit('click');
     }
 
-    return { requests, downloads, fields, device, messages, choose, clickExport, clickBackup, create, wallet: window.NfcWallet };
+    function clickEdit(id) {
+        const button = { dataset: { walletEditNdef: String(id) } };
+        fields['wallet-list'].emit('click', { target: { closest: () => button } });
+    }
+
+    return { requests, downloads, fields, device, messages, choose, clickExport, clickBackup, clickEdit, create, wallet: window.NfcWallet };
 }
+
+test('editing saved NDEF requires wallet, NDEF and edit capabilities and uploads to the given slot', async () => {
+    const { requests, fields, device, wallet, clickEdit } = setup();
+    const list = fields['wallet-list'];
+    const dialog = fields['wallet-ndef-edit-dialog'];
+    for (const caps of [6, 0x10]) {
+        device.caps = caps;
+        await wallet.refresh();
+        assert.doesNotMatch(list.innerHTML, /data-wallet-edit-ndef/);
+        clickEdit(20);
+        assert.ok(!dialog.open);
+    }
+    device.caps = 0x14;
+    await wallet.refresh();
+    assert.match(list.innerHTML, /data-wallet-edit-ndef="20"/);
+    clickEdit(20);
+    assert.ok(dialog.open);
+    assert.match(fields['wallet-ndef-edit-target'].textContent, /NTAG213 · 04000102030405/);
+    const save = fields['wallet-ndef-edit-save'];
+    assert.ok(save.disabled);
+    const text = fields['wallet-ndef-edit-text'];
+    text.value = '新的普通文本';
+    text.emit('input');
+    assert.equal(save.disabled, false);
+    await save.emit('click');
+    const message = ndef.textMessage(text.value);
+    const begin = Buffer.from(device.begin);
+    assert.deepEqual([...begin.subarray(0, 10)], [1, 5, 20, ...otherUid]);
+    assert.equal(begin.length, 16);
+    assert.equal(begin.readUInt16BE(10), message.length);
+    assert.equal(begin.readUInt32BE(12), crc32(message));
+    assert.deepEqual(requests.filter(([channel]) => [0x63, 0x64, 0x65, 0x67].includes(channel)),
+        [[0x63, [...begin]], [0x64, [0, 0, ...message]], [0x65, []]]);
+    assert.match(fields['wallet-toast'].textContent, /存档 NDEF 已替换/);
+    assert.equal(dialog.open, false);
+});
+
+test('NDEF edit preserves the target for retries and distinguishes a saved commit with simulation failure', async () => {
+    const { requests, fields, device, wallet, clickEdit } = setup();
+    device.caps = 0x14;
+    await wallet.refresh();
+    clickEdit(8);
+    const format = fields['wallet-ndef-edit-format'];
+    format.value = 'file';
+    format.emit('input');
+    const file = fields['wallet-ndef-edit-file'];
+    const message = ndef.textMessage('a'.repeat(320));
+    file.files = [{ size: message.length, arrayBuffer: async () => message.buffer }];
+    await file.emit('change');
+    const save = fields['wallet-ndef-edit-save'];
+    const commit = device.commitReply;
+    device.commitReply = () => {
+        const wrong = commit();
+        wrong[1] = 20;
+        return wrong;
+    };
+    await save.emit('click');
+    assert.match(fields['wallet-ndef-edit-status'].textContent, /无法确认替换结果/);
+    const first = device.begin;
+    device.commitReply = () => Uint8Array.of(7);
+    await save.emit('click');
+    assert.deepEqual(device.begin, first);
+    const data = requests.filter(([channel]) => channel === 0x64).map(([, frame]) => frame);
+    assert.deepEqual(data.map(frame => frame[1]), [0, 180, 0, 180]);
+    assert.deepEqual(Uint8Array.from(data.slice(0, 2).flatMap(frame => frame.slice(2))), message);
+    assert.match(fields['wallet-toast'].textContent, /存档 NDEF 已保存，NFC 模拟重启失败/);
+    assert.equal(fields['wallet-ndef-edit-dialog'].open, false);
+});
 
 test('Ark backup round-trips name, model, mode and message and rejects incompatible files', () => {
     const bytes = ndef.textMessage('中'.repeat(286));

@@ -225,6 +225,15 @@ int wallet_store_restore_ntag(const wallet_card_t *card, uint8_t mode, int *idx)
     return wallet_store_save();
 }
 
+int wallet_store_replace_ntag_image(int idx, uint8_t *image)
+{
+    if (!sd_failed) {
+        memcpy(cards[idx].mem, image, cards[idx].mem_len);
+        free(image);
+    }
+    return wallet_store_save();
+}
+
 bool wallet_card_supports_write_mode(const wallet_card_t *card)
 {
     return card && card->data_format == HAL_NFC_DATA_NTAG_PAGES;
@@ -781,6 +790,66 @@ static void test_ndef_backup_restore(void)
     assert(memcmp(sd_images[1] + 20, payload + 1, sizeof(payload) - 1) == 0);
 }
 
+static void begin_ndef_edit(int idx, const uint8_t *message, uint16_t len, uint8_t status)
+{
+    uint32_t crc = crc32_end(crc32_feed(crc32_begin(), message, len));
+    uint8_t request[16] = {
+        cards[idx].kind, WALLET_CONTENT_NDEF_EDIT, cards[idx].id,
+        0, 0, 0, 0, 0, 0, 0, (uint8_t)(len >> 8), (uint8_t)len,
+        (uint8_t)(crc >> 24), (uint8_t)(crc >> 16), (uint8_t)(crc >> 8), (uint8_t)crc,
+    };
+    memcpy(&request[3], cards[idx].uid, 7);
+    ble_request(0x63, request, sizeof(request), status);
+    assert(response_len == (status == WST_OK ? 3 : 1));
+}
+
+static void test_replace_saved_ndef(void)
+{
+    reset();
+    for (int idx = 0; idx < 2; ++idx) {
+        memcpy(images[idx] + 12, (const uint8_t[]){0xE1, 0x10, 0x12, 0x00}, 4);
+        memset(images[idx] + 16, 0, 144);
+    }
+    ble_mode(0, HAL_NFC_WRITE_TEMPORARY);
+    assert(reader_write(0x33));
+    int stops = rf_stops;
+
+    begin_ndef_edit(1, uri_record, sizeof(uri_record), WST_OK);
+    upload_data(0, uri_record, sizeof(uri_record), WST_OK, sizeof(uri_record));
+    ++cards[1].uid[6];
+    ble_request(0x65, NULL, 0, WST_NOTFOUND);
+    --cards[1].uid[6];
+    assert(rf_stops == stops && images[1][16] == 0);
+
+    begin_ndef_edit(1, uri_record, sizeof(uri_record), WST_OK);
+    upload_data(0, uri_record, sizeof(uri_record), WST_OK, sizeof(uri_record));
+    ble_request(0x65, NULL, 0, WST_OK);
+    assert(response[1] == cards[1].id && response[3] == 0 && selected == 0 && rf_stops == stops);
+    assert(rf_image[16] == 0x33 && images[1][160] == 0x22);
+    read_ndef(1, 0, 0, WST_OK);
+    assert_fragment(sizeof(uri_record), uri_crc, uri_record, sizeof(uri_record));
+
+    sd_failed = true;
+    begin_ndef_edit(0, uri_record, sizeof(uri_record), WST_OK);
+    upload_data(0, uri_record, sizeof(uri_record), WST_OK, sizeof(uri_record));
+    ble_request(0x65, NULL, 0, WST_SAVE);
+    assert(rf_running && rf_image[16] == 0x33 && images[0][16] == 0);
+    sd_failed = false;
+
+    rf_start_failure_idx = 0;
+    begin_ndef_edit(0, uri_record, sizeof(uri_record), WST_OK);
+    upload_data(0, uri_record, sizeof(uri_record), WST_OK, sizeof(uri_record));
+    ble_request(0x65, NULL, 0, WST_EMU_FAIL);
+    assert(!rf_running && selected == 0 && sd_images[0][16] == 3);
+    rf_start_failure_idx = -1;
+
+    int written = saves;
+    begin_ndef_edit(0, uri_record, sizeof(uri_record), WST_OK);
+    upload_data(0, uri_record, sizeof(uri_record), WST_OK, sizeof(uri_record));
+    ble_request(0x65, NULL, 0, WST_OK);
+    assert(saves == written && rf_running && rf_mode == HAL_NFC_WRITE_TEMPORARY && rf_image[16] == 3);
+}
+
 static void test_scan_preview_snapshot(void)
 {
     reset();
@@ -926,6 +995,7 @@ int main(void)
     test_ndef_sources();
     test_ndef_upload_limits();
     test_ndef_backup_restore();
+    test_replace_saved_ndef();
     test_scan_preview_snapshot();
     test_scan_completion_and_cancel();
     test_physical_write_confirmation();

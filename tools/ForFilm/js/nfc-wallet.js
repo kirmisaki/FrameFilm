@@ -24,6 +24,8 @@
     var m_writeModesSupported = false;
     var m_ndefSupported = false;
     var m_backupSupported = false;
+    var m_ndefEditSupported = false;
+    var m_ndefEdit = null;
     var m_autoRetryUid = '';
     var m_backupRetryUid = null;
     var WRITE_MODES = ['只读', '临时可写', '持久可写'];
@@ -103,8 +105,14 @@
         return hasNdefCapability(caps) && hasWriteModeCapability(caps) && (caps[2] & 0x08) !== 0;
     }
 
+    function hasNdefEditCapability(caps) {
+        return hasNdefCapability(caps) && (caps[2] & 0x10) !== 0;
+    }
+
     function setCapabilities(caps) {
         m_backupSupported = hasBackupCapability(caps);
+        m_ndefEditSupported = hasNdefEditCapability(caps);
+        if (!m_ndefEditSupported) closeNdefEdit();
         if (!caps) {
             m_connectionVersion++;
             clearAutoRetryUid();
@@ -213,7 +221,9 @@
             (current ? '<button type="button" class="secondary-button" data-wallet-export="' + card.id +
                 '" data-source="1">导出当前会话 .ndef</button>' : '') +
             (m_backupSupported ? '<button type="button" class="secondary-button" data-wallet-backup="' + card.id +
-                '">备份卡片</button>' : '') + '</div>';
+                '">备份卡片</button>' : '') +
+            (m_ndefEditSupported ? '<button type="button" class="secondary-button" data-wallet-edit-ndef="' + card.id +
+                '">编辑存档 NDEF</button>' : '') + '</div>';
     }
 
     function writeModeOptions(card) {
@@ -289,6 +299,7 @@
         m_writeModesSupported = hasWriteModeCapability(caps);
         m_ndefSupported = hasNdefCapability(caps);
         m_backupSupported = hasBackupCapability(caps);
+        m_ndefEditSupported = hasNdefEditCapability(caps);
         syncCreateContent();
         renderList();
     }
@@ -1043,12 +1054,24 @@
         try {
             var message = createMessage();
             var space = window.WalletNdef.layout(Number($('wallet-kind').value), message.length);
-            var summary = 'NDEF ' + message.length + ' 字节，用户区需 ' + space.required + ' / ' + space.capacity + ' 字节';
-            hint.textContent = summary + (space.overflow ? '，超出 ' + space.overflow + ' 字节' :
-                '，剩余 ' + (space.capacity - space.required) + ' 字节');
+            hint.textContent = ndefCapacityText(message, space);
         } catch (e) {
             hint.textContent = e.message;
         }
+    }
+
+    function ndefCapacityText(message, space) {
+        return 'NDEF ' + message.length + ' 字节，用户区需 ' + space.required + ' / ' + space.capacity + ' 字节' +
+            (space.overflow ? '，超出 ' + space.overflow + ' 字节' : '，剩余 ' + (space.capacity - space.required) + ' 字节');
+    }
+
+    async function readNdefFile(file) {
+        if (file.size > window.WalletNdef.maxMessageBytes) {
+            throw new Error('NDEF 文件超过 NTAG216 最大容量 ' + (file.size - window.WalletNdef.maxMessageBytes) + ' 字节');
+        }
+        var bytes = new Uint8Array(await file.arrayBuffer());
+        if (!window.WalletNdef.validMessage(bytes)) throw new Error('文件不是完整的二进制 NDEF 消息');
+        return bytes;
     }
 
     async function readCreateFile(input) {
@@ -1058,18 +1081,91 @@
         syncCreateContent();
         if (!file) return;
         try {
-            if (file.size > window.WalletNdef.maxMessageBytes) {
-                throw new Error('NDEF 文件超过 NTAG216 最大容量 ' + (file.size - window.WalletNdef.maxMessageBytes) + ' 字节');
-            }
-            var bytes = new Uint8Array(await file.arrayBuffer());
+            var bytes = await readNdefFile(file);
             if (input.files[0] !== file) return;
-            if (!window.WalletNdef.validMessage(bytes)) throw new Error('文件不是完整的二进制 NDEF 消息');
             m_ndefFile = bytes;
         } catch (e) {
             if (input.files[0] !== file) return;
             m_ndefFileStatus = e.message;
         }
         syncCreateContent();
+    }
+
+    function closeNdefEdit() {
+        m_ndefEdit = null;
+        var dialog = $('wallet-ndef-edit-dialog');
+        if (dialog && dialog.open) dialog.close();
+    }
+
+    function openNdefEdit(id) {
+        var card = m_cards.find(function (item) { return item.id === id; });
+        if (!connected() || !m_ndefEditSupported || !card || !isNtag(card) || card.uidLen !== 7 || m_ndefEdit) return;
+        m_ndefEdit = { card: card, file: null, fileStatus: '请选择 .ndef 文件', saving: false };
+        $('wallet-ndef-edit-target').textContent = (card.name ? card.name + ' · ' : '') +
+            kindName(card.kind) + ' · ' + uidText(card.uid, card.uidLen);
+        $('wallet-ndef-edit-format').value = 'text';
+        ['text', 'uri', 'file'].forEach(function (format) { $('wallet-ndef-edit-' + format).value = ''; });
+        syncNdefEdit();
+        $('wallet-ndef-edit-dialog').showModal();
+    }
+
+    function ndefEditMessage(edit) {
+        var format = $('wallet-ndef-edit-format').value;
+        if (format === 'text') {
+            var text = $('wallet-ndef-edit-text').value;
+            if (!text.length) throw new Error('请输入替换后的文本');
+            return window.WalletNdef.textMessage(text);
+        }
+        if (format === 'uri') return window.WalletNdef.uriMessage($('wallet-ndef-edit-uri').value);
+        if (!edit.file) throw new Error(edit.fileStatus);
+        return edit.file;
+    }
+
+    function syncNdefEdit(error) {
+        var edit = m_ndefEdit;
+        if (!edit) return;
+        var format = $('wallet-ndef-edit-format');
+        ['text', 'uri', 'file'].forEach(function (field) {
+            $('wallet-ndef-edit-' + field + '-field').hidden = format.value !== field;
+            $('wallet-ndef-edit-' + field).disabled = edit.saving;
+        });
+        format.disabled = edit.saving;
+        $('wallet-ndef-edit-cancel').disabled = edit.saving;
+        var save = $('wallet-ndef-edit-save');
+        var status = $('wallet-ndef-edit-status');
+        status.classList.toggle('is-error', !!error);
+        save.disabled = true;
+        if (edit.saving) {
+            status.textContent = '正在保存存档 NDEF…';
+            return;
+        }
+        try {
+            var message = ndefEditMessage(edit);
+            var space = window.WalletNdef.layout(edit.card.kind, message.length);
+            status.textContent = error || '按型号估算：' + ndefCapacityText(message, space);
+            save.disabled = !!space.overflow;
+        } catch (e) {
+            status.textContent = e.message;
+        }
+    }
+
+    async function readNdefEditFile(input) {
+        var edit = m_ndefEdit;
+        if (!edit) return;
+        var file = input.files[0];
+        edit.file = null;
+        edit.fileStatus = file ? '正在读取 .ndef 文件…' : '请选择 .ndef 文件';
+        syncNdefEdit();
+        if (!file) return;
+        try {
+            var bytes = await readNdefFile(file);
+            if (edit !== m_ndefEdit || input.files[0] !== file) return;
+            edit.file = bytes;
+        } catch (e) {
+            if (edit !== m_ndefEdit || input.files[0] !== file) return;
+            edit.fileStatus = e.message;
+        }
+        syncNdefEdit();
     }
 
     async function readBackupFile(input) {
@@ -1105,6 +1201,82 @@
         var input = $('wallet-uid');
         if (m_autoRetryUid && input && input.value === m_autoRetryUid) input.value = '';
         m_autoRetryUid = '';
+    }
+
+    async function uploadCardData(ctx, begin, data, version) {
+        var rsp = await ctx.request(CH_CARD_BEGIN, begin, 10000);
+        if (!rsp || rsp[0] !== 0) {
+            var status = rsp ? rsp[0] : 0xFF;
+            var error = new Error('开始失败：' + statusText(status));
+            error.walletStatus = status;
+            throw error;
+        }
+        for (var off = 0; off < data.length; off += CHUNK) {
+            if (version !== m_connectionVersion) return;
+            var part = data.subarray(off, off + CHUNK);
+            var frame = new Uint8Array(2 + part.length);
+            frame.set(be16(off), 0);
+            frame.set(part, 2);
+            rsp = await ctx.request(CH_CARD_DATA, frame, 10000);
+            if (!rsp || rsp[0] !== 0) throw new Error('数据失败：' + statusText(rsp ? rsp[0] : 0xFF));
+            if (rsp.length !== 3 || get16(rsp, 1) !== off + part.length) {
+                throw new Error('设备确认的数据长度与本次上传不符，请重试');
+            }
+        }
+    }
+
+    function validCardCommit(rsp, uid) {
+        return rsp.length === 5 + uid.length && !!rsp[1] && rsp[3] < rsp[2] &&
+            rsp[4] === uid.length && sameBytes(uid, rsp.subarray(5));
+    }
+
+    async function saveNdefEdit() {
+        var edit = m_ndefEdit;
+        if (!edit || edit.saving || !connected()) return;
+        var version = m_connectionVersion;
+        var card = edit.card;
+        var simulationFailed = false;
+        edit.saving = true;
+        syncNdefEdit();
+        try {
+            var message = ndefEditMessage(edit);
+            var space = window.WalletNdef.layout(card.kind, message.length);
+            if (space.overflow) throw new Error('NDEF 内容超过卡片容量 ' + space.overflow + ' 字节');
+            await run('替换存档 NDEF', async function (ctx, caps) {
+                if (edit !== m_ndefEdit || version !== m_connectionVersion) return;
+                if (!hasNdefEditCapability(caps)) throw new Error('此固件不支持编辑存档 NDEF');
+                var begin = new Uint8Array([card.kind, 5, card.id, ...card.uid,
+                    ...be16(message.length), ...be32(crc32(message))]);
+                await uploadCardData(ctx, begin, message, version);
+                if (edit !== m_ndefEdit || version !== m_connectionVersion) return;
+                var rsp = await ctx.request(CH_CARD_COMMIT, new Uint8Array(), 10000);
+                if (rsp && rsp.length === 1 && rsp[0] === WALLET_EMU_FAIL) {
+                    simulationFailed = true;
+                    return;
+                }
+                if (!rsp || rsp[0] !== 0) {
+                    var status = rsp ? rsp[0] : 0xFF;
+                    var error = new Error('提交失败：' + statusText(status));
+                    error.walletStatus = status;
+                    throw error;
+                }
+                if (!validCardCommit(rsp, card.uid) || rsp[1] !== card.id) {
+                    throw new Error('无法确认替换结果，请核对存档内容后重试');
+                }
+            });
+            if (edit !== m_ndefEdit || version !== m_connectionVersion) return;
+            closeNdefEdit();
+            walletToast(simulationFailed ? '存档 NDEF 已保存，NFC 模拟重启失败' : '存档 NDEF 已替换', simulationFailed);
+        } catch (e) {
+            if (edit !== m_ndefEdit || version !== m_connectionVersion) return;
+            edit.saving = false;
+            var reason = {
+                4: '找不到匹配的卡片，请刷新卡包后重新选择',
+                9: '卡片的数据布局或提交的 NDEF 无法编辑',
+                11: '新 NDEF 超过卡片实际可用空间'
+            }[e.walletStatus];
+            syncNdefEdit(reason || e.message);
+        }
     }
 
     async function createCard() {
@@ -1152,26 +1324,12 @@
                 }
                 var begin = new Uint8Array([kind, contentMode, 7, 0, 0x44, 0,
                     ...uid, nameBytes.length, ...nameBytes, ...be16(data.length), ...be32(crc32(data))]);
-                var rsp = await ctx.request(CH_CARD_BEGIN, begin, 10000);
-                if (!rsp || rsp[0] !== 0) throw new Error('开始失败：' + statusText(rsp ? rsp[0] : 0xFF));
-                for (var off = 0; off < data.length; off += CHUNK) {
-                    if (version !== m_connectionVersion) return;
-                    var part = data.subarray(off, off + CHUNK);
-                    var frame = new Uint8Array(2 + part.length);
-                    frame.set(be16(off), 0);
-                    frame.set(part, 2);
-                    rsp = await ctx.request(CH_CARD_DATA, frame, 10000);
-                    if (!rsp || rsp[0] !== 0) throw new Error('数据失败：' + statusText(rsp ? rsp[0] : 0xFF));
-                    if (rsp.length !== 3 || get16(rsp, 1) !== off + part.length) {
-                        throw new Error('设备确认的数据长度与本次上传不符，请重试');
-                    }
-                }
+                await uploadCardData(ctx, begin, data, version);
                 if (version !== m_connectionVersion) return;
                 commitAttempted = true;
-                rsp = await ctx.request(CH_CARD_COMMIT, new Uint8Array(), 10000);
+                var rsp = await ctx.request(CH_CARD_COMMIT, new Uint8Array(), 10000);
                 if (!rsp || rsp[0] !== 0) throw new Error('提交失败：' + statusText(rsp ? rsp[0] : 0xFF));
-                if (rsp.length !== 5 + uid.length || !rsp[1] || rsp[3] >= rsp[2] ||
-                    rsp[4] !== uid.length || !sameBytes(uid, rsp.subarray(5))) {
+                if (!validCardCommit(rsp, uid)) {
                     throw new Error('设备提交回执中的卡片编号或 UID 无法确认，请刷新卡包');
                 }
                 if (version !== m_connectionVersion) return;
@@ -1221,6 +1379,20 @@
 
     function bindButtons() {
         bindCoverEditor();
+        var editDialog = $('wallet-ndef-edit-dialog');
+        if (editDialog) {
+            editDialog.addEventListener('cancel', function (e) {
+                e.preventDefault();
+                if (m_ndefEdit && !m_ndefEdit.saving) closeNdefEdit();
+            });
+            $('wallet-ndef-edit-cancel').addEventListener('click', closeNdefEdit);
+            $('wallet-ndef-edit-save').addEventListener('click', saveNdefEdit);
+            ['format', 'text', 'uri'].forEach(function (field) {
+                $('wallet-ndef-edit-' + field).addEventListener('input', function () { syncNdefEdit(); });
+            });
+            var editFile = $('wallet-ndef-edit-file');
+            editFile.addEventListener('change', function () { return readNdefEditFile(editFile); });
+        }
         var refreshBtn = $('wallet-refresh');
         if (refreshBtn) refreshBtn.addEventListener('click', refresh);
         var createBtn = $('wallet-create');
@@ -1256,6 +1428,7 @@
             else if (b.dataset.walletCover) editCardCover(parseInt(b.dataset.walletCover, 10));
             else if (b.dataset.walletExport) exportNdef(Number(b.dataset.walletExport), Number(b.dataset.source));
             else if (b.dataset.walletBackup) exportBackup(Number(b.dataset.walletBackup));
+            else if (b.dataset.walletEditNdef) openNdefEdit(Number(b.dataset.walletEditNdef));
         });
         var navWallet = document.querySelector('.nav-item[data-page="wallet-page"]');
         if (navWallet) navWallet.addEventListener('click', function () {

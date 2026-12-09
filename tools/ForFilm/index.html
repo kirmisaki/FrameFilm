@@ -1620,6 +1620,41 @@
 </div>
 
 <!-- 卡包封面编辑器（新建卡与已有卡共用） -->
+<dialog id="wallet-ndef-edit-dialog" class="wallet-cover-dialog" aria-labelledby="wallet-ndef-edit-title">
+    <div class="wallet-cover-dialog__head">
+        <div>
+            <strong id="wallet-ndef-edit-title">替换存档 NDEF</strong>
+            <p class="field-hint" id="wallet-ndef-edit-target"></p>
+        </div>
+    </div>
+    <p class="field-hint">保存会用新内容替换这张卡的存档 NDEF。</p>
+    <div class="field">
+        <label for="wallet-ndef-edit-format">内容类型</label>
+        <select id="wallet-ndef-edit-format">
+            <option value="text">文本</option>
+            <option value="uri">网页链接</option>
+            <option value="file">导入 .ndef 文件</option>
+        </select>
+    </div>
+    <div class="field" id="wallet-ndef-edit-text-field">
+        <label for="wallet-ndef-edit-text">文本</label>
+        <textarea id="wallet-ndef-edit-text" rows="3"></textarea>
+    </div>
+    <div class="field" id="wallet-ndef-edit-uri-field" hidden>
+        <label for="wallet-ndef-edit-uri">HTTP(S) 网址</label>
+        <input id="wallet-ndef-edit-uri" type="url" placeholder="https://example.com">
+    </div>
+    <div class="field" id="wallet-ndef-edit-file-field" hidden>
+        <label for="wallet-ndef-edit-file">二进制 NDEF 文件</label>
+        <input id="wallet-ndef-edit-file" type="file" accept=".ndef,application/octet-stream">
+    </div>
+    <p class="field-hint" id="wallet-ndef-edit-status" role="status"></p>
+    <div class="wallet-cover-dialog__foot">
+        <button type="button" class="secondary-button" id="wallet-ndef-edit-cancel">取消</button>
+        <button type="button" class="primary-button" id="wallet-ndef-edit-save">保存并替换</button>
+    </div>
+</dialog>
+
 <dialog id="wallet-cover-dialog" class="wallet-cover-dialog">
     <div class="wallet-cover-dialog__head">
         <span class="ic-wrap ic-wrap--sky"><svg class="ic" viewBox="0 0 24 24"><use href="#i-image"/></svg></span>
@@ -1720,7 +1755,7 @@
 <script src="js/frame.js?v=fast-upload-1"></script>
 <script src="js/frame-nav.js"></script>
 <script src="js/ndef.js?v=1"></script>
-<script src="js/nfc-wallet.js?v=nfc-13"></script>
+<script src="js/nfc-wallet.js?v=nfc-14"></script>
 <script src="js/batch.js?v=fix-1"></script>
 <script src="js/gif-decoder.js"></script>
 <script src="js/animation.js?v=ark-device-list-1"></script>

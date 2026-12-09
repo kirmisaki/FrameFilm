@@ -38,6 +38,11 @@ wallet_ndef_result_t wallet_ndef_prepare_blank(uint8_t *area, size_t area_size,
                                               const uint8_t *message, size_t message_len,
                                               size_t *tlv_offset, size_t *write_end);
 
+/* Replace a single valid NDEF or initialize a blank layout, preserving the TLV prefix.
+ * Clears the old message tail on success. A failure leaves area unchanged. */
+wallet_ndef_result_t wallet_ndef_replace_message(uint8_t *area, size_t area_size,
+                                                const uint8_t *message, size_t message_len);
+
 /* Preview only the first record. Output is NUL-terminated when space is available. */
 wallet_ndef_preview_t wallet_ndef_preview(const uint8_t *message, size_t message_len,
                                         char *out, size_t out_size);

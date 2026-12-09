@@ -70,7 +70,9 @@
 #define WST_BAD_NDEF    9
 
 #define WALLET_CONTENT_NDEF_BACKUP 4
+#define WALLET_CONTENT_NDEF_EDIT   5
 #define WST_NO_SESSION  10
+#define WST_NO_SPACE    11
 
 #define WALLET_NDEF_CHUNK 176
 
@@ -267,6 +269,13 @@ static bool wallet_capture(bool freeze)
     return true;
 }
 
+static void wallet_save_completed(void)
+{
+    m_store_dirty = false;
+    m_selection_pending = false;
+    m_save_failed = false;
+}
+
 static bool wallet_flush(void)
 {
     if(!m_store_dirty && !m_selection_pending) return true;
@@ -277,9 +286,7 @@ static bool wallet_flush(void)
         m_save_failed = true;
         return false;
     }
-    m_store_dirty = false;
-    m_selection_pending = false;
-    m_save_failed = false;
+    wallet_save_completed();
     return true;
 }
 
@@ -297,6 +304,22 @@ static bool wallet_end_emu(void)
 static bool wallet_stop_emu(void)
 {
     return wallet_end_emu() && wallet_flush();
+}
+
+static uint8_t wallet_backup_temporary(const wallet_card_t *card, uint8_t **image)
+{
+    *image = NULL;
+    if(!card || card->id != m_emu_id || m_emu_write_mode != HAL_NFC_WRITE_TEMPORARY) return WST_OK;
+    uint8_t *backup = malloc(card->mem_len);
+    if(!backup) return WST_NOMEM;
+    memcpy(backup, card->mem, card->mem_len);
+    if(hal_nfc_ntag_capture(backup, card->mem_len, true, NULL) != ESP_OK)
+    {
+        free(backup);
+        return WST_BUSY;
+    }
+    *image = backup;
+    return WST_OK;
 }
 
 static uint32_t crc32_begin(void) { return 0xFFFFFFFFu; }
@@ -398,6 +421,12 @@ static bool wallet_mode_allows_emu(void)
 {
     return m_mode == WALLET_MODE_EMU || m_scan_state == WALLET_SCAN_WRITE_OK ||
            m_scan_state == WALLET_SCAN_WRITE_FAIL;
+}
+
+static bool wallet_can_start_emu(void)
+{
+    return app_wallet_nfc_enabled() && hal_nfc_ready() &&
+           !atomic_load(&m_scan_running) && wallet_mode_allows_emu();
 }
 
 void app_wallet_emu_sync(void)
@@ -1096,8 +1125,7 @@ static void wallet_commit_pending(void)
 static uint8_t wallet_select(int idx, bool save_now)
 {
     int previous = wallet_store_current();
-    bool expect_emu = app_wallet_nfc_enabled() && hal_nfc_ready() &&
-                      !atomic_load(&m_scan_running) && wallet_mode_allows_emu();
+    bool expect_emu = wallet_can_start_emu();
     if(idx == previous)
     {
         if(save_now && !wallet_flush()) return WST_SAVE;
@@ -1105,22 +1133,11 @@ static uint8_t wallet_select(int idx, bool save_now)
         return expect_emu && !app_wallet_emu_active() ? WST_EMU_FAIL : WST_OK;
     }
     TickType_t started = xTaskGetTickCount();
-    uint8_t *session_image = NULL;
-    const wallet_card_t *old = wallet_store_get(previous);
-    if(old && old->id == m_emu_id && m_emu_write_mode == HAL_NFC_WRITE_TEMPORARY)
-    {
-        /* Keep the old working copy in RAM until the selection succeeds. */
-        session_image = malloc(old->mem_len);
-        if(!session_image) return WST_NOMEM;
-        memcpy(session_image, old->mem, old->mem_len);
-        if(hal_nfc_ntag_capture(session_image, old->mem_len, true, NULL) != ESP_OK)
-        {
-            free(session_image);
-            return WST_EMU_FAIL;
-        }
-    }
+    uint8_t *session_image;
+    uint8_t status = wallet_backup_temporary(wallet_store_get(previous), &session_image);
+    if(status != WST_OK) return status;
 
-    uint8_t status = WST_SAVE;
+    status = WST_SAVE;
     bool selection_saved = false;
     if(wallet_end_emu() && (!m_store_dirty || wallet_flush()))
     {
@@ -1922,9 +1939,47 @@ static uint8_t wallet_status_from_store(int rc)
     return WST_SAVE;
 }
 
+static int wallet_edit_target(uint8_t kind, uint8_t id, const uint8_t *uid)
+{
+    int idx = wallet_index_for_id(id);
+    const wallet_card_t *card = wallet_store_get(idx);
+    if(!wallet_card_supports_write_mode(card) || card->kind != kind || card->uid_len != 7 ||
+       memcmp(card->uid, uid, 7) != 0) return -1;
+    return idx;
+}
+
+static uint8_t ble_card_edit_begin(const uint8_t *d, uint8_t n)
+{
+    if(n != 16) return WST_PARAM;
+    if(!wallet_store_loaded()) (void)wallet_store_load();
+    if(wallet_edit_target(d[0], d[2], &d[3]) < 0) return WST_NOTFOUND;
+    uint16_t total = get16be(&d[10]);
+    if(!total || total > wallet_ndef_message_capacity(wallet_ndef_area_size(d[0]))) return WST_NO_SPACE;
+
+    sess_free();
+    m_sess.buf = malloc(total);
+    if(!m_sess.buf) return WST_NOMEM;
+    m_sess.active = true;
+    m_sess.kind = d[0];
+    m_sess.content_mode = WALLET_CONTENT_NDEF_EDIT;
+    m_sess.card_id = d[2];
+    memcpy(m_sess.uid, &d[3], 7);
+    m_sess.total = total;
+    m_sess.crc_expected = get32be(&d[12]);
+    m_sess.crc = crc32_begin();
+    m_sess.last_tick = xTaskGetTickCount();
+    return WST_OK;
+}
+
 static void ble_card_begin(const uint8_t *d, uint8_t n)
 {
     uint8_t rsp[3] = {WST_PARAM, 0, BLE_NFC_CHUNK_MAX};
+    if(n >= 2 && d[1] == WALLET_CONTENT_NDEF_EDIT)
+    {
+        rsp[0] = ble_card_edit_begin(d, n);
+        resp(BLE_FILM_TRANS_CH_NFC_CARD_BEGIN, rsp, rsp[0] == WST_OK ? sizeof(rsp) : 1);
+        return;
+    }
     if(n < 13) { resp(BLE_FILM_TRANS_CH_NFC_CARD_BEGIN, rsp, 1); return; }
 
     uint8_t kind = d[0];
@@ -2062,6 +2117,76 @@ static uint8_t build_ndef_ntag(uint8_t kind, const uint8_t *uid, uint8_t content
     return WST_OK;
 }
 
+static uint8_t wallet_replace_saved_ndef(int idx, const uint8_t *message, size_t length)
+{
+    if(idx < 0) return WST_NOTFOUND;
+    wallet_card_t *card = wallet_store_get(idx);
+    bool active = card->id == m_emu_id;
+    bool expect_emu = idx == wallet_store_current() && wallet_can_start_emu();
+    if(active && !wallet_capture(false)) return WST_SAVE;
+    const uint8_t *before;
+    size_t before_len;
+    if(wallet_saved_ndef(card, &before, &before_len) && before_len == length &&
+       memcmp(before, message, length) == 0)
+    {
+        if(!wallet_flush()) return WST_SAVE;
+        if(expect_emu) app_wallet_emu_sync();
+        return expect_emu && !app_wallet_emu_active() ? WST_EMU_FAIL : WST_OK;
+    }
+
+    uint8_t *image = malloc(card->mem_len);
+    if(!image) return WST_NOMEM;
+    uint8_t *session_image;
+    uint8_t status = wallet_backup_temporary(card, &session_image);
+    if(status != WST_OK)
+    {
+        free(image);
+        return status;
+    }
+
+    status = WST_SAVE;
+    if(!active || wallet_end_emu())
+    {
+        size_t area_size;
+        const uint8_t *area = wallet_card_ndef_area(card, &area_size);
+        memcpy(image, card->mem, card->mem_len);
+        wallet_ndef_result_t result = area ? wallet_ndef_replace_message(image + 16, area_size, message, length)
+                                          : WALLET_NDEF_INVALID;
+        if(result != WALLET_NDEF_OK)
+            status = result == WALLET_NDEF_NO_SPACE ? WST_NO_SPACE : WST_BAD_NDEF;
+        else if(wallet_store_replace_ntag_image(idx, image) == 0)
+        {
+            image = NULL;
+            wallet_save_completed();
+            status = WST_OK;
+        }
+    }
+
+    if(active || (status == WST_OK && expect_emu))
+    {
+        if(status != WST_OK && session_image) wallet_start_emu(idx, session_image);
+        else app_wallet_emu_sync();
+        if(status == WST_OK && expect_emu && !app_wallet_emu_active()) status = WST_EMU_FAIL;
+    }
+    free(session_image);
+    free(image);
+    return status;
+}
+
+static void wallet_respond_card_commit(uint8_t status, int idx)
+{
+    if(status != WST_OK)
+    {
+        resp(BLE_FILM_TRANS_CH_NFC_CARD_COMMIT, &status, 1);
+        return;
+    }
+    const wallet_card_t *card = wallet_store_get(idx);
+    uint8_t rsp[16] = {WST_OK, card->id, (uint8_t)wallet_store_count(),
+                       (uint8_t)wallet_store_current(), card->uid_len};
+    memcpy(&rsp[5], card->uid, card->uid_len);
+    resp(BLE_FILM_TRANS_CH_NFC_CARD_COMMIT, rsp, (uint8_t)(5 + card->uid_len));
+}
+
 static void ble_card_commit(void)
 {
     uint8_t rsp[16];
@@ -2071,6 +2196,16 @@ static void ble_card_commit(void)
     if(m_sess.received != m_sess.total || crc32_end(m_sess.crc) != m_sess.crc_expected)
     {
         resp(BLE_FILM_TRANS_CH_NFC_CARD_COMMIT, rsp, 1);
+        return;
+    }
+    if(m_sess.content_mode == WALLET_CONTENT_NDEF_EDIT)
+    {
+        int idx = wallet_edit_target(m_sess.kind, m_sess.card_id, m_sess.uid);
+        uint8_t status = wallet_replace_saved_ndef(idx, m_sess.buf, m_sess.total);
+        sess_free();
+        m_command_status = status;
+        if(app_manager_get_current() == APP_ID_WALLET) wallet_post_snapshot();
+        wallet_respond_card_commit(status, idx);
         return;
     }
 
@@ -2163,21 +2298,8 @@ static void ble_card_commit(void)
 
     app_wallet_emu_sync();
 
-    if(rc != 0)
-    {
-        rsp[0] = wallet_status_from_store(rc);
-        resp(BLE_FILM_TRANS_CH_NFC_CARD_COMMIT, rsp, 1);
-        return;
-    }
-    if(app_manager_get_current() == APP_ID_WALLET) wallet_post_snapshot();
-
-    rsp[0] = WST_OK;
-    rsp[1] = wallet_store_get(idx)->id;
-    rsp[2] = (uint8_t)wallet_store_count();
-    rsp[3] = (uint8_t)wallet_store_current();
-    rsp[4] = wallet_store_get(idx)->uid_len;
-    memcpy(&rsp[5], wallet_store_get(idx)->uid, rsp[4]);
-    resp(BLE_FILM_TRANS_CH_NFC_CARD_COMMIT, rsp, (uint8_t)(5 + rsp[4]));
+    if(rc == 0 && app_manager_get_current() == APP_ID_WALLET) wallet_post_snapshot();
+    wallet_respond_card_commit(wallet_status_from_store(rc), idx);
 }
 
 static void ble_cover_begin(const uint8_t *d, uint8_t n)

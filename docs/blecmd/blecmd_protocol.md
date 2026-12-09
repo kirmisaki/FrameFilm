@@ -320,7 +320,7 @@ Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前�
 
 | 通道 | 名称 | 请求 | 响应 |
 |---|---|---|---|
-| 0x59 | CAPABILITIES_GET | 空 | 版本 1(u8) + flags(u32 BE)，bit0=彩色通行证、bit1=通用 WiFi 文件上传、bit2=只读 SD 目录与统计、bit3=按文件名打开图片、bit4=Ark SoftAP 直传、bit5=实验 ABC9 512 色预览播放、bit6=硬件身份查询、bit7=NFC 卡包（仅 N16R8）、bit8=按目录/文件名管理文件（0x60/0x61 + 0x5B 目录3）、bit9=返回键双击截图（/sdcard/screenshot，仅 `CONFIG_ARK_SCREENSHOT=y` 固件）、bit10=480×720 全屏通行证（单色/六色；六色还需 bit0）、bit11=I006 ABC9 通行证 app profile、bit12=校验式 BLE OTA（0x6A–0x6E）、bit13=需设备确认的 BLE SD 文件上传、bit14=全屏 ColorFast 学生证、bit15=紧凑 I006/ColorFast 干员档案、bit16=扩展灯效、bit17=逐卡 NTAG 写入模式、bit18=NTAG 标准 NDEF 导入与导出、bit19=NTAG 单卡备份恢复（bit17–19 仅 Ark N16R8） |
+| 0x59 | CAPABILITIES_GET | 空 | 版本 1(u8) + flags(u32 BE)，bit0=彩色通行证、bit1=通用 WiFi 文件上传、bit2=只读 SD 目录与统计、bit3=按文件名打开图片、bit4=Ark SoftAP 直传、bit5=实验 ABC9 512 色预览播放、bit6=硬件身份查询、bit7=NFC 卡包（仅 N16R8）、bit8=按目录/文件名管理文件（0x60/0x61 + 0x5B 目录3）、bit9=返回键双击截图（/sdcard/screenshot，仅 `CONFIG_ARK_SCREENSHOT=y` 固件）、bit10=480×720 全屏通行证（单色/六色；六色还需 bit0）、bit11=I006 ABC9 通行证 app profile、bit12=校验式 BLE OTA（0x6A–0x6E）、bit13=需设备确认的 BLE SD 文件上传、bit14=全屏 ColorFast 学生证、bit15=紧凑 I006/ColorFast 干员档案、bit16=扩展灯效、bit17=逐卡 NTAG 写入模式、bit18=NTAG 标准 NDEF 导入与导出、bit19=NTAG 单卡备份恢复、bit20=替换指定 NTAG 存档 NDEF（bit17–20 仅 Ark N16R8） |
 
 ### 3.16 Ark 通用 WiFi 文件上传（0x5A）
 
@@ -360,7 +360,7 @@ Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前�
 | 0x68 | NFC_COVER_DATA | `offset(2, BE) + chunk(≤180)` | `status, received(2, BE)`（3B） |
 | 0x69 | NFC_COVER_COMMIT | 空 | `status, id, 1`（3B） |
 
-卡包状态码为 `0` OK、`1` BUSY、`2` PARAM、`3` NOSD、`4` NOTFOUND、`5` NOMEM、`6` SAVE、`7` EMU_FAIL、`8` NO_NDEF、`9` BAD_NDEF、`10` NO_SESSION。
+卡包状态码为 `0` OK、`1` BUSY、`2` PARAM、`3` NOSD、`4` NOTFOUND、`5` NOMEM、`6` SAVE、`7` EMU_FAIL、`8` NO_NDEF、`9` BAD_NDEF、`10` NO_SESSION、`11` NO_SPACE。
 
 ### 3.20 Ark 实时日志通道（0x5E / 0x5F）
 
@@ -1667,7 +1667,7 @@ SUM  = (0x55 + 0x4E + 0x01 + 0x02) & 0xFF = 0xA6
 
 ### 4.15 Ark 能力查询（0x59）与彩色通行证
 
-`CAPABILITIES_GET` 请求 LEN=0，回包 LEN=5，`capVersion=1(u8)` 后接 `flags(u32 BE)`。bit0 (`0x00000001`) 表示支持通行证彩色 `profile.bin`；bit1 (`0x00000002`) 表示支持 0x5A 通用 WiFi 文件上传，bit2 (`0x00000004`) 表示支持只读 SD 目录与统计 0x5B，bit3 (`0x00000008`) 表示支持0x4B按文件名原子打开图片，bit4 (`0x00000010`) 表示支持 Ark SoftAP 直传准备命令 0x5C，bit5 (`0x00000020`) 表示支持实验 ABC9 512 色预览播放，bit6 (`0x00000040`) 表示支持硬件身份查询0x5D，bit7（`0x00000080`）表示支持 NFC 卡包，仅 N16R8 固件设置。bit17（`0x00020000`）表示支持逐卡设置 NTAG 写入模式（§4.20.4）。bit18（`0x00040000`）表示支持标准 NDEF 建卡和分片导出。bit19（`0x00080000`）表示支持同时保存 NDEF 和写入模式的单卡恢复（§4.20.1）。其余位见 §3 能力表。capVersion 保持 1；旧固件不响应此命令，客户端按能力位选择功能，不能凭用户可见版本号判断能力。
+`CAPABILITIES_GET` 请求 LEN=0，回包 LEN=5，`capVersion=1(u8)` 后接 `flags(u32 BE)`。bit0 (`0x00000001`) 表示支持通行证彩色 `profile.bin`；bit1 (`0x00000002`) 表示支持 0x5A 通用 WiFi 文件上传，bit2 (`0x00000004`) 表示支持只读 SD 目录与统计 0x5B，bit3 (`0x00000008`) 表示支持0x4B按文件名原子打开图片，bit4 (`0x00000010`) 表示支持 Ark SoftAP 直传准备命令 0x5C，bit5 (`0x00000020`) 表示支持实验 ABC9 512 色预览播放，bit6 (`0x00000040`) 表示支持硬件身份查询0x5D，bit7（`0x00000080`）表示支持 NFC 卡包，仅 N16R8 固件设置。bit17（`0x00020000`）表示支持逐卡设置 NTAG 写入模式（§4.20.4）。bit18（`0x00040000`）表示支持标准 NDEF 建卡和分片导出。bit19（`0x00080000`）表示支持同时保存 NDEF 和写入模式的单卡恢复（§4.20.1）。bit20（`0x00100000`）表示支持替换指定 NTAG 的存档 NDEF。其余位见 §3 能力表。capVersion 保持 1；旧固件不响应此命令，客户端按能力位选择功能，不能凭用户可见版本号判断能力。
 
 bit5 仅在 `CONFIG_ARK_EPD_ABC_PREVIEW=y`（默认）或 `CONFIG_ARK_EPD_ABC_DIAG=y`、实际 ABC9 播放路径已编译时宣告；bit0–bit4 的既有含义不变。此位只表示通用 `.film` 播放路径能播放 [实验 ABC9 容器](../film/film.md#私有-abc9-实验容器)：Format `0x7F`、720×480 单帧、`ABC9` 标记、691232 字节，LE16 低9位 A/B/C 码；不声明已完成512实色校准，也不启用诊断图生成或其他 lab 模式。客户端只有收到该位才开放实验预览上传与播放；旧固件或无该位时保留既有出图选项。
 
@@ -1776,6 +1776,10 @@ NFC 使用独立通道段 **0x63 ~ 0x69**，与 SoftAP 准备 0x5C、硬件身�
 
 `mode=4` 恢复 Ark 的 NTAG 单卡备份，客户端检查 bit7、bit17、bit18 和 bit19。上传内容为 `write_mode(1) + NDEF Message`。首字节 `0/1/2` 分别表示只读、临时可写、持久可写。`total` 和 CRC32 包括该字节，NDEF 消息的型号上限与 `mode=3` 相同。ForFilm 为恢复的卡生成新 UID。在同一连接中遇到提交结果不明时，用本次生成的 UID 重试。设备在同一次 SD 保存中提交卡片、模式和当前选择。
 
+`mode=5` 更新已有 NTAG 卡的存档内容，要求能力 bit7、bit18 和 bit20（`0x00100000`，仅 Ark N16R8）。`0x63` 使用固定 16 字节 `kind, 5, card_id, uid(7), total(2 BE), crc32(4 BE)`。`0x64` 上传标准 NDEF 消息，`0x65` 提交并再次核对目标卡的型号、ID 和 UID。成功回包沿用建卡格式，`current` 为更新前的选卡位置。许可的控制 TLV、卡片身份、名称、写入模式和封面均随原卡保留。更新当前模拟卡后，模拟使用新内容。
+
+此模式下，`4` 表示卡片已删除或身份不匹配，`9` 表示消息无效或已有布局不支持替换，`11` 表示目标卡空间不足。`7` 表示存档已保存且当前卡模拟重启失败，可重新选择该卡。SD 保存失败时原卡内容保留。
+
 | NTAG 型号 | CC 声明的数据区 | mode=3 最大消息 | mode=1 最大 UTF-8 文本 |
 |---|---:|---:|---:|
 | 213 | 144 B | 142 B | 135 B |
@@ -1799,7 +1803,7 @@ NTAG 的 `uid_len` 必须为 7、`sak=0x00`、ATQA=`0x0044`；M1 的 `uid_len` �
 #### 4.20.3 NFC_CARD_DATA / NFC_CARD_COMMIT（0x64 / 0x65）
 
 - `0x64`：`offset(2, BE) + chunk`，`offset` 必须等于设备已收到的字节数，`chunk ≤ 180`；回 `status, received(2, BE)`。
-- `0x65` 无 DATA。设备校验传输 CRC32 和内容后保存并选中新卡。NFC 已开启且处于模拟模式时随即切换。成功回 `status, id, count, current, uid_len, uid...`。
+- `0x65` 无 DATA。设备校验传输 CRC32 和内容后保存。建卡、恢复备份后选中新卡，`mode=5` 更新指定卡。成功回 `status, id, count, current, uid_len, uid...`。
 
 #### 4.20.4 NFC_WALLET_CTRL (0x66) - 卡库管理
 

@@ -298,6 +298,69 @@ static void test_prepare_blank_errors(void)
     }
 }
 
+static void test_replace_message(void)
+{
+    const uint8_t prefix[] = { 0x00, 0x01, 3, 0xE0, 0x0C, 0x35, 0x00 };
+    const uint8_t uri[] = { 0xD1, 1, 3, 'U', 4, 'a', 'b' };
+    const uint8_t clean[] = { 0xD0, 0, 0 };
+    uint8_t long_message[255] = { 0xD5, 0, 252 };
+    memset(long_message + 3, 0xAA, sizeof(long_message) - 3);
+
+    uint8_t area[sizeof(prefix) + 4 + sizeof(long_message)] = { 0 };
+    memcpy(area, prefix, sizeof(prefix));
+    area[sizeof(prefix)] = 0xFE;
+    assert(wallet_ndef_replace_message(area, sizeof(area), uri, sizeof(uri)) == WALLET_NDEF_OK);
+    assert_found(area, sizeof(area), sizeof(prefix) + 2, sizeof(uri));
+
+    assert(wallet_ndef_replace_message(area, sizeof(area) - 1, long_message, sizeof(long_message)) ==
+           WALLET_NDEF_NO_SPACE);
+    assert(memcmp(area + sizeof(prefix) + 2, uri, sizeof(uri)) == 0);
+    assert(wallet_ndef_replace_message(area, sizeof(area), long_message, sizeof(long_message)) ==
+           WALLET_NDEF_OK);
+    assert_found(area, sizeof(area), sizeof(prefix) + 4, sizeof(long_message));
+    assert(memcmp(area + sizeof(prefix) + 4, long_message, sizeof(long_message)) == 0);
+    assert(area[sizeof(area) - 1] == 0xAA);
+
+    assert(wallet_ndef_replace_message(area, sizeof(area), clean, sizeof(clean)) == WALLET_NDEF_OK);
+    assert(memcmp(area, prefix, sizeof(prefix)) == 0);
+    assert_found(area, sizeof(area), sizeof(prefix) + 2, sizeof(clean));
+    assert(memcmp(area + sizeof(prefix) + 2, clean, sizeof(clean)) == 0);
+    size_t end = sizeof(prefix) + 2 + sizeof(clean);
+    assert(area[end++] == 0xFE);
+    for (; end < sizeof(area); ++end) {
+        assert(area[end] == 0);
+    }
+}
+
+static void test_replace_message_errors(void)
+{
+    const uint8_t clean[] = { 0xD0, 0, 0 };
+    const struct {
+        uint8_t area[12];
+        wallet_ndef_result_t status;
+    } cases[] = {
+        { { 0x03, 3, 0x50, 0, 0, 0xFE }, WALLET_NDEF_INVALID },
+        { { 0x03, 3, 0xD0, 0, 0, 0x03, 0, 0xFE }, WALLET_NDEF_INVALID },
+        { { 0x03, 3, 0xD0, 0, 0, 0x01, 3, 0xA0, 0x0C, 0x34, 0xFE }, WALLET_NDEF_INVALID },
+        { { 0x02, 3, 0x40, 4, 2, 0xFE }, WALLET_NDEF_UNSUPPORTED },
+        { { 0x03, 3, 0xD0, 0, 0, 0x04, 0 }, WALLET_NDEF_UNSUPPORTED },
+        { { 0xFD, 1, 1, 0x03, 3, 0xD0, 0, 0, 0xFE }, WALLET_NDEF_OCCUPIED },
+        { { 0x03, 3, 0xD0, 0, 0, 0xFD, 1, 1, 0xFE }, WALLET_NDEF_OCCUPIED },
+        { { 0x03, 3, 0xD0, 0, 0, 0xFE, 0, 1 }, WALLET_NDEF_OCCUPIED },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        uint8_t area[sizeof(cases[i].area)];
+        memcpy(area, cases[i].area, sizeof(area));
+        assert(wallet_ndef_replace_message(area, sizeof(area), clean, sizeof(clean)) == cases[i].status);
+        assert(memcmp(area, cases[i].area, sizeof(area)) == 0);
+    }
+
+    uint8_t area[8] = { 0x03, 3, 0xD0, 0, 0, 0xFE };
+    const uint8_t invalid[] = { 0x50, 0, 0 };
+    assert(wallet_ndef_replace_message(area, sizeof(area), invalid, sizeof(invalid)) == WALLET_NDEF_INVALID);
+    assert(memcmp(area, (const uint8_t[]){ 0x03, 3, 0xD0, 0, 0, 0xFE, 0, 0 }, sizeof(area)) == 0);
+}
+
 int main(void)
 {
     test_text();
@@ -308,6 +371,8 @@ int main(void)
     test_preview_uri();
     test_prepare_blank();
     test_prepare_blank_errors();
+    test_replace_message();
+    test_replace_message_errors();
     puts("wallet NDEF codec tests passed");
     return 0;
 }

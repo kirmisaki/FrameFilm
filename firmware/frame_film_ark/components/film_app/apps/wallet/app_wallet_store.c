@@ -481,6 +481,21 @@ int wallet_store_set_write_mode(int idx, uint8_t mode)
     return -2;
 }
 
+int wallet_store_replace_ntag_image(int idx, uint8_t *image)
+{
+    wallet_card_t *card = wallet_store_get(idx);
+    if(!image || !wallet_card_supports_write_mode(card)) return -1;
+    uint8_t *previous = card->mem;
+    card->mem = image;
+    if(wallet_store_save() == 0)
+    {
+        heap_caps_free(previous);
+        return 0;
+    }
+    card->mem = previous;
+    return -1;
+}
+
 static int wallet_store_upsert_impl(const wallet_card_t *card, int restore_mode, int *out_idx)
 {
     if(card == NULL || !m_loaded) return -1;

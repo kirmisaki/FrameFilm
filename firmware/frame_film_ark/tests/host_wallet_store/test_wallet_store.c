@@ -190,6 +190,30 @@ static void test_ntag_restore(void)
     assert(wallet_card_write_mode(restored) == HAL_NFC_WRITE_READ_ONLY);
 }
 
+static void test_replace_ntag_image(void)
+{
+    int current = wallet_store_current();
+    wallet_card_t *card = wallet_store_get(0);
+    wallet_card_t before = *card;
+    uint8_t *image = malloc(card->mem_len);
+    assert(image);
+    memcpy(image, card->mem, card->mem_len);
+    image[17] ^= 1;
+    uint8_t expected = image[17];
+
+    fail_close = true;
+    assert(wallet_store_replace_ntag_image(0, image) == -1);
+    assert(card->mem == before.mem && wallet_store_current() == current);
+    assert(wallet_store_replace_ntag_image(0, image) == 0);
+    assert(card->mem == image);
+    wallet_store_unload();
+    assert(wallet_store_load() == 0 && wallet_store_current() == current);
+    card = wallet_store_get(0);
+    assert(card->id == before.id && card->flags == before.flags && card->mem[17] == expected);
+    assert(memcmp(card->uid, before.uid, before.uid_len) == 0 && strcmp(card->name, before.name) == 0);
+    assert(card->cover_len == before.cover_len && card->cover_crc32 == before.cover_crc32);
+}
+
 int main(void)
 {
     uint8_t image[180] = {0};
@@ -255,6 +279,7 @@ int main(void)
     assert(wallet_store_get(wallet_store_current())->id == active);
     test_card_id_wrap(image);
     test_ntag_restore();
+    test_replace_ntag_image();
     wallet_store_unload();
     puts("wallet modes, failed saves, backup recovery, allocation rollback, stable selection, card ID wrap and NTAG restore PASS");
     return 0;
