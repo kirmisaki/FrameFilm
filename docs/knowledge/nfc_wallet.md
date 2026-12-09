@@ -555,26 +555,13 @@ app_task                  monitor_task                    hal
 
 - NFC 是独立常供电，`hal_pwr_enter_sleep()` **不需要**改 `PERI_PWR`（GPIO21 仍按原逻辑断电）；
 - 只有 `hal_nfc_sleep_arm()` 成功才保留 NFC；武装失败则 `hal_nfc_deinit()` 后照常睡（退化为纯按键/定时唤醒）；
-- `hal_nfc_irq_active()` 为真表示当前有读卡器场，延迟入睡（沿用 monitor 的 pending 重试机制）；
+- NFC 的 IRQ 为高时延迟入睡，沿用 monitor 的 pending 重试机制；
 - 深度休眠会停掉 MCU，但芯片已由 `st25r_picc_begin/ntag_begin` 配好，硬件自动应答 UID/ATQA/SAK，因此「贴卡即唤醒」。
 
 ### 9.2 唤醒路由
 
-`app_init.c` 在解析 BOOT PAGE / START APP **之前**：
-
-```c
-#if (SYS_NFC_ENABLE == 1) && (HAL_NFC_WAKE_ENABLE == 1)
-if (hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
-    app_manager_is_registered(APP_ID_WALLET))
-{
-    app_manager_switch(APP_ID_WALLET);   // 跳过开机画面
-    return;
-}
-#endif
-```
-
-- 卡包 `enter_block_reason()` 在 app_task 里加载卡库并**先启动模拟**，再让 ui_task 去建页面；因此 NFC 内容恢复早于 EPD 首帧（约 3 s 清场）；
-- 若卡包未注册（UI 层不可用 / 模式裁剪 / NFC 关闭），回落到正常启动路径；
+- HAL 和服务层就绪且 SD 已挂载时，`film_app_init()` 先加载卡库并尝试恢复当前卡的模拟，再启动 app 任务和 UI。应用切换时也在开始同步刷屏前尝试恢复模拟。
+- NFC 场唤醒且卡包可用时，跳过开机画面直达卡包。卡包不可用时，继续正常启动。配置的启动项为卡包时，回落到可用的主菜单或图片；NFC 唤醒后 UI 不可用时进入图片。
 - `service_monitor_init()` 把 EXT1 归入「手动唤醒」，沿用 60 s 自动休眠计时，无需改动。
 
 ### 9.3 需要向用户明示的行为

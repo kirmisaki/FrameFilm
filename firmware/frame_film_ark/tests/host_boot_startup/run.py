@@ -3,7 +3,7 @@
 
 Run: python3 firmware/frame_film_ark/tests/host_boot_startup/run.py
 Requires a C11 compiler (CC, default cc); no ESP-IDF or device is needed.
-Only startup/event routing is exercised; EPD hardware and the switch body are stubbed.
+Startup order and event routing are exercised with mocked RF and display hardware.
 """
 from pathlib import Path
 import os
@@ -13,6 +13,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "components/film_app/core/app_manager.c"
+INIT_SOURCE = SOURCE.with_name("app_init.c")
 FUNCTIONS = (
     "app_ensure_running", "app_handle_event", "app_manager_init",
     "app_manager_boot_show", "app_manager_boot_end",
@@ -34,7 +35,8 @@ def main():
     source = SOURCE.read_text(encoding="utf-8")
     program = '#include "stubs.h"\n' + "\n".join(
         extract_function(source, name) for name in FUNCTIONS
-    ) + '\n#include "test_boot_startup.c"\n'
+    ) + "\n" + extract_function(INIT_SOURCE.read_text(encoding="utf-8"), "film_app_init")
+    program += '\n#include "test_boot_startup.c"\n'
     with tempfile.TemporaryDirectory(prefix="framefilm-ark-startup-") as directory:
         temporary = Path(directory)
         harness, binary = temporary / "startup.c", temporary / "startup"

@@ -112,6 +112,12 @@ void film_app_init(void)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
+#if (SYS_NFC_ENABLE == 1)
+    /* HAL 和服务参数已就绪。app 任务启动前，启动流程独占卡库，
+       先恢复射频，再初始化 UI 或进入可能同步刷新墨水屏的 app。 */
+    if(hal_sd_get_status() == SD_MOUNT) app_wallet_emu_sync();
+#endif
+
     /* 1. 创建 app 任务 + 事件队列 + 周期 tick 心跳定时器 */
     app_manager_init();
 
@@ -172,21 +178,30 @@ void film_app_init(void)
           START APP 里被当前模式裁剪掉的 app（简易模式没有菜单、没编 UI 就没有设置页）
           由 app_boot_cfg_resolve_target() 统一回落图片（照片墙） */
     {
-#if (SYS_NFC_ENABLE == 1) && (HAL_NFC_WAKE_ENABLE == 1)
-        /* NFC 贴卡唤醒：跳过开机画面，直接进卡包；模拟在 enter_block_reason 里恢复。 */
-        if(hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC &&
-           app_manager_is_registered(APP_ID_WALLET))
+        app_id_t target = app_boot_cfg_resolve_target();
+        bool ui_ready = ui_core_is_ready();
+#if (SYS_NFC_ENABLE == 1)
+        bool wallet_ready = hal_nfc_ready() && ui_ready && app_manager_is_registered(APP_ID_WALLET);
+#if (HAL_NFC_WAKE_ENABLE == 1)
+        if(hal_pwr_get_wakeup_cause() == HAL_PWR_WAKE_NFC)
         {
-            sys_logi(APP_INIT_TAG, "NFC wake -> wallet");
-            app_manager_switch(APP_ID_WALLET);
-            return;
+            if(wallet_ready)
+            {
+                sys_logi(APP_INIT_TAG, "NFC wake -> wallet");
+                app_manager_switch(APP_ID_WALLET);
+                return;
+            }
+            if(!ui_ready) target = APP_ID_IMAGE;
+            sys_logw(APP_INIT_TAG, "NFC wake: wallet unavailable, resume normal startup");
         }
 #endif
-        app_id_t target = app_boot_cfg_resolve_target();
+        if(target == APP_ID_WALLET && !wallet_ready)
+            target = ui_ready && app_manager_is_registered(APP_ID_MENU) ? APP_ID_MENU : APP_ID_IMAGE;
+#endif
 
         if(app_boot_cfg_get()->boot_page == APP_BOOT_PAGE_SHOW
            && app_manager_get_switch_mode() == APP_SWITCH_MODE_FULL
-           && ui_core_is_ready()
+           && ui_ready
            && app_manager_is_registered(APP_ID_MENU))
         {
             app_init_boot_start(target);
