@@ -5,6 +5,7 @@
  * INCLUDES
  */
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -99,6 +100,8 @@ esp_err_t hal_nfc_emu_set_card(const hal_nfc_card_t *card);
 bool hal_nfc_emu_running(void);
 /* 持久 NTAG 有 RF 改动时回填镜像的用户页。freeze 禁止剩余模拟期间的新写入。 */
 esp_err_t hal_nfc_ntag_capture(uint8_t *image, uint16_t image_len, bool freeze, bool *changed);
+/* 读取模拟中 NTAG 的完整 CC 数据区。失败时 *length 为 0，不修改 out。 */
+esp_err_t hal_nfc_ntag_read_data_area(uint8_t *out, size_t capacity, size_t *length);
 
 /**
  * 读卡侧：用候选密钥把 M1（1K/2K/4K）整卡导出成块镜像。

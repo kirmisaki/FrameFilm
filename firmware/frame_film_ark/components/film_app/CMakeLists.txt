@@ -40,7 +40,7 @@ set(requires film_service film_hal film_sys film_ui)
 set(embed_files "")
 
 if(CONFIG_ARK_HAS_NFC)
-    list(APPEND srcs "apps/wallet/app_wallet.c" "apps/wallet/app_wallet_store.c")
+    list(APPEND srcs "apps/wallet/app_wallet.c" "apps/wallet/app_wallet_store.c" "apps/wallet/wallet_ndef.c")
     list(APPEND private_include "apps/wallet")
     # 电子宠物（n16r8）：状态动画用视频抽帧的 1-bit 序列，蛋/墓碑用程序化精灵兜底
     list(APPEND srcs "apps/tamago/app_tamago.c"

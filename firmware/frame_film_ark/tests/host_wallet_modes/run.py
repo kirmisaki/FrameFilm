@@ -15,20 +15,27 @@ wallet_index_for_id wallet_cfg_load app_wallet_nfc_enabled wallet_capture wallet
 wallet_stop_emu wallet_card_to_hal wallet_start_emu app_wallet_emu_sync app_wallet_emu_active
 wallet_cancel_scan wallet_take_pending wallet_select wallet_set_write_mode wallet_next_prev
 app_wallet_tick wallet_on_event app_wallet_leave app_wallet_sleep_prepare wallet_ui_on_key
-resp ble_wallet_ctrl app_wallet_on_ble_cmd
+crc32_begin crc32_feed crc32_end get16be get32be sess_free sess_expire resp
+wallet_status_from_store ble_card_begin ble_card_data build_ndef_ntag ble_card_commit
+wallet_ndef_chunk wallet_export_ndef ble_wallet_ctrl app_wallet_on_ble_cmd
 """.split()
 GLOBALS = """
 m_mode m_scan_state m_scan_cancel m_emu_resync m_scan_result m_scan_running m_snap m_command_status
 m_cfg m_cfg_loaded m_emu_id m_emu_write_mode m_store_dirty m_save_failed m_sleep_prepared
-m_dirty_since m_last_write m_last_save_attempt
+m_dirty_since m_last_write m_last_save_attempt m_sess
 """.split()
 
 
-def extract(source, pattern):
+def extract(source, pattern, filename="app_wallet.c"):
     match = re.search(pattern, source, re.MULTILINE)
     if match is None:
         raise ValueError(f"Missing production definition matching {pattern}")
-    return f'#line {source.count(chr(10), 0, match.start()) + 1} "app_wallet.c"\n{match[0]}'
+    return f'#line {source.count(chr(10), 0, match.start()) + 1} "{filename}"\n{match[0]}'
+
+
+def extract_function(source, name, filename="app_wallet.c"):
+    pattern = rf"^[A-Za-z_][^\n;{{}}]*\b{name}\([^;{{}}]*\)\s*\{{(?:[^\r\n]*\}}$|[\s\S]*?^\}})"
+    return extract(source, pattern, filename)
 
 
 def main():
@@ -36,14 +43,16 @@ def main():
     if compiler is None:
         raise SystemExit("Set CC to a C compiler or install clang.")
     source = (WALLET / "app_wallet.c").read_text(encoding="utf-8")
+    store = (WALLET / "app_wallet_store.c").read_text(encoding="utf-8")
     ble = (ARK / "components/film_service/inc/service_ble.h").read_text(encoding="utf-8")
-    definitions = r"^#define (?:WALLET_(?:TAG|CFG_VER|MODE_|SCAN_|CMD_)|WST_|APP_UI_REQ_WALLET_CMD)[^\n]+"
+    definitions = r"^#define (?:WALLET_(?:TAG|CFG_VER|MODE_|SCAN_|CMD_|NDEF_CHUNK)|WST_|APP_UI_REQ_WALLET_CMD)[^\n]+"
     declarations = re.findall(definitions, source, re.MULTILINE)
-    declarations.extend(re.findall(r"^#define BLE_FILM_TRANS_CH_NFC_[^\n]+", ble, re.MULTILINE))
-    for name in ("wallet_snapshot_t", "wallet_cfg_t"):
+    declarations.extend(re.findall(r"^#define (?:BLE_FILM_TRANS_CH_NFC_|BLE_NFC_CHUNK_MAX)[^\n]+", ble, re.MULTILINE))
+    for name in ("wallet_snapshot_t", "wallet_cfg_t", "wallet_ble_sess_t"):
         declarations.append(extract(source, rf"^typedef struct \{{[^}}]+\}} {name};"))
     declarations.extend(extract(source, rf"^static [^\n;]+\b{name}\b[^\n;]*;") for name in GLOBALS)
-    functions = [extract(source, rf"^[^\n;]+\b{name}\([^\n]*\)\n\{{[\s\S]*?^\}}") for name in FUNCTIONS]
+    functions = [extract_function(store, "wallet_card_image_size", "app_wallet_store.c")]
+    functions.extend(extract_function(source, name) for name in FUNCTIONS)
 
     with tempfile.TemporaryDirectory(prefix="framefilm-wallet-modes-") as directory:
         work = Path(directory)
@@ -56,7 +65,7 @@ def main():
         subprocess.run([
             compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(work),
             "-I", str(WALLET), "-I", str(ARK / "components/film_hal/inc"),
-            str(HERE / "test_wallet_modes.c"), "-o", str(binary),
+            str(HERE / "test_wallet_modes.c"), str(WALLET / "wallet_ndef.c"), "-o", str(binary),
         ], check=True)
         subprocess.run([str(binary)], check=True)
 

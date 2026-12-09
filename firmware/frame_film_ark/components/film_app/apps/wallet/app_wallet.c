@@ -30,6 +30,7 @@
 #include "app_manager.h"
 #include "app_wallet.h"
 #include "app_wallet_store.h"
+#include "wallet_ndef.h"
 
 #if (SYS_NFC_ENABLE == 1)
 
@@ -57,6 +58,11 @@
 #define WST_NOMEM       5
 #define WST_SAVE        6
 #define WST_EMU_FAIL    7
+#define WST_NO_NDEF     8
+#define WST_BAD_NDEF    9
+#define WST_NO_SESSION  10
+
+#define WALLET_NDEF_CHUNK 176
 
 #define APP_UI_REQ_WALLET_CMD       0x21
 #define APP_UI_MSG_WALLET_SNAP      0x22
@@ -1556,17 +1562,10 @@ static void ble_card_begin(const uint8_t *d, uint8_t n)
         }
     }
 
-    uint16_t expect = 0;
-    if(kind == HAL_NFC_KIND_M1_UID) expect = 0;
-    else if(kind == HAL_NFC_KIND_NTAG213) expect = mode == 0 ? 180 : 0;
-    else if(kind == HAL_NFC_KIND_NTAG215) expect = mode == 0 ? 540 : 0;
-    else if(kind == HAL_NFC_KIND_NTAG216) expect = mode == 0 ? 924 : 0;
-    else if(kind == HAL_NFC_KIND_M1_1K) expect = 1024;
-    else if(kind == HAL_NFC_KIND_M1_2K) expect = 2048;
-    else if(kind == HAL_NFC_KIND_M1_4K) expect = 4096;
-
-    if(mode == 0 && expect != total) { resp(BLE_FILM_TRANS_CH_NFC_CARD_BEGIN, rsp, 1); return; }
-    if(mode == 1 && (kind < HAL_NFC_KIND_NTAG213 || kind > HAL_NFC_KIND_NTAG216 || total == 0))
+    size_t area_size = wallet_ndef_area_size(kind);
+    if(mode > 3 || (mode == 0 && wallet_card_image_size(kind) != total) ||
+       (mode == 1 && (!area_size || total > wallet_ndef_text_capacity(area_size))) ||
+       (mode == 3 && (!area_size || !total || total > wallet_ndef_message_capacity(area_size))))
     {
         resp(BLE_FILM_TRANS_CH_NFC_CARD_BEGIN, rsp, 1); return;
     }
@@ -1623,76 +1622,35 @@ static void ble_card_data(const uint8_t *d, uint8_t n)
     resp(BLE_FILM_TRANS_CH_NFC_CARD_DATA, rsp, 3);
 }
 
-/* NDEF Text 记录 + TLV 写入 NTAG 用户区 */
-static int build_ndef_ntag(uint8_t kind, const uint8_t *uid, uint8_t uid_len,
-                           const uint8_t *text, uint16_t text_len,
-                           uint8_t **out, uint16_t *out_len)
+static uint8_t build_ndef_ntag(uint8_t kind, const uint8_t *uid, uint8_t content_mode,
+                               const uint8_t *data, uint16_t len, uint8_t **out, uint16_t *out_len)
 {
-    if(uid == NULL || uid_len != 7) return -1;
-    uint16_t total = (uint16_t)(kind == HAL_NFC_KIND_NTAG213 ? 180 :
-                                kind == HAL_NFC_KIND_NTAG215 ? 540 : 924);
+    size_t area_size = wallet_ndef_area_size(kind);
+    uint16_t total = wallet_card_image_size(kind);
+    if(!area_size || total < 16 + area_size) return WST_PARAM;
     uint8_t *mem = (uint8_t *)heap_caps_malloc(total, MALLOC_CAP_SPIRAM);
     if(mem == NULL) mem = (uint8_t *)malloc(total);
-    if(mem == NULL) return -1;
+    if(mem == NULL) return WST_NOMEM;
     memset(mem, 0, total);
 
-    /* 页 0..3：UID/BCC/CC */
-    mem[0] = uid[0]; mem[1] = uid[1]; mem[2] = uid[2];
-    mem[3] = (uint8_t)(0x88 ^ uid[0] ^ uid[1] ^ uid[2] ^ uid[3]);
-    mem[4] = uid[3]; mem[5] = uid[4]; mem[6] = uid[5]; mem[7] = uid[6];
+    memcpy(mem, uid, 3);
+    mem[3] = (uint8_t)(0x88 ^ uid[0] ^ uid[1] ^ uid[2]);
+    memcpy(mem + 4, uid + 3, 4);
     mem[8] = (uint8_t)(uid[3] ^ uid[4] ^ uid[5] ^ uid[6]);
-    mem[12] = 0xE1; mem[13] = 0x10;
-    mem[14] = kind == HAL_NFC_KIND_NTAG213 ? 0x12 : kind == HAL_NFC_KIND_NTAG215 ? 0x3E : 0x6D;
-    mem[15] = 0x00;
+    mem[12] = 0xE1;
+    mem[13] = 0x10;
+    mem[14] = (uint8_t)(area_size / 8);
 
-    uint16_t payload = (uint16_t)(3 + text_len);
-    uint16_t msg_cap = (uint16_t)(text_len + 16);
-    uint8_t *msg = (uint8_t *)malloc(msg_cap);
-    if(msg == NULL) { heap_caps_free(mem); return -1; }
-
-    uint16_t msg_len;
-    if(payload < 256)
+    bool written = content_mode == 1 ? wallet_ndef_write_text(mem + 16, area_size, data, len)
+                                     : wallet_ndef_write_message(mem + 16, area_size, data, len);
+    if(!written)
     {
-        msg[0] = 0xD1; msg[1] = 0x01; msg[2] = (uint8_t)payload; msg[3] = 0x54;
-        msg_len = 4;
+        heap_caps_free(mem);
+        return content_mode == 1 ? WST_PARAM : WST_BAD_NDEF;
     }
-    else
-    {
-        msg[0] = 0xC1; msg[1] = 0x01;
-        msg[2] = (uint8_t)(payload >> 24); msg[3] = (uint8_t)(payload >> 16);
-        msg[4] = (uint8_t)(payload >> 8); msg[5] = (uint8_t)payload;
-        msg[6] = 0x54; msg_len = 7;
-    }
-    msg[msg_len++] = 0x02; msg[msg_len++] = 'e'; msg[msg_len++] = 'n';
-    memcpy(&msg[msg_len], text, text_len);
-    msg_len += text_len;
-
-    uint16_t pos = 16;
-    if(msg_len < 255)
-    {
-        if((uint32_t)pos + 2 + msg_len + 1 > total)
-        {
-            free(msg); heap_caps_free(mem); return -1;
-        }
-        mem[pos++] = 0x03; mem[pos++] = (uint8_t)msg_len;
-    }
-    else
-    {
-        if((uint32_t)pos + 4 + msg_len + 1 > total)
-        {
-            free(msg); heap_caps_free(mem); return -1;
-        }
-        mem[pos++] = 0x03; mem[pos++] = 0xFF;
-        mem[pos++] = (uint8_t)(msg_len >> 8); mem[pos++] = (uint8_t)msg_len;
-    }
-    memcpy(&mem[pos], msg, msg_len);
-    pos += msg_len;
-    mem[pos++] = 0xFE;
-    free(msg);
-
     *out = mem;
     *out_len = total;
-    return 0;
+    return WST_OK;
 }
 
 static void ble_card_commit(void)
@@ -1722,12 +1680,12 @@ static void ble_card_commit(void)
     {
         card.data_format = HAL_NFC_DATA_NTAG_PAGES;
         card.uid_len = 7;
-        if(m_sess.content_mode == 1)
+        if(m_sess.content_mode == 1 || m_sess.content_mode == 3)
         {
-            if(build_ndef_ntag(m_sess.kind, m_sess.uid, m_sess.uid_len,
-                               m_sess.buf, m_sess.total, &owned_mem, &card.mem_len) != 0)
+            rsp[0] = build_ndef_ntag(m_sess.kind, m_sess.uid, m_sess.content_mode,
+                                     m_sess.buf, m_sess.total, &owned_mem, &card.mem_len);
+            if(rsp[0] != WST_OK)
             {
-                rsp[0] = WST_NOMEM;
                 resp(BLE_FILM_TRANS_CH_NFC_CARD_COMMIT, rsp, 1);
                 return;
             }
@@ -1735,16 +1693,19 @@ static void ble_card_commit(void)
         }
         else
         {
+            uint8_t bcc0 = (uint8_t)(0x88 ^ m_sess.uid[0] ^ m_sess.uid[1] ^ m_sess.uid[2]);
+            /* Older Ark clients included the fourth UID byte in the upload header. */
             if(m_sess.uid_len != 7 ||
                memcmp(m_sess.buf, m_sess.uid, 3) != 0 ||
                memcmp(&m_sess.buf[4], &m_sess.uid[3], 4) != 0 ||
-               m_sess.buf[3] != (uint8_t)(0x88 ^ m_sess.uid[0] ^ m_sess.uid[1] ^ m_sess.uid[2] ^ m_sess.uid[3]) ||
+               (m_sess.buf[3] != bcc0 && m_sess.buf[3] != (uint8_t)(bcc0 ^ m_sess.uid[3])) ||
                m_sess.buf[8] != (uint8_t)(m_sess.uid[3] ^ m_sess.uid[4] ^ m_sess.uid[5] ^ m_sess.uid[6]))
             {
                 rsp[0] = WST_PARAM;
                 resp(BLE_FILM_TRANS_CH_NFC_CARD_COMMIT, rsp, 1);
                 return;
             }
+            m_sess.buf[3] = bcc0;
             card.mem = m_sess.buf;
             card.mem_len = m_sess.total;
         }
@@ -1876,6 +1837,62 @@ static void ble_cover_commit(void)
     resp(BLE_FILM_TRANS_CH_NFC_COVER_COMMIT, rsp, 3);
 }
 
+static uint8_t wallet_ndef_chunk(const uint8_t *area, size_t area_size, uint16_t offset,
+                                 uint8_t *out, uint8_t *out_len)
+{
+    const uint8_t *message;
+    size_t len;
+    wallet_ndef_result_t result = wallet_ndef_find(area, area_size, &message, &len);
+    if(result == WALLET_NDEF_EMPTY) return WST_NO_NDEF;
+    if(result != WALLET_NDEF_OK) return WST_BAD_NDEF;
+    if(offset >= len) return WST_PARAM;
+
+    size_t chunk = len - offset;
+    if(chunk > WALLET_NDEF_CHUNK) chunk = WALLET_NDEF_CHUNK;
+    uint32_t crc = crc32_end(crc32_feed(crc32_begin(), message, len));
+    out[3] = (uint8_t)(offset >> 8);
+    out[4] = (uint8_t)offset;
+    out[5] = (uint8_t)(len >> 8);
+    out[6] = (uint8_t)len;
+    out[7] = (uint8_t)(crc >> 24);
+    out[8] = (uint8_t)(crc >> 16);
+    out[9] = (uint8_t)(crc >> 8);
+    out[10] = (uint8_t)crc;
+    memcpy(out + 11, message + offset, chunk);
+    *out_len = (uint8_t)(11 + chunk);
+    return WST_OK;
+}
+
+static uint8_t wallet_export_ndef(const wallet_card_t *card, uint8_t source, uint16_t offset,
+                                  uint8_t *out, uint8_t *out_len)
+{
+    if(!card) return WST_NOTFOUND;
+    size_t area_size = wallet_ndef_area_size(card->kind);
+    if(!area_size || card->data_format != HAL_NFC_DATA_NTAG_PAGES || source > 1) return WST_PARAM;
+
+    if(source == 1)
+    {
+        if(m_sleep_prepared || m_emu_id != card->id || !app_wallet_emu_active()) return WST_NO_SESSION;
+        uint8_t *area = malloc(area_size);
+        if(!area) return WST_NOMEM;
+        size_t copied = 0;
+        uint8_t status = WST_NO_SESSION;
+        if(hal_nfc_ntag_read_data_area(area, area_size, &copied) == ESP_OK && copied == area_size)
+            status = wallet_ndef_chunk(area, copied, offset, out, out_len);
+        free(area);
+        return status;
+    }
+
+    if(m_emu_id == card->id && !wallet_capture(false)) return WST_SAVE;
+    if(!wallet_flush()) return WST_SAVE;
+    if(!card->mem || card->mem_len < 16) return WST_BAD_NDEF;
+    const uint8_t *cc = card->mem + 12;
+    size_t declared = (size_t)cc[2] * 8;
+    if(cc[0] != 0xE1 || (cc[1] >> 4) != 1 || (cc[3] >> 4) != 0 ||
+       !declared || declared > area_size || 16 + declared > card->mem_len) return WST_BAD_NDEF;
+    return wallet_ndef_chunk(card->mem + 16, declared, offset, out, out_len);
+}
+
 static void ble_wallet_ctrl(const uint8_t *d, uint8_t n)
 {
     if(n < 1) { resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, &(uint8_t){WST_PARAM}, 1); return; }
@@ -1928,6 +1945,18 @@ static void ble_wallet_ctrl(const uint8_t *d, uint8_t n)
     uint8_t id = d[1];
     int idx = wallet_index_for_id(id);
 
+    if(op == 0x08) /* READ_NDEF */
+    {
+        uint8_t out[11 + WALLET_NDEF_CHUNK] = {WST_PARAM, id};
+        uint8_t out_len = 1;
+        if(n == 5)
+        {
+            out[2] = d[2];
+            out[0] = wallet_export_ndef(wallet_store_get(idx), d[2], get16be(d + 3), out, &out_len);
+        }
+        resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, out, out_len);
+        return;
+    }
     if(op == 0x07) /* SET_WRITE_MODE */
     {
         uint8_t mode = n == 3 ? d[2] : 0;

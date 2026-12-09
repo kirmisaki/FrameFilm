@@ -5,6 +5,7 @@
 #include "st25r3916_priv.h"
 
 static bool locked;
+static unsigned locks_taken;
 static uint8_t tx[16];
 static uint8_t bits;
 
@@ -13,6 +14,7 @@ void st25r_lock(st25r_handle_t h)
     (void)h;
     assert(!locked);
     locked = true;
+    ++locks_taken;
 }
 
 void st25r_unlock(st25r_handle_t h)
@@ -88,10 +90,16 @@ static void rf_write(st25r_handle_t h, uint8_t page, uint8_t ack)
     assert(bits == 4 && tx[0] == ack);
 }
 
-static void test_variant(st25r_ntag_type_t type, uint8_t last_user, unsigned mode)
+static void test_variant(st25r_ntag_type_t type, uint8_t last_user, size_t data_size, unsigned mode)
 {
     struct st25r_dev h = {.ready = true};
     uint8_t image[ST25R_NTAG_MAX_MEMORY];
+    uint8_t data[ST25R_NTAG_MAX_MEMORY] = {0};
+    size_t len = 99;
+    assert(st25r_ntag_read_data_area(NULL, data, sizeof(data), &len) == ESP_ERR_INVALID_STATE);
+    assert(len == 0);
+    assert(st25r_ntag_read_data_area(&h, data, sizeof(data), &len) == ESP_ERR_INVALID_STATE);
+    assert(len == 0);
     memset(image, 0x55, sizeof(image));
     const uint16_t user_end = (uint16_t)((last_user + 1u) * 4u);
     st25r_ntag_config_t cfg = {
@@ -112,6 +120,16 @@ static void test_variant(st25r_ntag_type_t type, uint8_t last_user, unsigned mod
     const uint8_t read_last[] = {0x30, last_user};
     rf_frame(&h, read_last, sizeof(read_last));
     assert(tx[0] == (mode == 0 ? 0x55 : 0x12));
+
+    assert(st25r_ntag_read_data_area(&h, data, data_size - 1, &len) == ESP_ERR_INVALID_SIZE);
+    assert(len == 0 && data[0] == 0);
+    unsigned before = locks_taken;
+    assert(st25r_ntag_read_data_area(&h, data, sizeof(data), &len) == ESP_OK);
+    assert(locks_taken == before + 1 && !locked);
+    assert(len == data_size && data[0] == (mode == 0 ? 0x55 : 0x12));
+    assert(data[data_size - 1] == ((mode != 0 && user_end == 16 + len) ? 0x78 : 0x55));
+    assert(data[data_size] == 0);
+    assert(h.ntag.dirty == (mode == 2) && h.ntag.writable == (mode != 0));
 
     bool changed;
     if (mode != 2) {
@@ -139,17 +157,21 @@ static void test_variant(st25r_ntag_type_t type, uint8_t last_user, unsigned mod
         rf_write(&h, 5, 0x00);
         rf_frame(&h, read_cc, sizeof(read_cc));
         assert(tx[3] == 0x0F);
+        assert(st25r_ntag_read_data_area(&h, data, sizeof(data), &len) == ESP_OK);
+        assert(len == data_size && !h.ntag.dirty && !h.ntag.writable);
     }
     assert(st25r_ntag_end(&h) == ESP_OK);
+    assert(st25r_ntag_read_data_area(&h, data, sizeof(data), &len) == ESP_ERR_INVALID_STATE);
+    assert(len == 0);
 }
 
 int main(void)
 {
     for (unsigned mode = 0; mode < 3; ++mode) {
-        test_variant(ST25R_NTAG_213, 39, mode);
-        test_variant(ST25R_NTAG_215, 129, mode);
-        test_variant(ST25R_NTAG_216, 225, mode);
+        test_variant(ST25R_NTAG_213, 39, 144, mode);
+        test_variant(ST25R_NTAG_215, 129, 496, mode);
+        test_variant(ST25R_NTAG_216, 225, 872, mode);
     }
-    puts("NTAG213/215/216 write modes passed");
+    puts("NTAG213/215/216 write modes and CC data area passed");
     return 0;
 }

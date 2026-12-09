@@ -1879,6 +1879,11 @@ progress::-moz-progress-bar { background: var(--progress-value); }
     gap: 4px;
 }
 
+.wallet-row-actions.wallet-row-export {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+}
+
 .wallet-row-actions .secondary-button {
     width: auto;
     flex: 0 0 auto;

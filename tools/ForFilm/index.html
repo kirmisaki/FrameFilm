@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>ForFilm</title>
-    <link id="style-sheet" rel="stylesheet" href="css/style.css?v=ntag-mode-1">
+    <link id="style-sheet" rel="stylesheet" href="css/style.css?v=ntag-ndef-1">
     <link rel="stylesheet" href="css/keyboard.css">
     <!-- ARK 通行证版皮肤：默认不生效，连上 FRAMEFILMARK 后由 js/ark-theme.js 激活 -->
     <link id="ark-theme-sheet" rel="stylesheet" href="css/ark-theme.css?v=theme-coverage-3">
@@ -953,6 +953,7 @@
                     <div class="field">
                         <label for="wallet-uid">UID（14 位十六进制）</label>
                         <input id="wallet-uid" type="text" maxlength="14" placeholder="04A01122334455">
+                        <p class="field-hint">留空会创建新卡。同型号、同 UID 会更新原卡。</p>
                     </div>
                 </div>
                 <div class="field">
@@ -960,9 +961,27 @@
                     <input id="wallet-name" type="text" maxlength="23" placeholder="我的 NTAG 卡">
                 </div>
                 <div class="field">
-                    <label for="wallet-ndef">NDEF 文本</label>
-                    <textarea id="wallet-ndef" rows="2" maxlength="500" placeholder="Hello FrameFilm"></textarea>
+                    <label for="wallet-content-kind">NDEF 内容</label>
+                    <select id="wallet-content-kind">
+                        <option value="text">文本</option>
+                        <option value="uri">HTTP(S) 网址</option>
+                        <option value="file">导入 .ndef</option>
+                    </select>
                 </div>
+                <div class="field" id="wallet-text-field">
+                    <label for="wallet-ndef">文本</label>
+                    <textarea id="wallet-ndef" rows="2" placeholder="Hello FrameFilm"></textarea>
+                </div>
+                <div class="field" id="wallet-uri-field" hidden>
+                    <label for="wallet-uri">HTTP(S) 网址</label>
+                    <input id="wallet-uri" type="url" placeholder="https://example.com">
+                </div>
+                <div class="field" id="wallet-file-field" hidden>
+                    <label for="wallet-ndef-file">NDEF 文件</label>
+                    <input id="wallet-ndef-file" type="file" accept=".ndef,application/octet-stream">
+                    <p class="field-hint">文件应只包含一条二进制 NDEF 消息。卡片名称、UID 和封面在此页设置。</p>
+                </div>
+                <p class="field-hint" id="wallet-capacity" role="status"></p>
                 <div class="field">
                     <label>封面（可选）</label>
                     <div class="wallet-cover-summary">
@@ -1694,7 +1713,8 @@
 <script src="js/convert.js?v=e4panel-2"></script>
 <script src="js/frame.js?v=fast-upload-1"></script>
 <script src="js/frame-nav.js"></script>
-<script src="js/nfc-wallet.js?v=nfc-12"></script>
+<script src="js/ndef.js?v=1"></script>
+<script src="js/nfc-wallet.js?v=nfc-13"></script>
 <script src="js/batch.js?v=fix-1"></script>
 <script src="js/gif-decoder.js"></script>
 <script src="js/animation.js?v=ark-device-list-1"></script>

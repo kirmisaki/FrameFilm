@@ -51,6 +51,7 @@ int  wallet_store_count(void);
 int  wallet_store_current(void);
 wallet_card_t *wallet_store_get(int idx);
 int  wallet_store_find(uint8_t kind, const uint8_t *uid, uint8_t uid_len);
+uint16_t wallet_card_image_size(uint8_t kind);
 bool wallet_card_supports_write_mode(const wallet_card_t *card);
 hal_nfc_write_mode_t wallet_card_write_mode(const wallet_card_t *card);
 

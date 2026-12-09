@@ -16,6 +16,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "driver/gpio.h"
@@ -342,6 +343,9 @@ esp_err_t st25r_ntag_write_memory(st25r_handle_t h, uint8_t page, const uint8_t 
  *         image, clear the dirty flag, and optionally freeze RF writes. */
 esp_err_t st25r_ntag_capture(st25r_handle_t h, uint8_t *image, uint16_t image_len,
                             bool freeze, bool *changed);
+/** @brief Copy the full CC data area of an active emulation, from page 4.
+ *         On failure, length is set to zero (if provided) and out is untouched. */
+esp_err_t st25r_ntag_read_data_area(st25r_handle_t h, uint8_t *out, size_t capacity, size_t *length);
 
 /* ------------------------------------------------------------------------- */
 /* IRQ wake-up                                                               */

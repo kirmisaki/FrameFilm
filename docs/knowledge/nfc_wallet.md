@@ -46,7 +46,7 @@
    - 卡模拟：默认模式，支持多卡切换；
    - 界面沿用 Ark 现有 1-bit / 480×720 竖屏语言（状态栏 + 正文 + 提示行）。
 4. 深度休眠支持 NFC 场唤醒，唤醒后直接落到卡包并恢复模拟。
-5. 蓝牙端支持**远程创建卡片并写入卡信息**：类型、UID、ATQA/SAK、名称、NTAG 镜像或 NDEF 文本；并支持列表、选中、删除。
+5. ForFilm 可以创建 NTAG 文本卡和 HTTP(S) 网址卡，导入或导出标准 `.ndef` 内容，并按卡设置写入模式。
 6. 每张卡支持**自定义 1-bit 封面**（BLE 上传），上位机支持卡片管理：重命名、删除、选中、上传/清除封面。
 
 ### 1.2 明确不做（本期）
@@ -56,7 +56,7 @@
 | M1 扇区读取 / Crypto-1 扇区模拟 | 库的 FIFO 帧引擎无法发 36-bit 自定义奇偶，透明模式在该模块上无负载调制输出；已确认本期只做 UID 身份 |
 | NFC-B / NFC-F、212/424 kbit/s | 库未实现 |
 | 向实体标签写入 | PCD 写实体标签留待后续。本版手机可向 Ark 模拟的 NTAG 用户页写入。 |
-| 远程导出整卡镜像 | 远程只提供元数据列表/查询，不下发完整内存（体积与克隆风险） |
+| 远程导出整卡镜像 | 远程导出范围为 NTAG 的标准 NDEF 消息。身份、配置和封面由卡包单独管理。 |
 | 本机重命名 / 删除 UI | 三按键交互成本高；重命名/删除/封面由上位机完成，本机只做复制、模拟、切卡 |
 
 > M1 的 UI 与存储都要明确标注「仅卡号」，不能让用户误以为复制了门禁扇区数据。
@@ -474,7 +474,7 @@ CRC 用 `esp_rom_crc32_le`；加载时 magic/version/size/crc 任一不符即视
 1. `READ` 命令 `{0x30, page}`，一次 4 页（16 B），从 page 0 到 last；
 2. 页数：NTAG213=45、NTAG215=135、NTAG216=231；
 3. 校验：
-   - page0：`BCC0 = 0x88 ^ UID0 ^ UID1 ^ UID2 ^ UID3`；
+   - page0 的 `BCC0 = 0x88 ^ UID0 ^ UID1 ^ UID2`。
    - page2：`BCC1 = UID3 ^ UID4 ^ UID5 ^ UID6`；
    - page3 的 CC 首字节 `0xE1`；
 4. 成功后 `hal_nfc_reader_halt()` + `hal_nfc_reader_end()`；
@@ -800,7 +800,7 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 | 偏移 | 长度 | 字段 | 说明 |
 |---|---|---|---|
 | 0 | 1 | kind | 0=M1_UID，1=NTAG213，2=NTAG215，3=NTAG216，4=M1_1K，5=M1_2K，6=M1_4K |
-| 1 | 1 | content_mode | 0=完整页镜像；1=NDEF 文本（UTF-8）；2=M1 原始块镜像（预留） |
+| 1 | 1 | content_mode | 0=完整页镜像，1=NTAG UTF-8 文本，2=M1 原始块镜像，3=标准 NDEF 消息（需 bit18） |
 | 2 | 1 | uid_len | M1=4，NTAG=7 |
 | 3 | 1 | sak | M1：0x08/0x18/0x38；NTAG 固定 0x00 |
 | 4 | 2 | atqa | 空中顺序：M1 1K=`04 00`，NTAG=`44 00` |
@@ -814,8 +814,9 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 
 - M1：`content_mode=0`、`total=0`、`crc32=0`；`uid_len=4`。
 - **M1 完整块镜像（预留）**：`kind=4/5/6`、`content_mode=2`、`total=1024/2048/4096`；设备按原始 block 顺序保存，不重建 block 0。当前固件可保存，但模拟降级为 `M1_UID`（见 §6.2.1）。
-- NTAG 完整镜像：`content_mode=0`，`total` 必须精确等于所选型号容量（180 / 540 / 924）；页 0~3 由设备按 `kind+uid` 重建（客户端内容里的 0~3 被忽略），页 4 起写入。
+- NTAG 完整镜像使用 `content_mode=0`，`total` 等于所选型号的镜像长度（180 / 540 / 924 字节）。镜像中的 UID 必须与 BEGIN 一致。设备校验两段 BCC，并将早期 Ark 客户端的 BCC0 转成标准值。启动模拟时，设备按型号、UID 和写入模式生成前四页，从镜像装入用户页。
 - NTAG NDEF 文本：`content_mode=1`，`total` = UTF-8 字节数；设备生成 Text 记录与 TLV，其余用户页清零。容量不足返回参数错误。
+- NTAG 标准消息使用 `content_mode=3`。ForFilm 生成文本记录或压缩前缀的网址记录，也可直接上传 `.ndef` 文件内容。设备校验记录并按型号加 Type 2 TLV。三种型号的消息上限依次为 142、492、868 字节。支持卡包的旧固件可用现有页镜像建卡入口接收相同内容。
 - `total` 上限 `HAL_NFC_MAX_CARD_BYTES(4096)`；超出返回参数错误。
 - `atqa/sak` 与 `kind` 不符、`uid_len` 不符、`name` 含 `\0` → 参数错误。
 - 无 SD / 存储不可用 → 无 SD；分配缓冲失败 → 内存不足。
@@ -869,6 +870,7 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 | 0x05 | RENAME | `card_id(1) name_len(1) name(n)` | `status card_id name_len name` |
 | 0x06 | CLEAR_COVER | `card_id(1)` | `status card_id` |
 | 0x07 | SET_WRITE_MODE | `card_id(1) mode(1)` | 成功 `0 card_id mode`，失败仅 `status` |
+| 0x08 | READ_NDEF | `card_id(1) source(1) offset(2 BE)` | 成功返回卡 ID、来源、偏移、总长、整条消息 CRC32 和最多 176 字节正文。详见[协议 §4.20.4](../blecmd/blecmd_protocol.md#4204-nfc_wallet_ctrl-0x66---卡库管理)。 |
 
 列表条目（变长，固定 UID 区 7 字节，`uid_len` 指示有效长度）：
 
@@ -884,6 +886,7 @@ id(1) kind(1) uid_len(1) sak(1) atqa(2) uid(7) flags(1) name_len(1) name(name_le
 - `RENAME`：名称 1..23 字节 UTF-8，不含 `\0`；只改名称，不动封面/镜像。
 - `CLEAR_COVER`：删除封面文件并把 `has_cover` 清零；当前卡时页面立即回退默认板。
 - `GET` 不含内存镜像与封面内容，只给类型/身份/名称/镜像长度/封面长度，避免远程导出整卡。
+- `READ_NDEF` 支持卡库存档（来源 0）和当前模拟会话（来源 1）。在临时可写模式下，导出当前会话可以单独保留手机刚写入的内容。导出会话不会改变卡库，也不会打断当前模拟。
 
 #### 11.4.5 `0x67~0x69` 卡封面（下行）
 
@@ -946,6 +949,9 @@ NTAG 卡把 `kind` 改为 1/2/3、`uid_len=7`、`sak=0x00`、`atqa=44 00`，再�
 | 5 | 内存不足 | 会话缓冲分配失败 |
 | 6 | 保存失败 | wallet.bin 写入/替换失败 |
 | 7 | 已保存但恢复模拟失败 | 卡已入库，模拟启动失败（可重试 SELECT） |
+| 8 | 没有 NDEF 内容 | 数据区为空或 NDEF TLV 尚未写入 |
+| 9 | NDEF 无效或布局不支持 | 记录不完整、CC 不可读，或数据区内有不连续的保留区 |
+| 10 | 当前没有该卡的活动模拟会话 | 请求来源 1 时正在读卡、已切卡或已关闭 NFC |
 
 ### 11.6 固件实现落点
 

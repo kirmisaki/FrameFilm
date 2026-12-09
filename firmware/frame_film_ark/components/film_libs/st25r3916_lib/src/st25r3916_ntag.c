@@ -439,3 +439,31 @@ esp_err_t st25r_ntag_capture(st25r_handle_t h, uint8_t *image, uint16_t image_le
     st25r_unlock(h);
     return ESP_OK;
 }
+
+esp_err_t st25r_ntag_read_data_area(st25r_handle_t h, uint8_t *out, size_t capacity, size_t *length)
+{
+    if (length) {
+        *length = 0;
+    }
+    if (!out || !length) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!h) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    st25r_lock(h);
+    if (!h->ntag.active || !h->emu.running) {
+        st25r_unlock(h);
+        return ESP_ERR_INVALID_STATE;
+    }
+    const size_t data_size = (size_t)ntag_info(h)->cc_size * 8u;
+    if (capacity < data_size) {
+        st25r_unlock(h);
+        return ESP_ERR_INVALID_SIZE;
+    }
+    memcpy(out, h->ntag.mem + NTAG_USER_OFFSET, data_size);
+    *length = data_size;
+    st25r_unlock(h);
+    return ESP_OK;
+}

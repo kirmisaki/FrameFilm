@@ -119,7 +119,7 @@ static bool kind_valid(uint8_t kind, uint8_t format)
     }
 }
 
-static uint16_t kind_mem_len(uint8_t kind)
+uint16_t wallet_card_image_size(uint8_t kind)
 {
     switch(kind)
     {
@@ -224,7 +224,7 @@ static int rec_unpack(const uint8_t *b, wallet_card_t *c)
     if(c->uid_len > sizeof(c->uid)) return -1;
     if(c->mem_len > HAL_NFC_MAX_CARD_BYTES) return -1;
     if(!kind_valid(c->kind, c->data_format)) return -1;
-    if(c->data_format != HAL_NFC_DATA_NONE && c->mem_len != kind_mem_len(c->kind)) return -1;
+    if(c->data_format != HAL_NFC_DATA_NONE && c->mem_len != wallet_card_image_size(c->kind)) return -1;
     if(c->name[0] == '\0' || c->name_len == 0) card_default_name(c);
     return 0;
 }
@@ -488,7 +488,7 @@ int wallet_store_upsert(const wallet_card_t *card, int *out_idx)
     if(card->mem_len > HAL_NFC_MAX_CARD_BYTES) return -1;
     if(!kind_valid(card->kind, card->data_format)) return -1;
     if(card->data_format != HAL_NFC_DATA_NONE &&
-       card->mem_len != kind_mem_len(card->kind)) return -1;
+       card->mem_len != wallet_card_image_size(card->kind)) return -1;
     if(card->mem_len > 0 && card->mem == NULL) return -1;
 
     int idx = wallet_store_find(card->kind, card->uid, card->uid_len);

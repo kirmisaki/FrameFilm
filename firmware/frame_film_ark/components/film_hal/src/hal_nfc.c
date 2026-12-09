@@ -276,6 +276,11 @@ esp_err_t hal_nfc_ntag_capture(uint8_t *image, uint16_t image_len, bool freeze, 
     return st25r_ntag_capture(m_nfc, image, image_len, freeze, changed);
 }
 
+esp_err_t hal_nfc_ntag_read_data_area(uint8_t *out, size_t capacity, size_t *length)
+{
+    return st25r_ntag_read_data_area(m_nfc, out, capacity, length);
+}
+
 bool hal_nfc_irq_active(void)
 {
     return gpio_get_level(HAL_NFC_PIN_IRQ) != 0;
