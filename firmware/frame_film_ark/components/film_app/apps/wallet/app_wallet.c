@@ -1207,16 +1207,18 @@ static uint8_t wallet_set_write_mode(int idx, uint8_t mode)
     bool active = c->id == m_emu_id;
     if(wallet_card_write_mode(c) != mode)
     {
-        if(active && !wallet_stop_emu())
+        uint8_t *session_image;
+        uint8_t status = wallet_backup_temporary(c, &session_image);
+        if(status != WST_OK) return status;
+
+        if((active && !wallet_stop_emu()) || wallet_store_set_write_mode(idx, mode) != 0)
         {
-            app_wallet_emu_sync();
+            if(session_image && wallet_can_start_emu()) wallet_start_emu(idx, session_image);
+            else if(active) app_wallet_emu_sync();
+            free(session_image);
             return WST_SAVE;
         }
-        if(wallet_store_set_write_mode(idx, mode) != 0)
-        {
-            if(active) app_wallet_emu_sync();
-            return WST_SAVE;
-        }
+        free(session_image);
     }
     if(idx == wallet_store_current() && app_wallet_nfc_enabled() && m_mode == WALLET_MODE_EMU)
     {

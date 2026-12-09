@@ -611,6 +611,25 @@ static void ble_request(uint8_t ch, const uint8_t *request, uint8_t len, uint8_t
     assert(response_ch == ch && response_len > 0 && response[0] == status);
 }
 
+static void test_rejected_mode_change_restores_temporary_session(void)
+{
+    reset();
+    ble_mode(0, HAL_NFC_WRITE_TEMPORARY);
+    assert(reader_write(0x33));
+
+    sd_failed = true;
+    const uint8_t request[] = {0x07, cards[0].id, HAL_NFC_WRITE_PERSISTENT};
+    ble_request(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, request, sizeof(request), WST_SAVE);
+    assert(response_len == 1 && wallet_card_write_mode(&cards[0]) == HAL_NFC_WRITE_TEMPORARY);
+    assert(rf_running && rf_mode == HAL_NFC_WRITE_TEMPORARY && rf_image[16] == 0x33);
+    assert(reader_write(0x44) && sd_images[0][16] == 0x11);
+
+    sd_failed = false;
+    ble_mode(0, HAL_NFC_WRITE_PERSISTENT);
+    assert(rf_running && rf_mode == HAL_NFC_WRITE_PERSISTENT && rf_image[16] == 0x11);
+    assert(sd_images[0][16] == 0x11);
+}
+
 static void upload_begin(int idx, uint8_t mode, uint16_t total, uint32_t crc, uint8_t status)
 {
     uint8_t request[] = {
@@ -1082,6 +1101,7 @@ int main(void)
     test_key_switch_keeps_last_persistent_write();
     test_temporary();
     test_rejected_selection_restores_temporary_session();
+    test_rejected_mode_change_restores_temporary_session();
     test_persistent();
     test_ndef_sources();
     test_ndef_upload_limits();
