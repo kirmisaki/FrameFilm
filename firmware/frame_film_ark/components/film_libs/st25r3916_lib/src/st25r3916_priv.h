@@ -58,6 +58,9 @@ struct st25r_dev {
         uint8_t pages;      /* total pages */
         uint8_t last_user;  /* last writable user page */
         bool writable;
+        bool capture_writes;
+        bool dirty;
+        uint8_t compat_page; /* 0: no pending second frame */
         st25r_ntag_cb_t cb;
         void *ctx;
         uint8_t storage[ST25R_NTAG_MAX_MEMORY];

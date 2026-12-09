@@ -1856,6 +1856,23 @@ progress::-moz-progress-bar { background: var(--progress-value); }
     overflow-wrap: anywhere;
 }
 
+.wallet-row__write-mode {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-top: 5px;
+    font-size: 12px;
+}
+
+.wallet-row__write-mode select {
+    width: auto;
+    max-width: 100%;
+    padding: 4px 28px 4px 8px;
+    font-size: inherit;
+    background-position: right 13px center, right 8px center;
+}
+
 .wallet-row-actions {
     display: flex;
     flex-wrap: nowrap;

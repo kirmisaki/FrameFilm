@@ -320,7 +320,7 @@ Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前�
 
 | 通道 | 名称 | 请求 | 响应 |
 |---|---|---|---|
-| 0x59 | CAPABILITIES_GET | 空 | 版本 1(u8) + flags(u32 BE)，bit0=彩色通行证、bit1=通用 WiFi 文件上传、bit2=只读 SD 目录与统计、bit3=按文件名打开图片、bit4=Ark SoftAP 直传、bit5=实验 ABC9 512 色预览播放、bit6=硬件身份查询、bit7=NFC 卡包（仅 N16R8）、bit8=按目录/文件名管理文件（0x60/0x61 + 0x5B 目录3）、bit9=返回键双击截图（/sdcard/screenshot，仅 `CONFIG_ARK_SCREENSHOT=y` 固件）、bit10=480×720 全屏通行证（单色/六色；六色还需 bit0）、bit11=I006 ABC9 通行证 app profile、bit12=校验式 BLE OTA（0x6A–0x6E）、bit13=需设备确认的 BLE SD 文件上传、bit14=全屏 ColorFast 学生证、bit15=紧凑 I006/ColorFast 干员档案 |
+| 0x59 | CAPABILITIES_GET | 空 | 版本 1(u8) + flags(u32 BE)，bit0=彩色通行证、bit1=通用 WiFi 文件上传、bit2=只读 SD 目录与统计、bit3=按文件名打开图片、bit4=Ark SoftAP 直传、bit5=实验 ABC9 512 色预览播放、bit6=硬件身份查询、bit7=NFC 卡包（仅 N16R8）、bit8=按目录/文件名管理文件（0x60/0x61 + 0x5B 目录3）、bit9=返回键双击截图（/sdcard/screenshot，仅 `CONFIG_ARK_SCREENSHOT=y` 固件）、bit10=480×720 全屏通行证（单色/六色；六色还需 bit0）、bit11=I006 ABC9 通行证 app profile、bit12=校验式 BLE OTA（0x6A–0x6E）、bit13=需设备确认的 BLE SD 文件上传、bit14=全屏 ColorFast 学生证、bit15=紧凑 I006/ColorFast 干员档案、bit16=扩展灯效、bit17=逐卡 NTAG 写入模式（仅 Ark N16R8） |
 
 ### 3.16 Ark 通用 WiFi 文件上传（0x5A）
 
@@ -1667,7 +1667,7 @@ SUM  = (0x55 + 0x4E + 0x01 + 0x02) & 0xFF = 0xA6
 
 ### 4.15 Ark 能力查询（0x59）与彩色通行证
 
-仅 `frame_film_ark` 实现 `CAPABILITIES_GET`：请求 LEN=0，回包 LEN=5，`capVersion=1(u8)` 后接 `flags(u32 BE)`。bit0 (`0x00000001`) 表示支持通行证彩色 `profile.bin`；bit1 (`0x00000002`) 表示支持 0x5A 通用 WiFi 文件上传，bit2 (`0x00000004`) 表示支持只读 SD 目录与统计 0x5B，bit3 (`0x00000008`) 表示支持0x4B按文件名原子打开图片，bit4 (`0x00000010`) 表示支持 Ark SoftAP 直传准备命令 0x5C，bit5 (`0x00000020`) 表示支持实验 ABC9 512 色预览播放，bit6 (`0x00000040`) 表示支持硬件身份查询0x5D，bit7（`0x00000080`）表示支持 NFC 卡包，仅 N16R8 固件设置；其余未定义位保留。capVersion 保持 1；旧固件不响应此命令，客户端按能力位选择功能，不能凭用户可见版本号判断能力。
+`CAPABILITIES_GET` 请求 LEN=0，回包 LEN=5，`capVersion=1(u8)` 后接 `flags(u32 BE)`。bit0 (`0x00000001`) 表示支持通行证彩色 `profile.bin`；bit1 (`0x00000002`) 表示支持 0x5A 通用 WiFi 文件上传，bit2 (`0x00000004`) 表示支持只读 SD 目录与统计 0x5B，bit3 (`0x00000008`) 表示支持0x4B按文件名原子打开图片，bit4 (`0x00000010`) 表示支持 Ark SoftAP 直传准备命令 0x5C，bit5 (`0x00000020`) 表示支持实验 ABC9 512 色预览播放，bit6 (`0x00000040`) 表示支持硬件身份查询0x5D，bit7（`0x00000080`）表示支持 NFC 卡包，仅 N16R8 固件设置。bit17（`0x00020000`）表示支持逐卡设置 NTAG 写入模式（§4.20.4）。其余位见 §3 能力表。capVersion 保持 1；旧固件不响应此命令，客户端按能力位选择功能，不能凭用户可见版本号判断能力。
 
 bit5 仅在 `CONFIG_ARK_EPD_ABC_PREVIEW=y`（默认）或 `CONFIG_ARK_EPD_ABC_DIAG=y`、实际 ABC9 播放路径已编译时宣告；bit0–bit4 的既有含义不变。此位只表示通用 `.film` 播放路径能播放 [实验 ABC9 容器](../film/film.md#私有-abc9-实验容器)：Format `0x7F`、720×480 单帧、`ABC9` 标记、691232 字节，LE16 低9位 A/B/C 码；不声明已完成512实色校准，也不启用诊断图生成或其他 lab 模式。客户端只有收到该位才开放实验预览上传与播放；旧固件或无该位时保留既有出图选项。
 
@@ -1802,8 +1802,13 @@ NTAG 的 `uid_len` 必须为 7、`sak=0x00`、ATQA=`0x0044`；M1 的 `uid_len` �
 | 0x04 | STATS | 无 | `status, count, current, max` |
 | 0x05 | RENAME | `id, len(1), name` | `status, id, len, name` |
 | 0x06 | CLEAR_COVER | `id` | `status, id` |
+| 0x07 | SET_WRITE_MODE | `id, mode` | 成功 `0, id, mode`，失败仅 `status` |
 
 LIST 单条记录：`id, kind, uid_len, sak, atqa(2), uid(7), flags, name_len, name`。
+
+LIST 和 GET 的 `flags` 中，bit0 表示封面，bit1–2 表示 NTAG 写入模式。`0` 为只读（新卡和旧卡默认），`1` 为临时可写，`2` 为持久可写，`3` 保留。客户端在 `0x59` 同时返回 bit7 和 bit17 时对 NTAG213/215/216 显示设置。切换写入模式后回读 LIST 或 GET 可核对设备保存的值。
+
+临时模式接受用户页写入，移开手机仍可读回，结束当前模拟会话后恢复原图像。持久模式在设备端合并写入 SD，切卡、换模式和正常休眠前会写回最后的修改。UID、锁定位和配置页不在可写范围。
 
 #### 4.20.5 封面（0x67 ~ 0x69）
 

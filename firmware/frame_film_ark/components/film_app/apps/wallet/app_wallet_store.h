@@ -21,6 +21,8 @@ extern "C" {
 #define WALLET_COVER_FILE_BYTES     (WALLET_COVER_HDR + WALLET_COVER_PAYLOAD)
 
 #define WALLET_FLAG_COVER           0x01
+#define WALLET_FLAG_WRITE_MODE      0x06
+#define WALLET_WRITE_MODE_SHIFT     1
 #define WALLET_DATA_VER             1
 
 typedef struct {
@@ -49,12 +51,16 @@ int  wallet_store_count(void);
 int  wallet_store_current(void);
 wallet_card_t *wallet_store_get(int idx);
 int  wallet_store_find(uint8_t kind, const uint8_t *uid, uint8_t uid_len);
+bool wallet_card_supports_write_mode(const wallet_card_t *card);
+hal_nfc_write_mode_t wallet_card_write_mode(const wallet_card_t *card);
 
 int  wallet_store_save(void);
 int  wallet_store_upsert(const wallet_card_t *card, int *out_idx);
 int  wallet_store_select(int idx);
 int  wallet_store_rename(int idx, const char *name, int len);
 int  wallet_store_delete(int idx);
+/* -1: invalid card/mode, -2: save failed */
+int  wallet_store_set_write_mode(int idx, uint8_t mode);
 
 int  wallet_store_cover_load(int idx, uint8_t **payload, uint32_t *crc);
 int  wallet_store_cover_save(int idx, const uint8_t *payload, uint32_t crc);

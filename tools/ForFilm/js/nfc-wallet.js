@@ -18,6 +18,9 @@
 
     var m_cards = [];
     var m_current = 0;
+    var m_connectionVersion = 0;
+    var m_writeModesSupported = false;
+    var WRITE_MODES = ['只读', '临时可写', '持久可写'];
 
     function $(id) { return document.getElementById(id); }
 
@@ -81,7 +84,22 @@
         return !!caps && caps.length === 5 && caps[0] === 1 && (caps[4] & 0x80) !== 0;
     }
 
+    function hasWriteModeCapability(caps) {
+        return hasWalletCapability(caps) && (caps[2] & 0x02) !== 0;
+    }
+
     function setCapabilities(caps) {
+        if (!caps) {
+            m_connectionVersion++;
+            m_cards = [];
+            m_current = 0;
+            m_writeModesSupported = false;
+            var list = $('wallet-list');
+            if (list) list.innerHTML = '';
+            var toast = $('wallet-toast');
+            if (toast) toast.classList.remove('is-show');
+            setConnection('连接 Ark 后读取设备卡包。');
+        }
         var nav = document.querySelector('.nav-item[data-page="wallet-page"]');
         if (!nav) return;
         nav.hidden = !connected() || !hasWalletCapability(caps);
@@ -117,7 +135,7 @@
         if (!window.ArkDevice) return Promise.reject(new Error('ArkDevice 未加载'));
         return window.ArkDevice.run(label, async function (ctx) {
             var caps = await ctx.request(0x59, new Uint8Array(), 2500).catch(function () { return null; });
-            if (hasWalletCapability(caps)) return fn(ctx);
+            if (hasWalletCapability(caps)) return fn(ctx, caps);
             throw new Error('此固件未确认支持 NFC 卡包（需 N16R8）');
         });
     }
@@ -154,6 +172,22 @@
         return n;
     }
 
+    function canSetWriteMode(card) {
+        return m_writeModesSupported && card.kind >= 1 && card.kind <= 3;
+    }
+
+    function writeModeOptions(card) {
+        if (!canSetWriteMode(card)) return '';
+        var current = (card.flags >> 1) & 0x03;
+        var options = current === 3 ? '<option value="3" selected disabled hidden>未知模式</option>' : '';
+        for (var mode = 0; mode < WRITE_MODES.length; mode++) {
+            options += '<option value="' + mode + '"' + (mode === current ? ' selected' : '') + '>' + WRITE_MODES[mode] + '</option>';
+        }
+        return '<label class="wallet-row__write-mode">写入模式' +
+            '<select aria-label="' + esc((card.name || kindName(card.kind)) + ' 写入模式') +
+            '" data-wallet-write-mode="' + card.id + '">' + options + '</select></label>';
+    }
+
     function renderList() {
         var list = $('wallet-list');
         if (!list) return;
@@ -170,6 +204,7 @@
                 '<div class="wallet-row__name">' + esc(c.name || 'CARD') +
                 (cur ? '<span class="wallet-row__badge">当前</span>' : '') + '</div>' +
                 '<div class="wallet-row__meta">' + esc(kindName(c.kind)) + ' · ' + uidText(c.uid, c.uidLen) + '</div>' +
+                writeModeOptions(c) +
                 '</div>' +
                 '<div class="wallet-row-actions">' +
                 '<button type="button" class="secondary-button' + (cur ? ' is-current' : '') + '" data-wallet-select="' + c.id + '">选中</button>' +
@@ -179,19 +214,25 @@
                 '</div></div>';
         }
         html += '</div>';
+        if (m_cards.some(canSetWriteMode)) {
+            html += '<p class="field-hint">写入模式只作用于 NTAG 用户数据区。临时写入在本次模拟期间可读回，' +
+                '切换卡片或模式、关闭 NFC、休眠后恢复原数据。持久写入保存到 SD 卡，重启后可读回。' +
+                '新卡默认为只读，模式按卡保存。</p>';
+        }
         list.innerHTML = html;
     }
 
     async function refresh() {
         if (!connected()) { setConnection('请先连接 Ark（n16r8）。'); return; }
+        var version = m_connectionVersion;
         setConnection('正在读取卡包…');
         try {
-            await run('刷新 NFC 卡包', async function (ctx) {
+            await run('刷新 NFC 卡包', async function (ctx, caps) {
                 var all = [];
                 var current = 0;
                 var total = 0;
                 var start = 0;
-                for (var guard = 0; guard < 256; guard++) {
+                for (var guard = 0; guard < 256 && version === m_connectionVersion; guard++) {
                     var rsp = await walletCtrl(ctx, [0x00, start]);
                     total = rsp[1] || 0;
                     current = rsp[2] || 0;
@@ -200,13 +241,47 @@
                     start += cnt;
                     if (start >= total) break;
                 }
+                if (version !== m_connectionVersion) return;
                 m_cards = all;
                 m_current = current;
+                m_writeModesSupported = hasWriteModeCapability(caps);
                 renderList();
             });
-            setConnection('卡包已刷新 · ' + m_cards.length + ' 张卡');
+            if (version === m_connectionVersion) setConnection('卡包已刷新 · ' + m_cards.length + ' 张卡');
         } catch (e) {
-            setConnection('刷新失败：' + e.message);
+            if (version === m_connectionVersion) setConnection('刷新失败：' + e.message);
+        }
+    }
+
+    async function setWriteMode(select) {
+        var id = Number(select.dataset.walletWriteMode);
+        var card = m_cards.find(function (item) { return item.id === id; });
+        if (!card || !canSetWriteMode(card)) return;
+
+        var mode = Number(select.value);
+        var previous = (card.flags >> 1) & 0x03;
+        select.value = String(previous);
+        if (!Number.isInteger(mode) || mode < 0 || mode >= WRITE_MODES.length || mode === previous) return;
+
+        var version = m_connectionVersion;
+        select.disabled = true;
+        try {
+            await run('设置 NTAG 写入模式', async function (ctx, caps) {
+                if (!hasWriteModeCapability(caps)) throw new Error('此固件不支持设置 NTAG 写入模式');
+                if (version !== m_connectionVersion) return;
+                var rsp = await walletCtrl(ctx, [0x07, id, mode]);
+                if (rsp.length !== 3 || rsp[1] !== id || rsp[2] !== mode) {
+                    throw new Error('设备确认的卡片或写入模式与请求不一致，请刷新卡包');
+                }
+            });
+            if (version !== m_connectionVersion) return;
+            card.flags = (card.flags & ~0x06) | (mode << 1);
+            select.value = String(mode);
+            walletToast('写入模式已设为' + WRITE_MODES[mode]);
+        } catch (e) {
+            if (version === m_connectionVersion) walletToast('设置写入模式失败：' + e.message, true);
+        } finally {
+            select.disabled = false;
         }
     }
 
@@ -811,6 +886,9 @@
             if (nav) nav.click();
         });
         var list = $('wallet-list');
+        if (list) list.addEventListener('change', function (e) {
+            if (e.target.matches('select[data-wallet-write-mode]')) setWriteMode(e.target);
+        });
         if (list) list.addEventListener('click', function (e) {
             var b = e.target.closest('button');
             if (!b) return;

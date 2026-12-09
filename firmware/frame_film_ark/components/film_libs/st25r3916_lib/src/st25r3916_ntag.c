@@ -10,11 +10,9 @@
  */
 #include "st25r3916_priv.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #include "esp_log.h"
-#include "esp_rom_sys.h"
 
 static const char *TAG = "st25r3916/ntag";
 
@@ -27,6 +25,8 @@ static const char *TAG = "st25r3916/ntag";
 #define NTAG_CMD_READ_CNT    0x39
 #define NTAG_CMD_READ_SIG    0x3C
 #define NTAG_CMD_PWD_AUTH    0x1B
+#define NTAG_FIRST_USER_PAGE 4u
+#define NTAG_USER_OFFSET (NTAG_FIRST_USER_PAGE * 4u)
 
 typedef struct {
     uint8_t pages;
@@ -51,42 +51,22 @@ static const ntag_info_t *ntag_info(st25r_handle_t h)
     return &k_ntag_info[h->ntag.type];
 }
 
-static uint8_t bit_count8(uint8_t v)
+/* Type 2 ACK/NAK is four bits. Clearing the FIFO after starting TX aborts it. */
+static bool ntag_tx_short(st25r_handle_t h, uint8_t value)
 {
-    uint8_t c = 0;
-    for (; v; v >>= 1) {
-        c = (uint8_t)(c + (v & 1u));
-    }
-    return c;
-}
-
-/* Frame with @p bits data bits plus one odd parity bit (ACK/NAK). */
-static bool ntag_tx_bits(st25r_handle_t h, uint8_t value, uint8_t bits)
-{
-    const uint8_t mask = (uint8_t)((1u << bits) - 1u);
-    const uint8_t payload = (uint8_t)(value & mask);
-    const uint8_t parity = (uint8_t)((bit_count8(payload) & 1u) ? 0u : 1u);
-    const uint8_t frame = (uint8_t)(payload | (uint8_t)(parity << bits));
-
-    st25r_reg_write8(h, ST25R_REG_ISO14443A, ST25R_ISO_NO_TX_PAR);
-    const bool ok = st25r_cmd(h, ST25R_CMD_CLEAR_FIFO) && st25r_fifo_write(h, &frame, 1) &&
-                    st25r_tx_bytes(h, 0, (uint8_t)(bits + 1u)) &&
-                    st25r_cmd(h, ST25R_CMD_TRANSMIT_WITHOUT_CRC);
-    st25r_reg_write8(h, ST25R_REG_ISO14443A, 0x00);
-    /* A transmit that is not byte aligned leaves the FIFO bit pointer in the
-     * middle of a byte; clear it before the next reception. */
-    st25r_cmd(h, ST25R_CMD_CLEAR_FIFO);
-    return ok;
+    return st25r_reg_write8(h, ST25R_REG_ISO14443A, ST25R_ISO_NO_TX_PAR) &&
+           st25r_cmd(h, ST25R_CMD_CLEAR_FIFO) && st25r_fifo_write(h, &value, 1) &&
+           st25r_tx_bytes(h, 0, 4) && st25r_cmd(h, ST25R_CMD_TRANSMIT_WITHOUT_CRC);
 }
 
 static bool ntag_tx_ack(st25r_handle_t h)
 {
-    return ntag_tx_bits(h, 0x0A, 4);
+    return ntag_tx_short(h, 0x0A);
 }
 
 static bool ntag_tx_nak(st25r_handle_t h)
 {
-    return ntag_tx_bits(h, 0x00, 4);
+    return ntag_tx_short(h, 0x00);
 }
 
 /* Byte aligned frame, CRC appended by the chip. */
@@ -125,10 +105,25 @@ static void ntag_format(st25r_handle_t h, const uint8_t uid[7])
     m[12] = 0xE1; /* capability container */
     m[13] = 0x10;
     m[14] = info->cc_size;
-    m[15] = 0x00;
+    m[15] = h->ntag.writable ? 0x00 : 0x0F;
 
     /* Last config page: AUTH0 = 0xFF (no password protection). */
     m[(uint16_t)(info->pages - 1) * 4 + 0] = 0xFF;
+}
+
+static bool ntag_write_page(st25r_handle_t h, uint8_t page, const uint8_t *data)
+{
+    /* Keep the image unchanged if the response could not be sent. */
+    if (!ntag_tx_ack(h)) {
+        return false;
+    }
+    uint8_t *dest = h->ntag.mem + (uint16_t)page * 4u;
+    if (memcmp(dest, data, 4) != 0) {
+        memcpy(dest, data, 4);
+        h->ntag.dirty = h->ntag.capture_writes;
+    }
+    ntag_notify(h, ST25R_NTAG_EVT_PAGE_WRITTEN, page, 4);
+    return true;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -141,6 +136,12 @@ static bool ntag_handle(st25r_handle_t h, const uint8_t *d, uint16_t len)
     }
     const ntag_info_t *info = ntag_info(h);
     uint8_t *m = h->ntag.mem;
+
+    if (h->ntag.compat_page != 0) {
+        const uint8_t page = h->ntag.compat_page;
+        h->ntag.compat_page = 0;
+        return (len == 16 && h->ntag.writable) ? ntag_write_page(h, page, d) : ntag_tx_nak(h);
+    }
 
     switch (d[0]) {
         case NTAG_CMD_GET_VERSION: {
@@ -182,30 +183,19 @@ static bool ntag_handle(st25r_handle_t h, const uint8_t *d, uint16_t len)
             return ok;
         }
         case NTAG_CMD_WRITE: {
-            if (len < 6 || d[1] < 4 || d[1] > info->last_user) {
+            if (len != 6 || d[1] < NTAG_FIRST_USER_PAGE || d[1] > info->last_user || !h->ntag.writable) {
                 return ntag_tx_nak(h);
             }
-            if (!h->ntag.writable) {
-                return ntag_tx_nak(h);
-            }
-            const uint8_t page = d[1];
-            memcpy(m + (uint16_t)page * 4, d + 2, 4);
-            if (!ntag_tx_ack(h)) {
-                return false;
-            }
-            ntag_notify(h, ST25R_NTAG_EVT_PAGE_WRITTEN, page, 4);
-            return true;
+            return ntag_write_page(h, d[1], d + 2);
         }
         case NTAG_CMD_COMP_WRITE: {
-            if (len < 3 || d[1] < 4 || d[1] > info->last_user || !h->ntag.writable) {
+            if (len != 2 || d[1] < NTAG_FIRST_USER_PAGE || d[1] > info->last_user || !h->ntag.writable) {
                 return ntag_tx_nak(h);
             }
-            const uint8_t page = d[1];
-            m[(uint16_t)page * 4] = d[2];
             if (!ntag_tx_ack(h)) {
                 return false;
             }
-            ntag_notify(h, ST25R_NTAG_EVT_PAGE_WRITTEN, page, 1);
+            h->ntag.compat_page = d[1];
             return true;
         }
         case NTAG_CMD_READ_CNT: {
@@ -235,6 +225,7 @@ static bool ntag_on_picc_event(st25r_handle_t h, st25r_picc_event_t evt, const u
 {
     (void)ctx;
     if (evt != ST25R_PICC_EVT_FRAME) {
+        h->ntag.compat_page = 0;
         return false;
     }
     return ntag_handle(h, data, len);
@@ -251,23 +242,37 @@ esp_err_t st25r_ntag_begin(st25r_handle_t h, const st25r_ntag_config_t *cfg)
     if (cfg->type < ST25R_NTAG_213 || cfg->type > ST25R_NTAG_216) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (h->ntag.active || h->emu.running || h->reader_active) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
     const ntag_info_t *info = &k_ntag_info[cfg->type];
     const uint16_t size = (uint16_t)(info->pages * 4);
+    const uint16_t user_end = (uint16_t)((info->last_user + 1u) * 4u);
+    if (cfg->initial_image && cfg->initial_image_len < user_end) {
+        return ESP_ERR_INVALID_SIZE;
+    }
 
+    st25r_lock(h);
+    if (h->ntag.active || h->emu.running || h->reader_active) {
+        st25r_unlock(h);
+        return ESP_ERR_INVALID_STATE;
+    }
     h->ntag.type = cfg->type;
     h->ntag.pages = info->pages;
     h->ntag.last_user = info->last_user;
     h->ntag.size = size;
     h->ntag.writable = cfg->writable;
+    h->ntag.capture_writes = cfg->capture_writes;
+    h->ntag.dirty = false;
+    h->ntag.compat_page = 0;
     h->ntag.cb = cfg->callback;
     h->ntag.ctx = cfg->user_ctx;
     h->ntag.mem = cfg->memory ? cfg->memory : h->ntag.storage;
 
     ntag_format(h, cfg->uid);
+    if (cfg->initial_image) {
+        memcpy(h->ntag.mem + NTAG_USER_OFFSET, cfg->initial_image + NTAG_USER_OFFSET,
+               user_end - NTAG_USER_OFFSET);
+    }
+    h->ntag.active = true;
+    st25r_unlock(h);
 
     st25r_picc_config_t picc = {
         .card =
@@ -285,11 +290,12 @@ esp_err_t st25r_ntag_begin(st25r_handle_t h, const st25r_ntag_config_t *cfg)
     };
     memcpy(picc.card.uid, cfg->uid, sizeof(picc.card.uid));
 
-    h->ntag.active = true;
     const esp_err_t err = st25r_picc_begin(h, &picc);
     if (err != ESP_OK) {
+        st25r_lock(h);
         h->ntag.active = false;
         h->ntag.mem = NULL;
+        st25r_unlock(h);
         return err;
     }
     ESP_LOGI(TAG, "%s emulation started (UID %02X%02X%02X%02X%02X%02X%02X)", k_ntag_name[cfg->type],
@@ -303,7 +309,9 @@ esp_err_t st25r_ntag_end(st25r_handle_t h)
         return ESP_ERR_INVALID_ARG;
     }
     const esp_err_t err = st25r_picc_end(h);
+    st25r_lock(h);
     h->ntag.active = false;
+    st25r_unlock(h);
     return err;
 }
 
@@ -394,6 +402,40 @@ esp_err_t st25r_ntag_write_memory(st25r_handle_t h, uint8_t page, const uint8_t 
     }
     st25r_lock(h);
     memcpy(h->ntag.mem + (uint16_t)page * 4, data, (size_t)pages * 4);
+    st25r_unlock(h);
+    return ESP_OK;
+}
+
+esp_err_t st25r_ntag_capture(st25r_handle_t h, uint8_t *image, uint16_t image_len,
+                            bool freeze, bool *changed)
+{
+    if (!h || !image || !changed) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *changed = false;
+
+    st25r_lock(h);
+    if (!h->ntag.active || !h->emu.running || !h->ntag.capture_writes) {
+        st25r_unlock(h);
+        return ESP_ERR_INVALID_STATE;
+    }
+    const uint16_t user_end = (uint16_t)((h->ntag.last_user + 1u) * 4u);
+    if (image_len < user_end) {
+        st25r_unlock(h);
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    if (freeze) {
+        h->ntag.writable = false;
+        h->ntag.mem[15] = 0x0F;
+        h->ntag.compat_page = 0;
+    }
+    if (h->ntag.dirty) {
+        memcpy(image + NTAG_USER_OFFSET, h->ntag.mem + NTAG_USER_OFFSET,
+               user_end - NTAG_USER_OFFSET);
+        h->ntag.dirty = false;
+        *changed = true;
+    }
     st25r_unlock(h);
     return ESP_OK;
 }

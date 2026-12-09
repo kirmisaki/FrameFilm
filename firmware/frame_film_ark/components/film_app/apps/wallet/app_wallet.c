@@ -20,6 +20,7 @@
 #include "service_param.h"
 
 #include "ui_core.h"
+#include "ui_conf.h"
 #include "ui_ops.h"
 #include "ui_fonts.h"
 
@@ -46,6 +47,16 @@
 #define WALLET_CMD_PREV             2
 #define WALLET_CMD_ACTION           3
 #define WALLET_CMD_SYNC             4
+#define WALLET_CMD_WRITE_MODE       5
+
+#define WST_OK          0
+#define WST_BUSY        1
+#define WST_PARAM       2
+#define WST_NOSD        3
+#define WST_NOTFOUND    4
+#define WST_NOMEM       5
+#define WST_SAVE        6
+#define WST_EMU_FAIL    7
 
 #define APP_UI_REQ_WALLET_CMD       0x21
 #define APP_UI_MSG_WALLET_SNAP      0x22
@@ -64,16 +75,20 @@ typedef struct {
     uint8_t uid_len;
     uint8_t uid[10];
     uint8_t has_cover;
+    uint8_t card_id;
+    bool can_set_write_mode;
+    uint8_t write_mode;
     char name[24];
     char type[16];
     char status[40];
-    char detail[48];
     uint8_t copy_kind;
     uint8_t copy_format;
     uint8_t copy_uid_len;
     uint8_t copy_uid[10];
     uint16_t copy_mem_len;
 } wallet_snapshot_t;
+
+_Static_assert(sizeof(wallet_snapshot_t) <= UI_CMD_DATA_MAX, "wallet snapshot exceeds the UI queue payload");
 
 typedef struct {
     lv_image_dsc_t dsc;
@@ -94,10 +109,11 @@ static uint8_t m_scan_state = WALLET_SCAN_FAIL;
 static atomic_bool m_scan_cancel;
 static atomic_bool m_emu_resync;    // 读卡期间离开了卡包：等 reader_end 完成后再恢复模拟
 static _Atomic(wallet_card_t *) m_scan_result = NULL;
-static TaskHandle_t m_scan_task = NULL;
+static atomic_bool m_scan_running;
 
 static app_shell_t m_shell;
-static wallet_snapshot_t m_snap;
+static wallet_snapshot_t m_snap;    /* ui_task snapshot */
+static uint8_t m_command_status;   /* last wallet setting/selection result, app_task */
 static wallet_cover_t *m_cover = NULL;
 
 static lv_obj_t *m_emu_page;
@@ -109,6 +125,7 @@ static lv_obj_t *m_idx_label;
 static lv_obj_t *m_name_label;
 static lv_obj_t *m_type_label;
 static lv_obj_t *m_count_label;
+static lv_obj_t *m_hint_label;
 static lv_obj_t *m_status_label;
 static lv_obj_t *m_row_obj[WALLET_UI_MAX_ROWS];
 static lv_obj_t *m_row_idx[WALLET_UI_MAX_ROWS];
@@ -151,7 +168,21 @@ typedef struct {
 } wallet_cfg_t;
 static wallet_cfg_t m_cfg;
 static uint8_t m_cfg_loaded = 0;
-static int m_emu_idx = -1;          // 当前正在模拟的卡下标；-1 = 未模拟
+static int m_emu_id = -1;
+static hal_nfc_write_mode_t m_emu_write_mode;
+static bool m_store_dirty;          /* 已从 RF 捕获，但还没成功写入 SD */
+static bool m_save_failed;
+static bool m_sleep_prepared;
+static TickType_t m_dirty_since;
+static TickType_t m_last_write;
+static TickType_t m_last_save_attempt;
+
+static int wallet_index_for_id(uint8_t id)
+{
+    for(int i = 0; i < wallet_store_count(); ++i)
+        if(wallet_store_get(i)->id == id) return i;
+    return -1;
+}
 
 /**************************** helpers ****************************/
 static void wallet_cfg_load(void)
@@ -172,10 +203,50 @@ uint8_t app_wallet_nfc_enabled(void)
     return m_cfg.nfc_enable;
 }
 
-static void wallet_stop_emu(void)
+/* app_task owns the wallet image and SD. The RF task only owns its working copy. */
+static bool wallet_capture(bool freeze)
 {
-    (void)hal_nfc_emu_stop();
-    m_emu_idx = -1;
+    if(m_emu_id < 0 || m_emu_write_mode != HAL_NFC_WRITE_PERSISTENT) return true;
+    wallet_card_t *c = wallet_store_get(wallet_index_for_id((uint8_t)m_emu_id));
+    bool changed = false;
+    if(!c || hal_nfc_ntag_capture(c->mem, c->mem_len, freeze, &changed) != ESP_OK)
+    {
+        sys_logw(WALLET_TAG, "cannot capture active NTAG %d", m_emu_id);
+        return false;
+    }
+    if(changed)
+    {
+        m_last_write = xTaskGetTickCount();
+        if(!m_store_dirty) m_dirty_since = m_last_write;
+        m_store_dirty = true;
+    }
+    return true;
+}
+
+static bool wallet_flush(void)
+{
+    if(!m_store_dirty) return true;
+    m_last_save_attempt = xTaskGetTickCount();
+    if(wallet_store_save() != 0)
+    {
+        if(!m_save_failed) sys_logw(WALLET_TAG, "NTAG writeback pending on SD");
+        m_save_failed = true;
+        return false;
+    }
+    m_store_dirty = false;
+    m_save_failed = false;
+    return true;
+}
+
+static bool wallet_stop_emu(void)
+{
+    if(!wallet_capture(true)) return false;
+    if(m_emu_id >= 0)
+    {
+        if(hal_nfc_emu_stop() != ESP_OK) return false;
+        m_emu_id = -1;
+    }
+    return wallet_flush();
 }
 
 static uint32_t crc32_begin(void) { return 0xFFFFFFFFu; }
@@ -237,6 +308,7 @@ static void wallet_card_to_hal(const wallet_card_t *c, hal_nfc_card_t *h)
     memcpy(h->uid, c->uid, sizeof(h->uid));
     h->mem = c->mem;
     h->mem_len = c->mem_len;
+    h->write_mode = wallet_card_write_mode(c);
 }
 
 static void wallet_start_emu(int idx)
@@ -248,14 +320,17 @@ static void wallet_start_emu(int idx)
         return;
     }
     /* 已在模拟同一张卡：不重启，避免切 app / 刷快照时把射频打断 */
-    if(idx == m_emu_idx && hal_nfc_emu_running())
+    if(c->id == m_emu_id && hal_nfc_emu_running())
     {
         return;
     }
+    if(m_emu_id >= 0 && !wallet_stop_emu()) return;
     hal_nfc_card_t h;
     wallet_card_to_hal(c, &h);
+    if(m_sleep_prepared) h.write_mode = HAL_NFC_WRITE_READ_ONLY;
     esp_err_t err = hal_nfc_emu_start(&h);
-    m_emu_idx = (err == ESP_OK) ? idx : -1;
+    m_emu_id = (err == ESP_OK) ? c->id : -1;
+    m_emu_write_mode = h.write_mode;
     if(err != ESP_OK)
     {
         sys_logw(WALLET_TAG, "emu start failed: %s", esp_err_to_name(err));
@@ -267,22 +342,17 @@ static void wallet_start_emu(int idx)
     }
 }
 
-/* 卡内容被改写（BLE 写入/覆盖）后必须真正重启一次，幂等判断会漏掉"同下标新内容" */
-static void wallet_restart_emu(int idx)
-{
-    wallet_stop_emu();
-    wallet_start_emu(idx);
-}
 
 void app_wallet_emu_sync(void)
 {
     /* 读卡任务占用射频时不能启模拟：emu_start 会先 reader_end 把读卡场关掉，
        扫描会静默失败。等任务收尾后由 m_emu_resync 恢复。 */
-    if(m_scan_task != NULL)
+    if(atomic_load(&m_scan_running))
     {
         atomic_store(&m_emu_resync, true);
         return;
     }
+    if(m_mode == WALLET_MODE_COPY) return;
     if(!app_wallet_nfc_enabled() || !hal_nfc_ready())
     {
         wallet_stop_emu();
@@ -307,7 +377,7 @@ void app_wallet_emu_sync(void)
 
 uint8_t app_wallet_emu_active(void)
 {
-    return (m_emu_idx >= 0 && hal_nfc_emu_running()) ? 1 : 0;
+    return (m_emu_id >= 0 && hal_nfc_emu_running()) ? 1 : 0;
 }
 
 void app_wallet_set_nfc_enabled(uint8_t enable)
@@ -326,45 +396,56 @@ void app_wallet_set_nfc_enabled(uint8_t enable)
     sys_logi(WALLET_TAG, "nfc %s", enable ? "on" : "off");
 }
 
-static void wallet_build_snapshot(void)
+static void wallet_build_snapshot(wallet_snapshot_t *snap)
 {
-    memset(&m_snap, 0, sizeof(m_snap));
-    m_snap.mode = m_mode;
-    m_snap.scan = m_scan_state;
-    m_snap.count = (uint8_t)wallet_store_count();
-    m_snap.current = (uint8_t)(m_snap.count ? wallet_store_current() : 0);
+    memset(snap, 0, sizeof(*snap));
+    snap->mode = m_mode;
+    snap->scan = m_scan_state;
+    snap->count = (uint8_t)wallet_store_count();
+    snap->current = (uint8_t)(snap->count ? wallet_store_current() : 0);
 
     wallet_card_t *c = wallet_store_get(wallet_store_current());
     if(c != NULL)
     {
-        m_snap.kind = c->kind;
-        m_snap.uid_len = c->uid_len;
-        memcpy(m_snap.uid, c->uid, sizeof(m_snap.uid));
-        m_snap.has_cover = (c->flags & WALLET_FLAG_COVER) ? 1 : 0;
-        snprintf(m_snap.name, sizeof(m_snap.name), "%s", c->name);
-        snprintf(m_snap.type, sizeof(m_snap.type), "%s",
+        snap->kind = c->kind;
+        snap->card_id = c->id;
+        snap->can_set_write_mode = wallet_card_supports_write_mode(c);
+        snap->write_mode = wallet_card_write_mode(c);
+        snap->uid_len = c->uid_len;
+        memcpy(snap->uid, c->uid, sizeof(snap->uid));
+        snap->has_cover = (c->flags & WALLET_FLAG_COVER) ? 1 : 0;
+        snprintf(snap->name, sizeof(snap->name), "%s", c->name);
+        snprintf(snap->type, sizeof(snap->type), "%s",
                  wallet_type_name(c->kind, c->data_format));
     }
 
-    if(!hal_nfc_ready())
+    if(m_save_failed || m_command_status == WST_SAVE)
     {
-        snprintf(m_snap.status, sizeof(m_snap.status), "%s", app_text("NFC 硬件未就绪", "NFC NOT READY"));
+        snprintf(snap->status, sizeof(snap->status), "%s", app_text("SD 保存失败", "SD SAVE FAILED"));
+    }
+    else if(m_command_status == WST_EMU_FAIL)
+    {
+        snprintf(snap->status, sizeof(snap->status), "%s", app_text("模拟启动失败", "EMULATION FAILED"));
+    }
+    else if(!hal_nfc_ready())
+    {
+        snprintf(snap->status, sizeof(snap->status), "%s", app_text("NFC 硬件未就绪", "NFC NOT READY"));
     }
     else if(!app_wallet_nfc_enabled())
     {
-        snprintf(m_snap.status, sizeof(m_snap.status), "%s", app_text("NFC 已关闭", "NFC OFF"));
+        snprintf(snap->status, sizeof(snap->status), "%s", app_text("NFC 已关闭", "NFC OFF"));
     }
     else if(m_mode == WALLET_MODE_COPY)
     {
         switch(m_scan_state)
         {
-        case WALLET_SCAN_SCANNING: snprintf(m_snap.status, sizeof(m_snap.status), "%s",
+        case WALLET_SCAN_SCANNING: snprintf(snap->status, sizeof(snap->status), "%s",
                                            app_text("正在读卡…", "READING...")); break;
-        case WALLET_SCAN_DONE:     snprintf(m_snap.status, sizeof(m_snap.status), "%s",
+        case WALLET_SCAN_DONE:     snprintf(snap->status, sizeof(snap->status), "%s",
                                            app_text("读取成功", "READ OK")); break;
-        case WALLET_SCAN_UNSUPPORTED: snprintf(m_snap.status, sizeof(m_snap.status), "%s",
+        case WALLET_SCAN_UNSUPPORTED: snprintf(snap->status, sizeof(snap->status), "%s",
                                               app_text("暂不支持", "UNSUPPORTED CARD")); break;
-        default:                   snprintf(m_snap.status, sizeof(m_snap.status), "%s",
+        default:                   snprintf(snap->status, sizeof(snap->status), "%s",
                                            app_text("读取失败", "READ FAILED")); break;
         }
         if(m_scan_state == WALLET_SCAN_DONE)
@@ -372,17 +453,17 @@ static void wallet_build_snapshot(void)
             wallet_card_t *p = atomic_load(&m_scan_result);
             if(p != NULL)
             {
-                m_snap.copy_kind = p->kind;
-                m_snap.copy_format = p->data_format;
-                m_snap.copy_uid_len = p->uid_len;
-                memcpy(m_snap.copy_uid, p->uid, sizeof(m_snap.copy_uid));
-                m_snap.copy_mem_len = p->mem_len;
+                snap->copy_kind = p->kind;
+                snap->copy_format = p->data_format;
+                snap->copy_uid_len = p->uid_len;
+                memcpy(snap->copy_uid, p->uid, sizeof(snap->copy_uid));
+                snap->copy_mem_len = p->mem_len;
             }
         }
     }
     else
     {
-        snprintf(m_snap.status, sizeof(m_snap.status), "%s",
+        snprintf(snap->status, sizeof(snap->status), "%s",
                  c ? app_text("模拟中 · 等待读卡器", "EMULATING / TAP READER")
                    : app_text("未选择卡片", "NO CARD SELECTED"));
     }
@@ -425,10 +506,11 @@ static wallet_cover_t *wallet_load_cover(int idx)
 
 static void wallet_post_snapshot(void)
 {
-    wallet_build_snapshot();
-    (void)ui_core_post(APP_UI_MSG_WALLET_SNAP, &m_snap, sizeof(m_snap));
+    wallet_snapshot_t snap;
+    wallet_build_snapshot(&snap);
+    (void)ui_core_post(APP_UI_MSG_WALLET_SNAP, &snap, sizeof(snap));
 
-    if(m_snap.has_cover)
+    if(snap.has_cover)
     {
         wallet_cover_t *c = wallet_load_cover(wallet_store_current());
         if(ui_core_post(APP_UI_MSG_WALLET_COVER, &c, sizeof(c)) != 0 && c != NULL)
@@ -657,15 +739,6 @@ static void wallet_scan_task(void *arg)
     (void)hal_nfc_reader_end();
     sys_logi(WALLET_TAG, "scan end status=%u", (unsigned)status);
 
-    /* 先清句柄：下面的 emu_sync 要看到"读卡已收尾"，否则会被自身的门闸挡回去 */
-    m_scan_task = NULL;
-
-    /* 读卡期间用户已离开卡包：reader 先收尾，再恢复常驻模拟（避免 reader_end 打断 PICC） */
-    if(atomic_exchange(&m_emu_resync, false))
-    {
-        app_wallet_emu_sync();
-    }
-
     if(!atomic_load(&m_scan_cancel))
     {
         atomic_store(&m_scan_result, result);
@@ -677,22 +750,23 @@ static void wallet_scan_task(void *arg)
         wallet_free_card(result);
     }
 
+    atomic_store(&m_scan_running, false);
     vTaskDelete(NULL);
 }
 
 static void wallet_start_read(void)
 {
-    if(!app_wallet_nfc_enabled())
-    {
-        return;   // NFC 总开关关闭：不启动读卡
-    }
-    wallet_cancel_scan();
+    if(!app_wallet_nfc_enabled() || atomic_load(&m_scan_running)) return;
     wallet_take_pending();
-    wallet_stop_emu();
+    if(!wallet_stop_emu())
+    {
+        app_wallet_emu_sync();
+        wallet_post_snapshot();
+        return;
+    }
 
     m_mode = WALLET_MODE_COPY;
     m_scan_state = WALLET_SCAN_SCANNING;
-    m_scan_task = NULL;
     atomic_store(&m_scan_cancel, false);
 
     esp_err_t err = hal_nfc_reader_begin();
@@ -704,8 +778,10 @@ static void wallet_start_read(void)
         return;
     }
 
-    if(xTaskCreatePinnedToCore(wallet_scan_task, "wallet_scan", 4096, NULL, 4, &m_scan_task, 1) != pdPASS)
+    atomic_store(&m_scan_running, true);
+    if(xTaskCreatePinnedToCore(wallet_scan_task, "wallet_scan", 4096, NULL, 4, NULL, 1) != pdPASS)
     {
+        atomic_store(&m_scan_running, false);
         (void)hal_nfc_reader_end();
         m_scan_state = WALLET_SCAN_FAIL;
         sys_logw(WALLET_TAG, "scan task create failed");
@@ -733,10 +809,9 @@ static const char *wallet_enter_block_reason(void)
         return "NFC NOT READY";
     }
 
-    (void)wallet_store_load();
+    if(m_emu_id < 0 && !m_store_dirty) (void)wallet_store_load();
     m_mode = WALLET_MODE_EMU;
     m_scan_state = WALLET_SCAN_FAIL;
-    atomic_store(&m_scan_cancel, false);
     wallet_take_pending();
 
     /* 常驻模拟：开关开且有卡就以当前选中的卡模拟（无卡/关闭则停） */
@@ -766,31 +841,91 @@ static void wallet_commit_pending(void)
     if(p == NULL) return;
 
     int idx = -1;
-    if(wallet_store_upsert(p, &idx) == 0 && idx >= 0)
+    if(wallet_stop_emu() && wallet_store_upsert(p, &idx) == 0 && idx >= 0)
     {
         wallet_store_select(idx);
-        (void)wallet_store_save();
-        wallet_restart_emu(idx);   // 同 UID 覆盖时内容已变，必须重启模拟
+        m_store_dirty = true;
+        m_command_status = wallet_flush() ? WST_OK : WST_SAVE;
     }
-    else
-    {
-        m_scan_state = WALLET_SCAN_FAIL;
-    }
+    else m_command_status = WST_SAVE;
     wallet_free_card(p);
     m_mode = WALLET_MODE_EMU;
+    app_wallet_emu_sync();
     wallet_post_snapshot();
+}
+
+static uint8_t wallet_select(int idx)
+{
+    int previous = wallet_store_current();
+    if(idx == previous)
+    {
+        app_wallet_emu_sync();
+        return WST_OK;
+    }
+    if(!wallet_stop_emu())
+    {
+        app_wallet_emu_sync();
+        return WST_SAVE;
+    }
+    wallet_store_select(idx);
+    uint8_t status = WST_OK;
+    if(wallet_store_save() != 0)
+    {
+        wallet_store_select(previous);
+        status = WST_SAVE;
+    }
+    app_wallet_emu_sync();
+    return status;
+}
+
+static uint8_t wallet_set_write_mode(int idx, uint8_t mode)
+{
+    wallet_card_t *c = wallet_store_get(idx);
+    if(!c) return WST_NOTFOUND;
+    if(!wallet_card_supports_write_mode(c) || mode > HAL_NFC_WRITE_PERSISTENT) return WST_PARAM;
+    bool active = c->id == m_emu_id;
+    if(wallet_card_write_mode(c) != mode)
+    {
+        if(active && !wallet_stop_emu())
+        {
+            app_wallet_emu_sync();
+            return WST_SAVE;
+        }
+        if(wallet_store_set_write_mode(idx, mode) != 0)
+        {
+            if(active) app_wallet_emu_sync();
+            return WST_SAVE;
+        }
+    }
+    if(idx == wallet_store_current() && app_wallet_nfc_enabled() && m_mode == WALLET_MODE_EMU)
+    {
+        app_wallet_emu_sync();
+        if(!atomic_load(&m_scan_running) && !app_wallet_emu_active()) return WST_EMU_FAIL;
+    }
+    return WST_OK;
 }
 
 static void wallet_next_prev(int delta)
 {
     int n = wallet_store_count();
     if(n <= 0) return;
-    int cur = wallet_store_current();
-    cur = (cur + delta + n) % n;
-    wallet_store_select(cur);
-    (void)wallet_store_save();
-    wallet_start_emu(cur);
+    m_command_status = wallet_select((wallet_store_current() + delta + n) % n);
     wallet_post_snapshot();
+}
+
+void app_wallet_tick(void)
+{
+    if(m_sleep_prepared) return;
+    if(!atomic_load(&m_scan_running) && atomic_exchange(&m_emu_resync, false))
+        app_wallet_emu_sync();
+    if(!wallet_capture(false) || !m_store_dirty) return;
+    TickType_t now = xTaskGetTickCount();
+    if(m_save_failed && now - m_last_save_attempt < pdMS_TO_TICKS(1000)) return;
+    if(now - m_last_write < pdMS_TO_TICKS(300) && now - m_dirty_since < pdMS_TO_TICKS(2000)) return;
+    bool previous_failure = m_save_failed;
+    (void)wallet_flush();
+    if(previous_failure != m_save_failed && app_manager_get_current() == APP_ID_WALLET)
+        wallet_post_snapshot();
 }
 
 static void wallet_on_event(const app_event_t *e)
@@ -805,6 +940,15 @@ static void wallet_on_event(const app_event_t *e)
         case WALLET_CMD_NEXT: if(m_mode == WALLET_MODE_EMU) wallet_next_prev(1); break;
         case WALLET_CMD_PREV: if(m_mode == WALLET_MODE_EMU) wallet_next_prev(-1); break;
         case WALLET_CMD_SYNC: wallet_post_snapshot(); break;
+        case WALLET_CMD_WRITE_MODE:
+        {
+            int idx = wallet_store_current();
+            wallet_card_t *c = wallet_store_get(idx);
+            if(m_mode == WALLET_MODE_EMU && e->len == 2 && c && c->id == e->payload[1] && wallet_card_supports_write_mode(c))
+                m_command_status = wallet_set_write_mode(idx, (wallet_card_write_mode(c) + 1) % 3);
+            wallet_post_snapshot();
+            break;
+        }
         case WALLET_CMD_ACTION:
             if(m_mode != WALLET_MODE_COPY) break;
             if(m_scan_state == WALLET_SCAN_SCANNING)
@@ -861,7 +1005,7 @@ void app_wallet_leave(void)
     wallet_cancel_scan();
     wallet_take_pending();
     m_mode = WALLET_MODE_EMU;
-    if(m_scan_task != NULL)
+    if(atomic_load(&m_scan_running))
     {
         /* 读卡任务还在跑：先别动射频，等它 reader_end 完成后自行恢复模拟 */
         atomic_store(&m_emu_resync, true);
@@ -870,20 +1014,24 @@ void app_wallet_leave(void)
     app_wallet_emu_sync();   // 离开卡包不停模拟：开关开且有卡就继续模拟当前卡
 }
 
-void app_wallet_sleep_prepare(void)
+bool app_wallet_sleep_prepare(void)
 {
+    if(m_sleep_prepared) return true;
     wallet_cancel_scan();
+    if(atomic_load(&m_scan_running)) return false;
     wallet_take_pending();
     atomic_store(&m_emu_resync, false);
-    m_mode = WALLET_MODE_EMU;
-    if(!wallet_store_loaded()) (void)wallet_store_load();
-    app_wallet_emu_sync();
-    if(!app_wallet_nfc_enabled())
+    if(!wallet_stop_emu())
     {
-        /* 总开关关闭：连芯片一起卸掉，monitor 的 sleep_arm 会失败，
-           入睡后不再被 NFC 场唤醒（也省掉场检测的待机电流）。 */
-        hal_nfc_deinit();
+        app_wallet_emu_sync();
+        return false;
     }
+    m_mode = WALLET_MODE_EMU;
+    m_sleep_prepared = true;
+    /* A late reader can still wake Ark, but cannot dirty the just-saved image. */
+    app_wallet_emu_sync();
+    if(!app_wallet_nfc_enabled()) hal_nfc_deinit();
+    return true;
 }
 
 void app_wallet_deactivate(void)
@@ -998,6 +1146,14 @@ static void wallet_ui_apply_snapshot(void)
             }
         }
         lv_label_set_text(m_status_label, m_snap.status);
+        if(m_snap.can_set_write_mode)
+        {
+            const char *mode = app_text("只读", "READ ONLY");
+            if(m_snap.write_mode == HAL_NFC_WRITE_TEMPORARY) mode = app_text("临时可写", "TEMPORARY WRITE");
+            if(m_snap.write_mode == HAL_NFC_WRITE_PERSISTENT) mode = app_text("持久可写", "PERSISTENT WRITE");
+            lv_label_set_text_fmt(m_hint_label, app_text("%s · 短按确认切换", "%s - ENTER TO CHANGE"), mode);
+        }
+        else lv_label_set_text(m_hint_label, app_text("双击确认键 · 进入读卡", "DOUBLE ENTER - READ"));
         app_shell_set_text(&m_shell,
                            app_text("上下切卡  双击读卡  返回退出  长按休眠",
                                     "UP/DOWN CARD  DOUBLE READ  BACK EXIT  HOLD SLEEP"),
@@ -1132,6 +1288,11 @@ static void wallet_ui_on_key(input_press_type_t key)
     {
         if(key == INPUT_PRESS_UP) (void)app_manager_post_ui_msg(APP_UI_REQ_WALLET_CMD, &(uint8_t){WALLET_CMD_NEXT}, 1);
         else if(key == INPUT_PRESS_DOWN) (void)app_manager_post_ui_msg(APP_UI_REQ_WALLET_CMD, &(uint8_t){WALLET_CMD_PREV}, 1);
+        else if(key == INPUT_PRESS_SHORT && m_snap.can_set_write_mode)
+        {
+            const uint8_t args[] = {WALLET_CMD_WRITE_MODE, m_snap.card_id};
+            (void)app_manager_post_ui_msg(APP_UI_REQ_WALLET_CMD, args, sizeof(args));
+        }
         return;
     }
     if(key == INPUT_PRESS_SHORT)
@@ -1196,7 +1357,7 @@ static void wallet_ui_create(lv_obj_t *root)
     lv_obj_set_flex_flow(hint, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(hint, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_hor(hint, 4, LV_PART_MAIN);
-    wallet_label(hint, app_font_small(), lv_color_black(),
+    m_hint_label = wallet_label(hint, app_font_small(), lv_color_black(),
                  app_text("双击确认键 · 进入读卡", "DOUBLE ENTER - READ"));
     m_count_label = wallet_label(hint, app_font_small(), lv_color_black(), app_text("0 张卡片", "0 CARDS"));
 
@@ -1315,14 +1476,6 @@ const app_entry_t g_app_wallet_entry = {
 
 /**************************** BLE ****************************/
 /* 状态码与设计一致 */
-#define WST_OK          0
-#define WST_BUSY        1
-#define WST_PARAM       2
-#define WST_NOSD        3
-#define WST_NOTFOUND    4
-#define WST_NOMEM       5
-#define WST_SAVE        6
-#define WST_EMU_FAIL    7
 
 static void sess_free(void)
 {
@@ -1608,29 +1761,23 @@ static void ble_card_commit(void)
 
     if(!wallet_store_loaded()) (void)wallet_store_load();
     int idx = -1;
-    int rc = wallet_store_upsert(&card, &idx);
+    int rc = wallet_stop_emu() ? wallet_store_upsert(&card, &idx) : -1;
     if(rc == 0 && idx >= 0)
     {
         wallet_store_select(idx);
-        rc = wallet_store_save();
+        m_store_dirty = true;
+        rc = wallet_flush() ? 0 : -1;
     }
     if(card.mem != m_sess.buf && card.mem != NULL) heap_caps_free(card.mem);
     sess_free();
+
+    app_wallet_emu_sync();
 
     if(rc != 0)
     {
         rsp[0] = wallet_status_from_store(rc);
         resp(BLE_FILM_TRANS_CH_NFC_CARD_COMMIT, rsp, 1);
         return;
-    }
-
-    if(app_wallet_nfc_enabled())
-    {
-        wallet_restart_emu(idx);   // 卡内容已写入，必须重启模拟
-    }
-    else
-    {
-        wallet_stop_emu();         // 开关关闭：卡入库但不模拟
     }
     if(app_manager_get_current() == APP_ID_WALLET) wallet_post_snapshot();
 
@@ -1733,6 +1880,7 @@ static void ble_wallet_ctrl(const uint8_t *d, uint8_t n)
 {
     if(n < 1) { resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, &(uint8_t){WST_PARAM}, 1); return; }
     uint8_t op = d[0];
+    if(!wallet_store_loaded()) (void)wallet_store_load();
 
     if(op == 0x00) /* LIST */
     {
@@ -1778,19 +1926,25 @@ static void ble_wallet_ctrl(const uint8_t *d, uint8_t n)
 
     if(n < 2 && op != 0x04) { resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, &(uint8_t){WST_PARAM}, 1); return; }
     uint8_t id = d[1];
-    int idx = -1;
-    for(int i = 0; i < wallet_store_count(); i++)
-        if(wallet_store_get(i)->id == id) { idx = i; break; }
+    int idx = wallet_index_for_id(id);
 
+    if(op == 0x07) /* SET_WRITE_MODE */
+    {
+        uint8_t mode = n == 3 ? d[2] : 0;
+        uint8_t status = n == 3 ? wallet_set_write_mode(idx, mode) : WST_PARAM;
+        const uint8_t out[] = {status, id, mode};
+        m_command_status = status;
+        if(app_manager_get_current() == APP_ID_WALLET) wallet_post_snapshot();
+        resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, out, status == WST_OK ? sizeof(out) : 1);
+        return;
+    }
     if(op == 0x01) /* SELECT */
     {
         if(idx < 0) { resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, &(uint8_t){WST_NOTFOUND}, 1); return; }
-        wallet_store_select(idx);
-        (void)wallet_store_save();
-        app_wallet_emu_sync();   // 常驻模拟：不在卡包时也立即切到新选中的卡
+        uint8_t status = wallet_select(idx);
         if(app_manager_get_current() == APP_ID_WALLET) wallet_post_snapshot();
-        uint8_t out[2] = {WST_OK, (uint8_t)wallet_store_current()};
-        resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, out, 2);
+        uint8_t out[2] = {status, (uint8_t)wallet_store_current()};
+        resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, out, status == WST_OK ? 2 : 1);
         return;
     }
     if(op == 0x02) /* DELETE */
@@ -1798,6 +1952,12 @@ static void ble_wallet_ctrl(const uint8_t *d, uint8_t n)
         if(idx < 0) { resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, &(uint8_t){WST_NOTFOUND}, 1); return; }
         wallet_card_t *c = wallet_store_get(idx);
         uint8_t del_id = c->id;
+        if(c->id == m_emu_id && !wallet_stop_emu())
+        {
+            app_wallet_emu_sync();
+            resp(BLE_FILM_TRANS_CH_NFC_WALLET_CTRL, &(uint8_t){WST_SAVE}, 1);
+            return;
+        }
         wallet_store_delete(idx);
         char path[64];
         snprintf(path, sizeof(path), WALLET_DIR "/cover_%u.bin", (unsigned)del_id);

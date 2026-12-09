@@ -24,12 +24,14 @@ uint8_t app_wallet_emu_active(void);
 /* 按"开关 + 卡库"把模拟同步到当前卡：开且有卡 → 模拟，否则停止。
  * 切 app / 开关变化 / 卡库变更后调用，保证离开卡包也一直模拟。app_task 上下文。 */
 void app_wallet_emu_sync(void);
+/* 合并写回活动 NTAG 的用户页；在任何前台 app 下都由 app_task 周期调用。 */
+void app_wallet_tick(void);
 
 /* 离开卡包但保持模拟：取消读卡、回到模拟当前卡。app_task 上下文。 */
 void app_wallet_leave(void);
 
 /* 入睡前：以当前卡进入模拟，供 monitor 保持供电并武装 IRQ。app_task 上下文。 */
-void app_wallet_sleep_prepare(void);
+bool app_wallet_sleep_prepare(void);
 
 /* 入睡停 app 前调用：取消扫描、停止模拟。app_task 上下文。 */
 void app_wallet_deactivate(void);

@@ -60,6 +60,12 @@ typedef enum {
     HAL_NFC_DATA_M1_BLOCKS = 2,
 } hal_nfc_data_format_t;
 
+typedef enum {
+    HAL_NFC_WRITE_READ_ONLY = 0,
+    HAL_NFC_WRITE_TEMPORARY = 1,
+    HAL_NFC_WRITE_PERSISTENT = 2,
+} hal_nfc_write_mode_t;
+
 typedef struct {
     hal_nfc_kind_t kind;
     hal_nfc_data_format_t data_format;
@@ -69,6 +75,7 @@ typedef struct {
     uint8_t uid[10];
     const uint8_t *mem;     /* NTAG 页镜像 / M1 块镜像，可为 NULL */
     uint16_t mem_len;
+    hal_nfc_write_mode_t write_mode;
 } hal_nfc_card_t;
 
 /*********************************************************************
@@ -90,6 +97,8 @@ esp_err_t hal_nfc_emu_start(const hal_nfc_card_t *card);
 esp_err_t hal_nfc_emu_stop(void);
 esp_err_t hal_nfc_emu_set_card(const hal_nfc_card_t *card);
 bool hal_nfc_emu_running(void);
+/* 持久 NTAG 有 RF 改动时回填镜像的用户页。freeze 禁止剩余模拟期间的新写入。 */
+esp_err_t hal_nfc_ntag_capture(uint8_t *image, uint16_t image_len, bool freeze, bool *changed);
 
 /**
  * 读卡侧：用候选密钥把 M1（1K/2K/4K）整卡导出成块镜像。

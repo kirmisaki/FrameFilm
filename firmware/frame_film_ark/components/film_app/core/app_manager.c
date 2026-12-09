@@ -486,6 +486,13 @@ static void app_handle_event(const app_event_t *e)
 {
     if(e->type == APP_EVT_UI_MSG && e->cmd == APP_SLEEP_STOP_CMD)
     {
+#if (SYS_NFC_ENABLE == 1)
+        if(!app_wallet_sleep_prepare())
+        {
+            atomic_store(&m_sleep_stop_sent, false);
+            return;  /* Wait for the scanner or an SD writeback retry before teardown. */
+        }
+#endif
         const bool was_sleep_page = m_sleep_page != 0;
         m_sleep_page = 1;
         if(!was_sleep_page && m_app_running)
@@ -494,10 +501,6 @@ static void app_handle_event(const app_event_t *e)
             if(app && app->layer != APP_LAYER_UI && app->on_exit) app->on_exit();
             app_state_save();
         }
-#if (SYS_NFC_ENABLE == 1)
-        /* 休眠前以当前卡进入模拟，供 monitor 保持供电并武装 IRQ。 */
-        app_wallet_sleep_prepare();
-#endif
         /* 闲置自动休眠 / 低电入睡：按当前 app 的声明补画休眠卡。
            手动路径已在 app_sleep_run() 里画过（was_sleep_page 为真），不重复画。
            必须排在 ui_core_stop_for_sleep() 之前：停屏会拆掉 UI 页面，
@@ -513,6 +516,7 @@ static void app_handle_event(const app_event_t *e)
         return;
     }
 #if (SYS_NFC_ENABLE == 1)
+    if(e->type == APP_EVT_TIMER) app_wallet_tick();
     /* 开机页占屏期间也让 NFC 模拟生效：必须在下面的 boot/sleep 门闸之前处理 */
     if(e->type == APP_EVT_UI_MSG && e->cmd == APP_NFC_SYNC_CMD)
     {

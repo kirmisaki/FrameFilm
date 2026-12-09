@@ -1,5 +1,7 @@
 # FrameFilm Ark NFC 卡包设计方案
 
+[Chameleon Ultra 卡槽设计与 Ark 适配路线](ark_ntag_chameleon.md)
+
 > 状态：设计方案（待评审，尚未实现）
 > 适用固件：`firmware/frame_film_ark/`（通行证版，单机型）
 > 参考库：`assets/lib/st25r3916_lib/`（精简 ST25R3916 库，MIT）
@@ -28,7 +30,7 @@
 | 存储 | `/sdcard/app/nfc/wallet.bin`（单文件、带 CRC、临时文件原子替换） |
 | 远程建卡 | BLE `0x63~0x66`：BEGIN（元数据+CRC）→ DATA×N（≤180 B/包）→ COMMIT；写入设备卡包，不写实体卡 |
 | 卡封面 | 每张卡可选 1-bit 封面（FFUI 1bpp，440×200），BLE `0x67~0x69` 上传；封面区不显示 UID |
-| 远程管理 | `0x66 WALLET_CTRL`：列表 / 查询 / 选中 / **重命名** / 删除 / **清除封面**；`0x59` 能力位 bit7 宣告 |
+| 远程管理 | `0x66 WALLET_CTRL`：列表 / 查询 / 选中 / **重命名** / 删除 / **清除封面** / NTAG 写入模式；`0x59` 能力位 bit7 宣告卡包、bit17 宣告逐卡模式 |
 | 新增服务层 | 不新增 `service_nfc`：BLE 命令经现有 `SYS_EVT_BLE_APP_CMD` 上浮到 app_task，由卡包模块落盘与回包 |
 
 ---
@@ -53,7 +55,7 @@
 |---|---|
 | M1 扇区读取 / Crypto-1 扇区模拟 | 库的 FIFO 帧引擎无法发 36-bit 自定义奇偶，透明模式在该模块上无负载调制输出；已确认本期只做 UID 身份 |
 | NFC-B / NFC-F、212/424 kbit/s | 库未实现 |
-| 手机向实体标签写卡 | 模拟按只读交付（`writable=false`）；远程建卡只写设备卡包，不驱动 PCD 写实体 NTAG |
+| 向实体标签写入 | PCD 写实体标签留待后续。本版手机可向 Ark 模拟的 NTAG 用户页写入。 |
 | 远程导出整卡镜像 | 远程只提供元数据列表/查询，不下发完整内存（体积与克隆风险） |
 | 本机重命名 / 删除 UI | 三按键交互成本高；重命名/删除/封面由上位机完成，本机只做复制、模拟、切卡 |
 
@@ -291,7 +293,7 @@ void      hal_nfc_sleep_disarm(void);
 | 失败策略 | `st25r_init` 返回 `ESP_ERR_NOT_FOUND`（芯片无响应）时只打日志，`hal_nfc_ready()=false`；卡包 app 用 `enter_block_reason` 提示「NFC 硬件未就绪」 |
 | 模拟任务 | `task_priority=HAL_NFC_PICC_TASK_PRIO`、`task_core=HAL_NFC_PICC_TASK_CORE`、stack=4096 |
 | M1 模拟 | `st25r_picc_begin()`，`callback=NULL` → 库在收到应用层帧时回到 IDLE，即「只回 UID 的 ID 卡」 |
-| NTAG 模拟 | `st25r_ntag_begin(type, uid, NULL, writable=false)`，再用 `st25r_ntag_write_memory(4..last)` 恢复用户页；页 0~3 由库按 type/uid 重建，CC 也由库按型号写入 |
+| NTAG 模拟 | 启动监听前装载当前卡用户页。页 0–3 由库按型号和 UID 生成，CC 声明与当前模式一致。短按卡包确认键可循环切换只读、临时可写、持久可写。 |
 | M1 完整模拟（预留） | `HAL_NFC_DATA_M1_BLOCKS` 已能存/传 1K/2K/4K 原始块镜像；Crypto-1 移植前，`hal_nfc_emu_start()` 按 `M1_UID` 降级为 ID 卡，不读 `mem` |
 | 切卡 | `emu_stop()` + `emu_start()`（NTAG 换型号/换镜像不能靠 `set_card`）；切卡后读卡器需重新贴卡 |
 | 读卡扫描 | 由卡包模块建任务调用；HAL 只提供阻塞原语。本机只产出 `data_format=0/1`，格式 2 只能由 BLE 导入 |
@@ -358,7 +360,7 @@ Record（60 B 头 + 数据）
 17  name[23]    UTF-8，无 '\0'
 40  data_format u8   0=none / 1=NTAG 页镜像 / 2=M1 原始块镜像
 41  data_ver    u8   格式版本，当前 1
-42  flags       u8   bit0 = has_cover
+42  flags       u8   bit0 = has_cover，bit1–2 = NTAG write mode (0/1/2)
 43  reserved    u8
 44  mem_len     u16  卡数据字节数（见 §6.2.1）
 46  cover_len   u16  （0 = 无封面；有封面时 11016）
@@ -763,7 +765,7 @@ typedef struct {
 
 > 本期 Web 端**只提供 NTAG 建卡**（NTAG213/215/216，NDEF 文本或整片镜像）；M1 远程建卡协议保留，但 Web 不放入口。M1 UID 卡仍可通过本机读卡复制。
 
-- 能力位：`0x59 CAPABILITIES_GET` 的 flags 增加 **bit7 = NFC wallet remote provisioning**，仅在 `SYS_NFC_ENABLE=1` 时置位。
+- 能力位：`0x59 CAPABILITIES_GET` 的 flags 增加 **bit7 = NFC wallet remote provisioning、bit17 = 逐卡 NTAG 写入模式**，仅在 `SYS_NFC_ENABLE=1` 时置位。
 - 旧固件该位为 0，客户端据此隐藏入口或提示升级。
 - 安全提示：BLE 建卡等价于允许连接端指定任意 UID，属于克隆能力。本期沿用现有 BLE 连接权限（无额外认证），客户端必须做一次用户确认；后续如需收紧，可在 BEGIN 增加一次性 token 或要求设备端物理确认。
 
@@ -776,7 +778,7 @@ typedef struct {
 | 0x63 | NFC_CARD_BEGIN | 下行 | 开始建卡会话：元数据 + 内容长度 + CRC |
 | 0x64 | NFC_CARD_DATA | 下行 | 追加内容块：offset + bytes |
 | 0x65 | NFC_CARD_COMMIT | 下行 | 提交落盘，返回卡 id |
-| 0x66 | NFC_WALLET_CTRL | 双向 | op 多路复用：列表 / 查询 / 选中 / 重命名 / 删除 / 清除封面 / 统计 |
+| 0x66 | NFC_WALLET_CTRL | 双向 | op 多路复用：列表 / 查询 / 选中 / 重命名 / 删除 / 清除封面 / 统计 / NTAG 写入模式 |
 | 0x67 | NFC_COVER_BEGIN | 下行 | 开始封面会话：card_id + 格式 + 尺寸 + 长度 + CRC |
 | 0x68 | NFC_COVER_DATA | 下行 | 封面分块：offset + bytes |
 | 0x69 | NFC_COVER_COMMIT | 下行 | 提交封面并更新卡记录 |
@@ -874,6 +876,7 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 | 0x04 | STATS | 无 | `status count current max_cards(1)` |
 | 0x05 | RENAME | `card_id(1) name_len(1) name(n)` | `status card_id name_len name` |
 | 0x06 | CLEAR_COVER | `card_id(1)` | `status card_id` |
+| 0x07 | SET_WRITE_MODE | `card_id(1) mode(1)` | 成功 `0 card_id mode`，失败仅 `status` |
 
 列表条目（变长，固定 UID 区 7 字节，`uid_len` 指示有效长度）：
 
@@ -881,7 +884,7 @@ BEGIN ──► DATA(offset=0) ──► DATA(offset=n) ──► ... ──► 
 id(1) kind(1) uid_len(1) sak(1) atqa(2) uid(7) flags(1) name_len(1) name(name_len)
 ```
 
-`flags` bit0 = `has_cover`，其余保留。
+`flags` bit0 为 `has_cover`。bit1–2 中 `0` 为只读，`1` 为临时可写，`2` 为持久可写，`3` 保留。NTAG213/215/216 默认只读。临时写入保留到切卡、切模式、进入读卡、关闭 NFC 或休眠。持久写入由 app 任务合并保存到卡库，切卡和休眠前完成最后一次写回。
 
 - 条目固定开销 15 B；响应总长不得超过 192 B，设备按剩余空间打包，客户端用 `start` 续读。
 - `SELECT`：写回 `current`；卡包为当前 app 时立即重启模拟并加载封面，否则下次进入生效。

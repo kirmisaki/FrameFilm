@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,7 @@ static int  m_count = 0;
 static int  m_current = 0;
 static int  m_next_id = 1;
 static bool m_loaded = false;
+static bool m_loaded_backup = false;
 
 /**************************** CRC32 ****************************/
 static uint32_t crc32_begin(void)
@@ -80,6 +82,26 @@ static void store_reset(void)
     m_current = 0;
     m_next_id = 1;
     m_loaded = true;
+}
+
+static bool card_id_in_use(uint8_t id)
+{
+    for(int i = 0; i < m_count; i++)
+    {
+        if(m_cards[i].id == id) return true;
+    }
+    return false;
+}
+
+static uint8_t allocate_card_id(void)
+{
+    uint8_t id;
+    do
+    {
+        id = (uint8_t)m_next_id;
+        m_next_id = (m_next_id >= UINT8_MAX) ? 1 : (m_next_id + 1);
+    } while(card_id_in_use(id));
+    return id;
 }
 
 static bool kind_valid(uint8_t kind, uint8_t format)
@@ -249,16 +271,25 @@ int wallet_store_find(uint8_t kind, const uint8_t *uid, uint8_t uid_len)
     return -1;
 }
 
-int wallet_store_load(void)
+bool wallet_card_supports_write_mode(const wallet_card_t *card)
 {
-    store_reset();
-    wallet_ensure_dir();
+    return card != NULL && card->data_format == HAL_NFC_DATA_NTAG_PAGES &&
+           (card->kind == HAL_NFC_KIND_NTAG213 || card->kind == HAL_NFC_KIND_NTAG215 ||
+            card->kind == HAL_NFC_KIND_NTAG216);
+}
 
-    FILE *f = fopen(WALLET_FILE, "rb");
-    if(f == NULL)
-    {
-        return 0;   /* 空卡包 */
-    }
+hal_nfc_write_mode_t wallet_card_write_mode(const wallet_card_t *card)
+{
+    if(!wallet_card_supports_write_mode(card)) return HAL_NFC_WRITE_READ_ONLY;
+    uint8_t mode = (card->flags & WALLET_FLAG_WRITE_MODE) >> WALLET_WRITE_MODE_SHIFT;
+    return mode <= HAL_NFC_WRITE_PERSISTENT ? (hal_nfc_write_mode_t)mode : HAL_NFC_WRITE_READ_ONLY;
+}
+
+/* 0: loaded, 1: missing, -1: invalid data, -2: allocation or I/O failure */
+static int store_load_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if(f == NULL) return errno == ENOENT ? 1 : -2;
 
     uint8_t hdr[WALLET_HDR_BYTES];
     if(fread(hdr, 1, sizeof(hdr), f) != sizeof(hdr) ||
@@ -277,7 +308,7 @@ int wallet_store_load(void)
     }
 
     uint32_t crc = crc32_begin();
-    int ok = 1;
+    int rc = 0;
     for(uint8_t i = 0; i < count; i++)
     {
         uint8_t rbuf[WALLET_REC_BYTES];
@@ -286,7 +317,7 @@ int wallet_store_load(void)
         if(fread(rbuf, 1, sizeof(rbuf), f) != sizeof(rbuf) ||
            rec_unpack(rbuf, &c) != 0)
         {
-            ok = 0;
+            rc = -1;
             break;
         }
         crc = crc32_feed(crc, rbuf, sizeof(rbuf));
@@ -294,10 +325,15 @@ int wallet_store_load(void)
         if(c.mem_len > 0)
         {
             c.mem = (uint8_t *)wallet_alloc(c.mem_len);
-            if(c.mem == NULL || fread(c.mem, 1, c.mem_len, f) != c.mem_len)
+            if(c.mem == NULL)
             {
-                if(c.mem) heap_caps_free(c.mem);
-                ok = 0;
+                rc = -2;
+                break;
+            }
+            if(fread(c.mem, 1, c.mem_len, f) != c.mem_len)
+            {
+                heap_caps_free(c.mem);
+                rc = -1;
                 break;
             }
             crc = crc32_feed(crc, c.mem, c.mem_len);
@@ -305,23 +341,43 @@ int wallet_store_load(void)
         m_cards[m_count++] = c;
     }
 
-    if(ok && crc32_end(crc) != get32(&hdr[8]))
-    {
-        ok = 0;
-    }
-    fclose(f);
+    if(rc == 0 && crc32_end(crc) != get32(&hdr[8])) rc = -1;
+    if(ferror(f)) rc = -2;
+    if(fclose(f) != 0) rc = -2;
 
-    if(!ok)
+    if(rc != 0)
     {
         store_reset();
-        sys_logw(WALLET_TAG, "wallet.bin crc/record invalid");
-        return -1;
+        sys_logw(WALLET_TAG, "Could not load %s: %d", path, rc);
+        return rc;
     }
 
-    m_current = hdr[6] < m_count ? hdr[6] : (m_count ? 0 : 0);
+    m_current = hdr[6] < m_count ? hdr[6] : 0;
     m_next_id = hdr[7] ? hdr[7] : 1;
     sys_logi(WALLET_TAG, "loaded %d cards, current=%d", m_count, m_current);
     return 0;
+}
+
+int wallet_store_load(void)
+{
+    store_reset();
+    m_loaded_backup = false;
+    wallet_ensure_dir();
+
+    int primary = store_load_file(WALLET_FILE);
+    if(primary == 0) return 0;
+    if(primary != -2)
+    {
+        int backup = store_load_file(WALLET_FILE ".bak");
+        if(backup == 0)
+        {
+            m_loaded_backup = true;
+            return 0;
+        }
+        if(primary == 1 && backup == 1) return 0;
+    }
+    m_loaded = false;
+    return -1;
 }
 
 void wallet_store_unload(void)
@@ -378,7 +434,7 @@ int wallet_store_save(void)
             ok = fwrite(m_cards[i].mem, 1, m_cards[i].mem_len, f) == m_cards[i].mem_len;
         }
     }
-    fclose(f);
+    if(fclose(f) != 0) ok = 0;
 
     if(!ok)
     {
@@ -386,14 +442,43 @@ int wallet_store_save(void)
         return -1;
     }
 
-    (void)remove(WALLET_FILE ".bak");
-    (void)rename(WALLET_FILE, WALLET_FILE ".bak");
+    bool moved_primary = false;
+    if(m_loaded_backup)
+    {
+        /* 保留已恢复的备份，直到新主文件提交成功。 */
+        if(remove(WALLET_FILE) != 0 && errno != ENOENT) goto save_failed;
+    }
+    else
+    {
+        if(remove(WALLET_FILE ".bak") != 0 && errno != ENOENT) goto save_failed;
+        if(rename(WALLET_FILE, WALLET_FILE ".bak") == 0) moved_primary = true;
+        else if(errno != ENOENT) goto save_failed;
+    }
     if(rename(WALLET_FILE ".tmp", WALLET_FILE) != 0)
     {
-        sys_loge(WALLET_TAG, "rename tmp failed");
-        return -1;
+        if(moved_primary && rename(WALLET_FILE ".bak", WALLET_FILE) != 0) m_loaded_backup = true;
+        goto save_failed;
     }
+    m_loaded_backup = false;
     return 0;
+
+save_failed:
+    sys_loge(WALLET_TAG, "Could not commit wallet.bin");
+    remove(WALLET_FILE ".tmp");
+    return -1;
+}
+
+int wallet_store_set_write_mode(int idx, uint8_t mode)
+{
+    wallet_card_t *card = wallet_store_get(idx);
+    if(!wallet_card_supports_write_mode(card) || mode > HAL_NFC_WRITE_PERSISTENT) return -1;
+    uint8_t old_flags = card->flags;
+    uint8_t flags = (old_flags & ~WALLET_FLAG_WRITE_MODE) | (mode << WALLET_WRITE_MODE_SHIFT);
+    if(flags == old_flags) return 0;
+    card->flags = flags;
+    if(wallet_store_save() == 0) return 0;
+    card->flags = old_flags;
+    return -2;
 }
 
 int wallet_store_upsert(const wallet_card_t *card, int *out_idx)
@@ -404,67 +489,53 @@ int wallet_store_upsert(const wallet_card_t *card, int *out_idx)
     if(!kind_valid(card->kind, card->data_format)) return -1;
     if(card->data_format != HAL_NFC_DATA_NONE &&
        card->mem_len != kind_mem_len(card->kind)) return -1;
+    if(card->mem_len > 0 && card->mem == NULL) return -1;
 
     int idx = wallet_store_find(card->kind, card->uid, card->uid_len);
+    if(idx < 0 && m_count >= WALLET_MAX_CARDS) return -2;
+
+    uint8_t *mem = NULL;
+    if(card->mem_len > 0)
+    {
+        mem = wallet_alloc(card->mem_len);
+        if(mem == NULL) return -3;
+        memcpy(mem, card->mem, card->mem_len);
+    }
+    wallet_card_t replacement = *card;
+    replacement.mem = mem;
+    if(!replacement.data_ver) replacement.data_ver = WALLET_DATA_VER;
+    replacement.flags &= WALLET_FLAG_COVER;
     if(idx < 0)
     {
-        if(m_count >= WALLET_MAX_CARDS) return -2;
+        uint8_t id = allocate_card_id();
         idx = m_count++;
         memset(&m_cards[idx], 0, sizeof(m_cards[idx]));
-        m_cards[idx].id = (uint8_t)m_next_id;
-        m_next_id = (m_next_id >= 255) ? 1 : (m_next_id + 1);
+        m_cards[idx].id = id;
     }
 
     wallet_card_t *dst = &m_cards[idx];
-    uint8_t keep_flags = dst->flags;
-    uint16_t keep_cover_len = dst->cover_len;
-    uint32_t keep_cover_crc = dst->cover_crc32;
-    uint8_t keep_name_len = dst->name_len;
-    char keep_name[24];
-    memcpy(keep_name, dst->name, sizeof(keep_name));
+    replacement.id = dst->id;
+    replacement.flags |= dst->flags;
+    replacement.cover_len = dst->cover_len;
+    replacement.cover_crc32 = dst->cover_crc32;
 
-    card_mem_free(dst);
-
-    dst->kind = card->kind;
-    dst->data_format = card->data_format;
-    dst->data_ver = card->data_ver ? card->data_ver : WALLET_DATA_VER;
-    dst->uid_len = card->uid_len;
-    dst->sak = card->sak;
-    dst->atqa[0] = card->atqa[0];
-    dst->atqa[1] = card->atqa[1];
-    memcpy(dst->uid, card->uid, sizeof(dst->uid));
-    dst->flags = keep_flags | (card->flags & WALLET_FLAG_COVER);
-    dst->cover_len = keep_cover_len;
-    dst->cover_crc32 = keep_cover_crc;
-    dst->mem_len = card->mem_len;
-
-    if(card->name_len > 0 && card->name[0] != '\0')
+    if(replacement.name_len > 0 && replacement.name[0] != '\0')
     {
-        dst->name_len = card->name_len > 23 ? 23 : card->name_len;
-        memcpy(dst->name, card->name, 23);
-        dst->name[dst->name_len] = '\0';
+        if(replacement.name_len > 23) replacement.name_len = 23;
+        replacement.name[replacement.name_len] = '\0';
     }
-    else if(keep_name_len > 0)
+    else if(dst->name_len > 0)
     {
-        dst->name_len = keep_name_len;
-        memcpy(dst->name, keep_name, sizeof(dst->name));
+        replacement.name_len = dst->name_len;
+        memcpy(replacement.name, dst->name, sizeof(replacement.name));
     }
     else
     {
-        card_default_name(dst);
+        card_default_name(&replacement);
     }
 
-    if(dst->mem_len > 0 && card->mem != NULL)
-    {
-        dst->mem = (uint8_t *)wallet_alloc(dst->mem_len);
-        if(dst->mem == NULL)
-        {
-            dst->mem_len = 0;
-            return -3;
-        }
-        memcpy(dst->mem, card->mem, dst->mem_len);
-    }
-
+    card_mem_free(dst);
+    *dst = replacement;
     if(out_idx) *out_idx = idx;
     return 0;
 }
@@ -497,6 +568,7 @@ int wallet_store_delete(int idx)
     m_count--;
     memset(&m_cards[m_count], 0, sizeof(m_cards[m_count]));
     if(m_count == 0) m_current = 0;
+    else if(idx < m_current) m_current--;
     else if(m_current >= m_count) m_current = m_count - 1;
     return 0;
 }

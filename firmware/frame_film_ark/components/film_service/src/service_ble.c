@@ -1218,6 +1218,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
 #endif
 #endif
 #if (SYS_NFC_ENABLE == 1)
+            capabilities[2] |= 0x02; /* bit17: per-card NTAG write modes */
             capabilities[4] |= 0x80;
 #endif
             service_ble_send_resp(cmd->ch, capabilities, sizeof(capabilities));

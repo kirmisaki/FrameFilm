@@ -297,6 +297,9 @@ typedef struct {
     uint32_t task_stack_size; /**< 0 selects 4096 bytes */
     UBaseType_t task_priority;/**< 0 = no internal task, call st25r_picc_update() yourself */
     BaseType_t task_core;     /**< task affinity, tskNO_AFFINITY by default */
+    const uint8_t *initial_image; /**< optional page image, indexed from page 0 */
+    uint16_t initial_image_len;   /**< initial image must include all user pages */
+    bool capture_writes;          /**< track RF writes for st25r_ntag_capture() */
 } st25r_ntag_config_t;
 
 /**
@@ -307,8 +310,8 @@ typedef struct {
  * Supported commands: GET_VERSION, READ, FAST_READ, WRITE, COMPAT_WRITE,
  * READ_CNT, READ_SIG, HALT.
  *
- * @note The image is always formatted on begin; use st25r_ntag_write_memory()
- *       or st25r_ntag_set_ndef() to load application data afterwards.
+ * @note The image is formatted and initial_image user pages are loaded before
+ *       listening. The library does not retain a pointer to initial_image.
  */
 esp_err_t st25r_ntag_begin(st25r_handle_t h, const st25r_ntag_config_t *cfg);
 
@@ -334,6 +337,11 @@ esp_err_t st25r_ntag_read_memory(st25r_handle_t h, uint8_t page, uint8_t *data, 
 
 /** @brief Write the emulated memory image (no reader involved). */
 esp_err_t st25r_ntag_write_memory(st25r_handle_t h, uint8_t page, const uint8_t *data, uint8_t pages);
+
+/** @brief Copy changed RF user pages (as a complete user area) into a page
+ *         image, clear the dirty flag, and optionally freeze RF writes. */
+esp_err_t st25r_ntag_capture(st25r_handle_t h, uint8_t *image, uint16_t image_len,
+                            bool freeze, bool *changed);
 
 /* ------------------------------------------------------------------------- */
 /* IRQ wake-up                                                               */
