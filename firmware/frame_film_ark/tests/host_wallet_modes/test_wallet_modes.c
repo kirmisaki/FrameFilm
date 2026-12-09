@@ -19,7 +19,7 @@ typedef struct {
 } app_event_t;
 
 enum { ESP_OK, ESP_ERR_INVALID_STATE, ESP_ERR_NOT_FOUND };
-enum { APP_ID_WALLET = 1, APP_EVT_UI_MSG, APP_EVT_SYS, SYS_EVT_NFC_SCAN_DONE };
+enum { APP_ID_WALLET = 1, APP_EVT_UI_MSG };
 #define SERVICE_PARAM_APP_ID_NFC_CFG 8
 #define pdMS_TO_TICKS(ms) (ms)
 #define sys_logi(tag, ...) do { (void)(tag); if (false) printf(__VA_ARGS__); } while (0)
@@ -60,7 +60,22 @@ static bool reader_active;
 static hal_nfc_card_t tag_seen;
 static wallet_card_t physical_tag;
 static wallet_ntag_write_result_t check_result;
-typedef int wallet_scan_status_t;
+static esp_err_t reader_poll_result;
+
+#include "wallet_definitions.inc"
+
+static bool ui_queue_full;
+static wallet_snapshot_t visible_snapshot;
+typedef struct wallet_cover wallet_cover_t;
+
+static wallet_cover_t *wallet_load_cover(int idx) { (void)idx; return NULL; }
+static int ui_core_post(uint32_t cmd, const void *data, uint8_t len)
+{
+    assert(cmd == APP_UI_MSG_WALLET_SNAP && len == sizeof(visible_snapshot));
+    if(ui_queue_full) return -1;
+    memcpy(&visible_snapshot, data, len);
+    return 0;
+}
 
 static TickType_t xTaskGetTickCount(void) { return now; }
 static int app_manager_get_current(void) { return foreground_app; }
@@ -71,20 +86,20 @@ static int service_param_app_load(int id, void *data, uint16_t len, int ver)
 }
 static void app_shell_on_event(const app_event_t *event) { (void)event; }
 static const char *app_text(const char *zh, const char *en) { (void)zh; return en; }
-static void wallet_post_snapshot(void) {}
 static void wallet_free_card(wallet_card_t *card) { free(card); }
-static void wallet_back_to_emu(void) { abort(); }
 static void wallet_commit_pending(void) { abort(); }
-static void wallet_start_read(void) { abort(); }
-static void wallet_on_scan_done(uint8_t status) { (void)status; abort(); }
 static wallet_card_t *wallet_read_ntag(const hal_nfc_card_t *id, wallet_scan_status_t *status, bool full_image)
 {
     assert(!full_image && id->uid_len == 7);
-    *status = 0;
+    *status = WSCAN_OK;
     wallet_card_t *tag = malloc(sizeof(*tag));
     assert(tag);
     *tag = physical_tag;
     return tag;
+}
+static wallet_card_t *wallet_read_card(hal_nfc_card_t *id, wallet_scan_status_t *status)
+{
+    return wallet_read_ntag(id, status, false);
 }
 wallet_ntag_write_result_t wallet_ntag_check_blank(const wallet_card_t *tag, const uint8_t *msg, size_t len)
 {
@@ -121,9 +136,19 @@ esp_err_t hal_nfc_reader_end(void)
     reader_active = false;
     return ESP_OK;
 }
+esp_err_t hal_nfc_reader_halt(void)
+{
+    assert(reader_active);
+    return ESP_OK;
+}
 esp_err_t hal_nfc_reader_poll(hal_nfc_card_t *tag, uint32_t timeout_ms)
 {
     assert(reader_active && timeout_ms > 0);
+    if(reader_poll_result != ESP_OK)
+    {
+        now += timeout_ms;
+        return reader_poll_result;
+    }
     *tag = tag_seen;
     return ESP_OK;
 }
@@ -288,12 +313,19 @@ static void reset(void)
     sd_failed = rf_running = false;
     now = 0;
     m_mode = WALLET_MODE_EMU;
+    m_scan_state = WALLET_SCAN_FAIL;
+    m_snapshot_pending = ui_queue_full = false;
+    memset(&visible_snapshot, 0, sizeof(visible_snapshot));
     m_command_status = WST_OK;
     atomic_store(&m_scan_result, NULL);
-    atomic_store(&m_tag_task_result, -1);
+    atomic_store(&m_scan_running, false);
+    atomic_store(&m_scan_cancel, false);
+    atomic_store(&m_emu_resync, false);
+    atomic_store(&m_reader_task_result, -1);
     worker_fn = NULL;
     write_calls = 0;
     reader_active = false;
+    reader_poll_result = ESP_OK;
     check_result = WALLET_NTAG_WRITE_OK;
     m_emu_id = -1;
     m_cfg_loaded = false;
@@ -731,6 +763,56 @@ static void test_scan_preview_snapshot(void)
     atomic_store(&m_scan_result, NULL);
 }
 
+static void finish_reader_job(void)
+{
+    assert(worker_fn && reader_active);
+    worker_fn(worker_arg);
+    worker_fn = NULL;
+    assert(!reader_active && !atomic_load(&m_scan_running));
+}
+
+static void test_scan_completion_and_cancel(void)
+{
+    reset();
+    physical_tag = cards[1];
+    tag_seen.uid_len = physical_tag.uid_len;
+
+    wallet_start_read();
+    app_wallet_tick();
+    assert(m_scan_state == WALLET_SCAN_SCANNING && reader_active && !rf_running);
+    finish_reader_job();
+    assert(m_scan_state == WALLET_SCAN_SCANNING);
+    ui_queue_full = true;
+    tick_at(500);
+    assert(m_scan_state == WALLET_SCAN_DONE && saves == 0 && !rf_running);
+    assert(m_snapshot_pending && visible_snapshot.scan == WALLET_SCAN_SCANNING);
+    assert(atomic_load(&m_scan_result)->id == physical_tag.id);
+    ui_queue_full = false;
+    tick_at(600);
+    assert(m_scan_state == WALLET_SCAN_DONE && atomic_load(&m_reader_task_result) < 0);
+    assert(!m_snapshot_pending && visible_snapshot.scan == WALLET_SCAN_DONE);
+    wallet_back_to_emu();
+
+    wallet_start_read();
+    finish_reader_job();
+    assert(wallet_on_back());
+    tick_at(700);
+    assert(m_mode == WALLET_MODE_EMU && !atomic_load(&m_scan_result) && rf_running);
+
+    wallet_start_read();
+    assert(wallet_on_back());
+    finish_reader_job();
+    tick_at(800);
+    assert(m_mode == WALLET_MODE_EMU && !atomic_load(&m_scan_result) && rf_running);
+
+    reader_poll_result = ESP_ERR_NOT_FOUND;
+    wallet_start_read();
+    finish_reader_job();
+    app_wallet_tick();
+    assert(m_scan_state == WALLET_SCAN_FAIL && !atomic_load(&m_scan_result));
+    assert(wallet_on_back() && rf_running && saves == 0);
+}
+
 static void prepare_tag_write(void)
 {
     assert(wallet_stop_emu());
@@ -767,8 +849,7 @@ static void test_physical_write_confirmation(void)
     wallet_ui_on_key(INPUT_PRESS_SHORT);
     wallet_on_event(&ui_message);
     assert(worker_fn && m_scan_state == WALLET_SCAN_WRITING && write_calls == 0 && reader_active);
-    worker_fn(worker_arg);
-    worker_fn = NULL;
+    finish_reader_job();
     assert(!reader_active && !rf_running && m_scan_state == WALLET_SCAN_WRITING);
     tick_at(100);
     assert(m_scan_state == WALLET_SCAN_WRITE_OK && write_calls == 1 && rf_running && saves == 0);
@@ -778,8 +859,7 @@ static void test_physical_write_confirmation(void)
     wallet_ui_on_key(INPUT_PRESS_SHORT);
     wallet_on_event(&ui_message);
     assert(worker_fn);
-    worker_fn(worker_arg);
-    worker_fn = NULL;
+    finish_reader_job();
     tick_at(200);
     assert(m_scan_state == WALLET_SCAN_WRITE_FAIL && m_tag_write_result == WALLET_TAG_WRITE_CHANGED);
     assert(write_calls == 1 && !reader_active && rf_running && saves == 0);
@@ -795,6 +875,7 @@ int main(void)
     test_ndef_upload_limits();
     test_ndef_backup_restore();
     test_scan_preview_snapshot();
+    test_scan_completion_and_cancel();
     test_physical_write_confirmation();
     puts("Wallet NTAG mode lifecycle and BLE NDEF integration passed");
     return 0;

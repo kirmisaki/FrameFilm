@@ -55,7 +55,7 @@
 |---|---|
 | M1 扇区读取 / Crypto-1 扇区模拟 | 库的 FIFO 帧引擎无法发 36-bit 自定义奇偶，透明模式在该模块上无负载调制输出；已确认本期只做 UID 身份 |
 | NFC-B / NFC-F、212/424 kbit/s | 库未实现 |
-| 向实体标签写入 | PCD 写实体标签留待后续。本版手机可向 Ark 模拟的 NTAG 用户页写入。 |
+| 向已有内容的实体标签写入 | 卡包可将存档 NDEF 写入空白、可写的实体 NTAG213、215、216，并在回读校验后显示结果。 |
 | 远程导出整卡镜像 | 远程导出范围为 NTAG 的标准 NDEF 消息。身份、配置和封面由卡包单独管理。 |
 | 本机重命名 / 删除 UI | 三按键交互成本高；重命名/删除/封面由上位机完成，本机只做复制、模拟、切卡 |
 
@@ -478,9 +478,7 @@ CRC 用 `esp_rom_crc32_le`；加载时 magic/version/size/crc 任一不符即视
    - page2：`BCC1 = UID3 ^ UID4 ^ UID5 ^ UID6`；
    - page3 的 CC 首字节 `0xE1`；
 4. 成功后 `hal_nfc_reader_halt()` + `hal_nfc_reader_end()`；
-5. 结果放入 PSRAM，通过 `_Atomic(wallet_scan_card_t *)` 交给 app_task（与 `app_pass.c` 的 pending 指针同一模式），并发布 `SYS_EVT_NFC_SCAN_DONE`（payload 1 字节状态）。
-
-> 事件负载只有状态码，镜像不塞进 `sys_event`（上限 192 B）；所有权通过原子指针转移，失败/取消时由扫描任务或 `app_wallet_deactivate()` 释放。
+5. 读卡任务结束射频操作后发布结果指针和完成状态。`app_wallet_tick()` 在任务释放射频后接收结果并更新读卡页。显示队列繁忙时，下次周期回调重试投递最新状态。取消后丢弃待处理的结果。
 
 ### 7.4 结果落地（复制卡按钮）
 
@@ -1052,7 +1050,7 @@ NTAG 卡把 `kind` 改为 1/2/3、`uid_len=7`、`sak=0x00`、`atqa=44 00`，再�
 
 ### 12.3 事件与持久化
 
-- `sys_event.h` 新增 `SYS_EVT_NFC_SCAN_DONE = 0x0501`（0x05xx 段空闲）。
+- 读卡和实体写卡的完成状态由卡包保留，直到 app 任务的周期回调接收。
 - BLE 建卡/封面/管理命令复用 `SYS_EVT_BLE_APP_CMD`（不新增事件 ID），由 `app_manager` 按通道号转给卡包模块。
 - 卡包 app **不声明** `state/state_size`，避免写 NVS `app7` 覆盖开机配置。
 - `service_param.h` 不需要新增槽位；卡库与封面全部在 SD（`wallet.bin` + `cover_<id>.bin`）。
@@ -1134,7 +1132,6 @@ docs/knowledge/nfc_wallet.md（本文）
 
 ```text
 components/film_sys/inc/sys_cfg.h              SYS_NFC_ENABLE 功能开关
-components/film_sys/inc/sys_event.h            SYS_EVT_NFC_SCAN_DONE
 components/film_hal/CMakeLists.txt             条件编译 + REQUIRES
 components/film_hal/Kconfig                    ARK_HAS_NFC / ARK_INPUT_BACK_KEY
 components/film_hal/inc/hal_api.h              汇总头
