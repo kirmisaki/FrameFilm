@@ -30,6 +30,16 @@ ForFilm 可以创建文本卡和 HTTP(S) 网址卡，也可以用标准二进制
 
 Ark 在读卡结果页预览首条 UTF-8 文本或 HTTP(S) 网址。贴一张实体 NTAG 后，可在墨水屏上核对内容，再决定复制进卡包还是按返回键继续扫描。
 
+## 向实体 NTAG 写入 NDEF
+
+Chameleon Ultra 的 NTAG 命令能读取实体标签，也能写指定页，另有一套独立的模拟卡页操作。Ark 的 `st25r_ntag_write_memory()` 修改的是模拟任务的 RAM。实体读卡走 `hal_nfc_reader_transceive()`，目前通过版本查询识别 NTAG21x，再读出页面。将来从 Ark 把文本或网址写到标签时，应该复用这段读卡流程来识别目标，再把普通 NDEF 交给读卡端写入。[Chameleon Ultra 的实体标签写页入口](https://github.com/RfidResearchGroup/ChameleonUltra/blob/6009a5fb8adbb92d3efb548eaac9e501bd179801/software/script/chameleon_cli_unit.py#L4144) · [Ark 读卡应用](../../firmware/frame_film_ark/components/film_app/apps/wallet/app_wallet.c#L612) · [Ark 模拟卡写入](../../firmware/frame_film_ark/components/film_libs/st25r3916_lib/src/st25r3916_ntag.c#L395)
+
+当前驱动从 FIFO 取到末字节的有效位数后，只向上返回总字节数。因此上层无法单凭接口返回值判断收到的是 4 位 ACK，还是普通单字节帧。NXP 规定实体 NTAG 的写入应答为 4 位，ST 的 RFAL 写入实现也同时检查应答位数和状态值。应先在 Ark 的读卡驱动里保留这项信息，并分开报告拒写、超时和通信错误。已有普通读帧的 CRC 校验继续按原路径执行。[Ark 读卡收帧](../../firmware/frame_film_ark/components/film_libs/st25r3916_lib/src/st25r3916_pcd.c#L148) · [NXP NTAG21x §9.3 与 §10.4](https://www.nxp.com/docs/en/data-sheet/NTAG213_215_216.pdf#page=33) · [ST RFAL Type 2 Tag 写入实现](https://github.com/stm32duino/NFC-RFAL/blob/main/src/rfal_t2t.cpp#L133-L156)
+
+墨水屏适合把目标确认放在写入前。用户从卡包选择普通 NDEF，贴上自己的空白可写标签，查看目标型号、标签尾号和预计写入长度，再按确认键。已存在内容、CC 声明只读或容量不足时，设备应在写入前给出对应状态。交换范围为目标标签的 NDEF 数据区，容量按目标 CC 计算，写入后用同一读卡路径回读消息核对。写入与读卡由现有 NFC 任务串行执行，结束后恢复当前卡模拟。[NXP CC 数据区与访问位](https://docs.nxp.com/bundle/NTAG213_215_216/page/topics/capability_container_cc_bytes.html)
+
+先用自有空白标签验证读卡驱动收到的短应答和回读结果，再接入墨水屏确认页。验收需覆盖成功写入、目标标签换掉、只读或容量不足、写到一半离场四种路径。失败或离场后需要重新贴卡并回读，界面仅在内容得到验证后显示成功。
+
 ## 上板验收与后续
 
 在 ForFilm 建一张内容为 `A` 的 NTAG 文本卡，另建一张网址卡供切换。用手机 NFC 应用把文本改为 `B`，按下表核对。三行可以用同一张文本卡按顺序完成。设备端短按确认键可以切模式，ForFilm 刷新卡包后应显示相同设置。
