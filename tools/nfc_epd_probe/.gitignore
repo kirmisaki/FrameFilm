@@ -1,0 +1,8 @@
+# ESP-IDF 构建产物与本地配置
+build/
+sdkconfig
+sdkconfig.old
+
+# 编辑器 / 语言服务器缓存
+.cache/
+.vscode/

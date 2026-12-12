@@ -146,6 +146,37 @@ esp_err_t st25r_reader_end(st25r_handle_t h);
 esp_err_t st25r_reader_poll(st25r_handle_t h, st25r_card_t *card, uint32_t timeout_ms);
 
 /**
+ * @brief Poll with a custom NFC-A wake frame (Huawei e-paper displays).
+ *
+ * Huawei's field-powered displays answer the non-standard 7-bit short frame
+ * 0x7A instead of (or in addition to) REQA/WUPA, and they need much longer
+ * anticollision/select timeouts because they run from harvested energy.
+ *
+ * @param[in]  h          device handle (reader must be started)
+ * @param[in]  wake_byte  short-frame byte; 0 selects the standard WUPA command
+ * @param[in]  wake_bits  significant bits of @p wake_byte (1..7), ignored for WUPA
+ * @param[out] card       identity of the card that answered
+ * @param[in]  timeout_ms overall budget for this call
+ */
+esp_err_t st25r_reader_poll_with_wake(st25r_handle_t h, uint8_t wake_byte, uint8_t wake_bits,
+                                      st25r_card_t *card, uint32_t timeout_ms);
+
+/**
+ * @brief Send only REQA/WUPA and read ATQA (diagnostics, no anticollision).
+ *
+ * Tells "the tag does not answer at all" apart from "it answers but the
+ * anticollision/select fails" - useful when judging whether a field-powered
+ * tag gets enough energy from the reader.
+ *
+ * @param[in]  h       device handle (reader must be started)
+ * @param[in]  wakeup  true = WUPA (also wakes halted tags), false = REQA
+ * @param[out] atqa    ATQA as on air, little endian
+ *
+ * @return ESP_OK when the tag answered, ESP_ERR_TIMEOUT when it stayed silent
+ */
+esp_err_t st25r_reader_request(st25r_handle_t h, bool wakeup, uint16_t *atqa);
+
+/**
  * @brief Send an ISO14443-A frame (CRC appended by the chip) and wait for the answer.
  *
  * Intended for application-level protocols (e.g. reading NDEF pages) that run
@@ -162,6 +193,45 @@ esp_err_t st25r_reader_transceive(st25r_handle_t h, const uint8_t *tx, uint16_t 
 
 /** @brief Send HLTA to put the selected card into the halt state. */
 esp_err_t st25r_reader_halt(st25r_handle_t h);
+
+/**
+ * @brief Force a fixed antenna tuning (diagnostics / different antenna coil).
+ *
+ * Turns the automatic antenna tuning (AAT) off and writes ANT_TUNE_A/B, which
+ * the chip otherwise keeps at the value found during bring-up. Sweeping this
+ * value tells whether a tag is starved by a mis-tuned antenna or simply by
+ * too little output power.
+ *
+ * @param[in] h       device handle (reader must be started)
+ * @param[in] tune_a  ANT_TUNE_A value (0x82 is the validated default)
+ * @param[in] tune_b  ANT_TUNE_B value (usually equal to tune_a)
+ */
+esp_err_t st25r_reader_set_tune(st25r_handle_t h, uint8_t tune_a, uint8_t tune_b);
+
+/**
+ * @brief Set the TX driver output level (diagnostics / over-powered tags).
+ *
+ * @param[in] h     device handle (reader must be started)
+ * @param[in] level 0 = lowest driver resistance (strongest field), 3 = weakest
+ */
+esp_err_t st25r_reader_set_tx_level(st25r_handle_t h, uint8_t level);
+
+/**
+ * @brief Send one custom short frame and wait only for ATQA (diagnostics).
+ *
+ * Exists because the framing of 7-bit frames depends on chip configuration
+ * (ANTCL / no-tx-parity / ntx semantics); this lets a caller sweep the
+ * combinations against a known card.
+ *
+ * @param[in]  h          device handle (reader must be started)
+ * @param[in]  byte       frame byte
+ * @param[in]  bits       valid bit count passed to the chip (1..7)
+ * @param[in]  no_tx_par  ISO14443A register flags to write (diagnostic sweep)
+ * @param[out] atqa       ATQA as on air, little endian
+ * @return ESP_OK when a tag answered, ESP_ERR_TIMEOUT otherwise
+ */
+esp_err_t st25r_reader_probe_short(st25r_handle_t h, uint8_t byte, uint8_t bits, uint8_t iso_flags,
+                                   uint16_t *atqa);
 
 /* ------------------------------------------------------------------------- */
 /* Card emulation (PICC)                                                     */

@@ -18,6 +18,10 @@ static const char *TAG = "st25r3916/pcd";
 #define ST25R_TIMEOUT_SELECT    8
 #define ST25R_TIMEOUT_HALT_MS   2
 
+/* 场取电的无源标签（华为墨水屏）应答明显更慢：poll_with_wake() 会临时放宽这两项 */
+static uint32_t s_anticoll_timeout_ms = ST25R_TIMEOUT_ANTICOLL;
+static uint32_t s_select_timeout_ms = ST25R_TIMEOUT_SELECT;
+
 static inline uint8_t bcc8(const uint8_t *p)
 {
     return (uint8_t)(p[0] ^ p[1] ^ p[2] ^ p[3]);
@@ -25,11 +29,21 @@ static inline uint8_t bcc8(const uint8_t *p)
 
 static bool write_fwt(st25r_handle_t h, uint32_t ms)
 {
+    /* NRT 步进为 64/fc 时最多只能覆盖约 309 ms（65535 × 64 / 13.56 MHz），
+       更长的等待（墨水屏 D1/D4 这类秒级响应）必须切到 4096 步进（约 19.8 s）。 */
+    const bool long_step = ms > 250u;
     uint8_t timer = 0;
     if (!st25r_reg_read8(h, ST25R_REG_TIMER_EMV, &timer)) {
         return false;
     }
-    const uint16_t nrt = st25r_calc_nrt(ms, (timer & ST25R_TIMER_NRT_STEP) != 0);
+    if (long_step != ((timer & ST25R_TIMER_NRT_STEP) != 0)) {
+        const bool ok = long_step ? st25r_reg_modify(h, ST25R_REG_TIMER_EMV, ST25R_TIMER_NRT_STEP, 0)
+                                  : st25r_reg_modify(h, ST25R_REG_TIMER_EMV, 0, ST25R_TIMER_NRT_STEP);
+        if (!ok) {
+            return false;
+        }
+    }
+    const uint16_t nrt = st25r_calc_nrt(ms, long_step);
     return st25r_reg_write16(h, ST25R_REG_NO_RESP_TIMER1, nrt);
 }
 
@@ -243,7 +257,7 @@ bool st25r_pcd_anticollision(st25r_handle_t h, uint8_t lv, uint8_t out[5])
     if (!out || lv < 1 || lv > 3) {
         return false;
     }
-    write_fwt(h, ST25R_TIMEOUT_ANTICOLL);
+    write_fwt(h, s_anticoll_timeout_ms);
     if (!st25r_reg_write8(h, ST25R_REG_ISO14443A, ST25R_ISO_ANTCL) ||
         !st25r_reg_clear(h, ST25R_REG_AUX_DEF, ST25R_AUX_NO_CRC_RX)) {
         return false;
@@ -266,7 +280,7 @@ bool st25r_pcd_anticollision(st25r_handle_t h, uint8_t lv, uint8_t out[5])
         }
 
         bool timed_out = false;
-        const uint32_t irq = st25r_wait_irq_ex(h, ST25R_IRQ_RXE | ST25R_IRQ_COL, ST25R_TIMEOUT_ANTICOLL,
+        const uint32_t irq = st25r_wait_irq_ex(h, ST25R_IRQ_RXE | ST25R_IRQ_COL, s_anticoll_timeout_ms,
                                                &timed_out);
         collision = (irq & ST25R_IRQ_COL) != 0;
         if (timed_out || (!collision && !(irq & ST25R_IRQ_RXE))) {
@@ -332,7 +346,7 @@ bool st25r_pcd_select_level(st25r_handle_t h, uint8_t lv, uint8_t out[5], uint8_
 
     uint8_t rbuf[4] = {0, 0, 0, 0};
     uint16_t rx_len = sizeof(rbuf);
-    const esp_err_t err = st25r_pcd_transceive(h, frame, sizeof(frame), rbuf, &rx_len, ST25R_TIMEOUT_SELECT);
+    const esp_err_t err = st25r_pcd_transceive(h, frame, sizeof(frame), rbuf, &rx_len, s_select_timeout_ms);
     if (err != ESP_OK || rx_len < 1) {
         ESP_LOGD(TAG, "select lv%u failed (%s)", lv, esp_err_to_name(err));
         return false;
@@ -377,6 +391,151 @@ esp_err_t st25r_reader_end(st25r_handle_t h)
     h->need_reinit = true;
     st25r_unlock(h);
     return ESP_OK;
+}
+
+esp_err_t st25r_reader_request(st25r_handle_t h, bool wakeup, uint16_t *atqa)
+{
+    if (!h || !h->ready || !atqa) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!h->reader_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    st25r_lock(h);
+    const bool ok = st25r_pcd_request(h, wakeup, atqa);
+    st25r_unlock(h);
+    return ok ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+/* 场取电标签的唤醒应答可能很慢，参考实现给的是 10~100ms */
+#define ST25R_TIMEOUT_WAKE_MS   20
+
+/* 自定义短帧唤醒（无 CRC）。华为无源墨水屏只认 0x7A 这类非标唤醒帧，
+   标准 WUPA/REQA 未必应答。 */
+static bool pcd_custom_wake(st25r_handle_t h, uint8_t byte, uint8_t bits, uint16_t *atqa)
+{
+    write_fwt(h, ST25R_TIMEOUT_WAKE_MS);
+    /* 姿势已用 NTAG 实测校过：
+       - 位数按“总位数”给：0 个整字节 + 7 位（原来写成 1 字节 + 7 位 = 15 位，帧是错的）；
+       - ISO14443A 写 0x00（不置 ANTCL、不动奇偶）：置 ANTCL 会让应答失真（ATQA 读成 5100），
+         关奇偶反而读不到卡。 */
+    if (!st25r_reg_write8(h, ST25R_REG_ISO14443A, 0x00) ||
+        !st25r_reg_set(h, ST25R_REG_AUX_DEF, ST25R_AUX_NO_CRC_RX) || !st25r_irq_clear(h) ||
+        !st25r_cmd(h, ST25R_CMD_CLEAR_FIFO) || !st25r_fifo_write(h, &byte, 1) ||
+        !st25r_tx_bytes(h, 0, bits) || !st25r_cmd(h, ST25R_CMD_TRANSMIT_WITHOUT_CRC)) {
+        return false;
+    }
+
+    bool timed_out = false;
+    uint32_t irq = st25r_wait_irq_ex(h, ST25R_IRQ_TXE | ST25R_IRQ_RXE | ST25R_IRQ_RXS | ST25R_IRQ_COL,
+                                     ST25R_TIMEOUT_WAKE_MS, &timed_out);
+    if ((irq & ST25R_IRQ_TXE) == 0) {
+        ESP_LOGW(TAG, "wake 0x%02X/%ubit: 帧根本没发出去（irq=%08X）", byte, bits, (unsigned)irq);
+        return false;
+    }
+    if ((irq & ST25R_IRQ_RXE) == 0) {
+        irq |= st25r_wait_irq_ex(h, ST25R_IRQ_RXE | ST25R_IRQ_COL, ST25R_TIMEOUT_WAKE_MS, &timed_out);
+        if ((irq & ST25R_IRQ_RXE) == 0) {
+            return false;
+        }
+    }
+
+    uint8_t rbuf[2] = {0, 0};
+    if (!st25r_fifo_read(h, rbuf, sizeof(rbuf))) {
+        return false;
+    }
+    *atqa = (uint16_t)(((uint16_t)rbuf[1] << 8) | rbuf[0]);
+    return true;
+}
+
+esp_err_t st25r_reader_poll_with_wake(st25r_handle_t h, uint8_t wake_byte, uint8_t wake_bits,
+                                      st25r_card_t *card, uint32_t timeout_ms)
+{
+    if (!h || !h->ready || !card) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!h->reader_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (wake_byte != 0 && (wake_bits < 1 || wake_bits > 7)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (timeout_ms == 0) {
+        timeout_ms = 50;
+    }
+
+    memset(card, 0, sizeof(*card));
+    card->tech = ST25R_TECH_NFC_A;
+
+    /* 场取电的屏应答慢得多，防冲突/选卡按参考实现的 100/120 ms 放宽 */
+    const uint32_t saved_ac = s_anticoll_timeout_ms;
+    const uint32_t saved_sel = s_select_timeout_ms;
+    s_anticoll_timeout_ms = 100;
+    s_select_timeout_ms = 120;
+
+    esp_err_t result = ESP_ERR_NOT_FOUND;
+    const int64_t start = esp_timer_get_time();
+    while ((esp_timer_get_time() - start) < (int64_t)timeout_ms * 1000) {
+        st25r_lock(h);
+
+        uint16_t atqa = 0;
+        const bool woke = (wake_byte == 0) ? st25r_pcd_request(h, true, &atqa)
+                                           : pcd_custom_wake(h, wake_byte, wake_bits, &atqa);
+        if (!woke) {
+            st25r_unlock(h);
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+
+        uint8_t out[5] = {0, 0, 0, 0, 0};
+        uint8_t sak = 0;
+        bool ok = true;
+        bool complete = false;
+        uint8_t lv = 1;
+        for (; lv <= 3; ++lv) {
+            if (!st25r_pcd_select_level(h, lv, out, &sak)) {
+                ok = false;
+                break;
+            }
+            const uint8_t *u = out + ((out[0] == 0x88) ? 1 : 0);
+            memcpy(card->uid + (lv - 1) * 3, u, (size_t)(out[0] == 0x88 ? 3 : 4));
+            if ((sak & 0x04) == 0) {
+                complete = true;
+                break;
+            }
+        }
+        st25r_unlock(h);
+
+        if (ok && complete) {
+            card->atqa = atqa;
+            card->sak = sak;
+            card->uid_len = (uint8_t)(lv * 3 + 1);
+            if (sak == 0x08 || sak == 0x88) {
+                card->type = ST25R_CARD_MIFARE_CLASSIC_1K;
+            } else if (sak == 0x18) {
+                card->type = ST25R_CARD_MIFARE_CLASSIC_2K;
+            } else if (sak == 0x38 || sak == 0x98) {
+                card->type = ST25R_CARD_MIFARE_CLASSIC_4K;
+            } else if (sak == 0x00) {
+                card->type = ST25R_CARD_MIFARE_ULTRALIGHT;
+            } else if (sak == 0x10 || sak == 0x11) {
+                card->type = ST25R_CARD_MIFARE_PLUS;
+            } else if (sak == 0x20 || sak == 0x28) {
+                card->type = ST25R_CARD_MIFARE_DESFIRE;
+            } else if (sak & 0x20) {
+                card->type = ST25R_CARD_ISO14443_4;
+            } else {
+                card->type = ST25R_CARD_UNKNOWN;
+            }
+            result = ESP_OK;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+
+    s_anticoll_timeout_ms = saved_ac;
+    s_select_timeout_ms = saved_sel;
+    return result;
 }
 
 esp_err_t st25r_reader_poll(st25r_handle_t h, st25r_card_t *card, uint32_t timeout_ms)
@@ -497,6 +656,80 @@ esp_err_t st25r_reader_transceive(st25r_handle_t h, const uint8_t *tx, uint16_t 
     memcpy(rx, raw, len);
     *rx_len = len;
     return ESP_OK;
+}
+
+esp_err_t st25r_reader_set_tune(st25r_handle_t h, uint8_t tune_a, uint8_t tune_b)
+{
+    if (!h || !h->ready) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!h->reader_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    st25r_lock(h);
+    /* 关掉 AAT，否则芯片会用自己的测量结果覆盖写入值 */
+    const bool ok = st25r_reg_clear(h, ST25R_REG_IO_CONF2, ST25R_IO2_AAT_EN) &&
+                    st25r_reg_write8(h, ST25R_REG_ANT_TUNE1, tune_a) &&
+                    st25r_reg_write8(h, ST25R_REG_ANT_TUNE2, tune_b);
+    st25r_unlock(h);
+    return ok ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t st25r_reader_probe_short(st25r_handle_t h, uint8_t byte, uint8_t bits, uint8_t iso_flags,
+                                   uint16_t *atqa)
+{
+    if (!h || !h->ready || !atqa || bits < 1 || bits > 7) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!h->reader_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    st25r_lock(h);
+    write_fwt(h, ST25R_TIMEOUT_WAKE_MS);
+    esp_err_t err = ESP_FAIL;
+    if (st25r_reg_write8(h, ST25R_REG_ISO14443A, iso_flags) &&
+        st25r_reg_set(h, ST25R_REG_AUX_DEF, ST25R_AUX_NO_CRC_RX) && st25r_irq_clear(h) &&
+        st25r_cmd(h, ST25R_CMD_CLEAR_FIFO) && st25r_fifo_write(h, &byte, 1) &&
+        st25r_tx_bytes(h, 0, bits) && st25r_cmd(h, ST25R_CMD_TRANSMIT_WITHOUT_CRC)) {
+        bool timed_out = false;
+        uint32_t irq = st25r_wait_irq_ex(h, ST25R_IRQ_TXE | ST25R_IRQ_RXE | ST25R_IRQ_RXS | ST25R_IRQ_COL,
+                                         ST25R_TIMEOUT_WAKE_MS, &timed_out);
+        if (irq & ST25R_IRQ_TXE) {
+            /* TXE 只是“发完了”，应答要单独等；合在一个等待里会提前返回 */
+            irq |= st25r_wait_irq_ex(h, ST25R_IRQ_RXE | ST25R_IRQ_COL, ST25R_TIMEOUT_WAKE_MS,
+                                     &timed_out);
+        }
+        if ((irq & ST25R_IRQ_TXE) && (irq & ST25R_IRQ_RXE)) {
+            uint8_t rbuf[2] = {0, 0};
+            if (st25r_fifo_read(h, rbuf, sizeof(rbuf))) {
+                *atqa = (uint16_t)(((uint16_t)rbuf[1] << 8) | rbuf[0]);
+                err = ESP_OK;
+            }
+        } else {
+            err = ESP_ERR_TIMEOUT;
+        }
+    }
+    st25r_unlock(h);
+    return err;
+}
+
+esp_err_t st25r_reader_set_tx_level(st25r_handle_t h, uint8_t level)
+{
+    if (!h || !h->ready) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!h->reader_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (level > 3) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    /* TX_DRIVER: 高 4 位是 AM 调制深度，低 2 位是驱动内阻档位（0=1Ω 最强） */
+    st25r_lock(h);
+    const bool ok = st25r_reg_write8(h, ST25R_REG_TX_DRIVER, (uint8_t)(0xD0u | level));
+    st25r_unlock(h);
+    return ok ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t st25r_reader_halt(st25r_handle_t h)
