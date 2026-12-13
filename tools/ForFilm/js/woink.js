@@ -579,33 +579,54 @@
     }
 
     /**
-     * @brief 2bpp 打包
+     * @brief 2bpp 打包（A1 屏体：直通排布）
      *
-     * @param codes   每像素四色码（0..3）
-     * @param variant 'a1'（默认）列优先、从右到左、每列自下而上；
-     *                'a0' 同一块屏的反向扫描版本，等价于整幅图 180°：
-     *                从左到右、自上而下（x/y 顺序与字节内像素顺序都反过来）
+     * 每字节 4 像素，列优先：x 从宽-1 到 0，y 从高-1 到 0 每 4 行一字节，MSB 优先。
+     * 与参考实现 qpoll_codec.pack_codes 一致；A0 屏体的差异不在这一步，见 mapPanelType()。
      */
-    function packCodes(codes, variant) {
+    function packCodes(codes) {
         var packed = new Uint8Array((W * H) / 4);
         var offset = 0;
-        var a0 = (variant === 'a0');
 
-        for (var i = 0; i < W; i += 1) {
-            var x = a0 ? i : (W - 1 - i);
-            for (var j = 0; j < H / 4; j += 1) {
-                var y0 = a0 ? (j * 4) : (H - 1 - j * 4);
+        for (var x = W - 1; x >= 0; x -= 1) {
+            for (var y = H - 1; y >= 0; y -= 4) {
                 var value = 0;
 
                 for (var bit = 0; bit < 4; bit += 1) {
-                    var y = a0 ? (y0 + bit) : (y0 - bit);
-
-                    value |= codes[y * W + x] << (6 - 2 * bit);
+                    value |= codes[(y - bit) * W + x] << (6 - 2 * bit);
                 }
                 packed[offset++] = value;
             }
         }
         return packed;
+    }
+
+    /**
+     * @brief A0 / A1 屏体行列转置映射（照参考实现 qpoll_codec.map_panel_type）
+     *
+     * 打包结果按"列"排布：共 W 列，每列 stride = H/4 字节。
+     *   A1：直通无映射
+     *   A0：前半部分的列映射到偶数位（0,2,4…），后半部分反向映射到奇数位（…5,3,1）
+     * 反向还原用同一个 target 公式按列读取（gather）即可，见参考的 unpack_preview_rgb：
+     * 注意不是"再散一次"能还原 —— target 是散列位置，不是置换的自己。
+     *
+     * @param packed  packCodes() 的输出
+     * @param variant 'a1' | 'a0'
+     */
+    function mapPanelType(packed, variant) {
+        if (variant !== 'a0') {
+            return packed;
+        }
+
+        var stride = H / 4;
+        var out = new Uint8Array(packed.length);
+
+        for (var col = 0; col < W; col += 1) {
+            var target = (col < W / 2) ? (2 * col) : (2 * W - 1 - 2 * col);
+
+            out.set(packed.subarray(col * stride, (col + 1) * stride), target * stride);
+        }
+        return out;
     }
 
     /** 预览：把量化结果按调色板画回画布（所见即所得） */
@@ -780,13 +801,13 @@
         var hint = $('woinkVariantHint');
         if (hint) {
             var text = (m_variant === 'a0')
-                ? '当前：A0 —— 发送时整幅图按 180° 排布'
-                : '当前：A1 —— 与参考实现一致（两版排布方向相反）';
+                ? '当前：A0 —— 屏体行列转置（参考 qpoll_codec.map_panel_type）'
+                : '当前：A1 —— 直通排布（两版屏的列映射不同）';
 
             /* 已经量化出点阵时，把「按当前版本打包后的 CRC」显示出来：
                切换 A0/A1 这个值一定会变，可据此确认选项真的生效了 */
             if (m_codes) {
-                var sum = crc32(packCodes(m_codes, m_variant));
+                var sum = crc32(mapPanelType(packCodes(m_codes), m_variant));
                 text += ' · 点阵 CRC ' + ('0000000' + sum.toString(16).toUpperCase()).slice(-8);
             }
             hint.textContent = text;
@@ -1154,7 +1175,7 @@
             updateStatus('正在打包刷屏数据…', 0);
             await sleep(30);
             var variant = currentVariant();
-            var packed = packCodes(m_codes, variant);
+            var packed = mapPanelType(packCodes(m_codes), variant);
             var blob = buildD3Packets(packed);
             var blobCrc = crc32(blob);
             setDeviceText('数据已打包（' + (blob.length / 1024).toFixed(1) + ' KB · ' +
