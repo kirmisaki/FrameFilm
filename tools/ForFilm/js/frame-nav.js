@@ -10,7 +10,8 @@
         'frame-upload': '拾光',
         'frame-camera': '定影',
         'frame-quote': '一言',
-        'frame-batch': '批量上传'
+        'frame-batch': '批量上传',
+        'frame-woink': '喔INK'
     };
 
     function initFrameNav() {

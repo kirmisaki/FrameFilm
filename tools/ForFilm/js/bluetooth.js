@@ -472,6 +472,7 @@ async function onDeviceConnected(deviceName) {
     clearConnectionTimers();
     if(window.Ark512) window.Ark512.resetCapabilities();
     window.NfcWallet?.setCapabilities(null);
+    window.WoInk?.setCapabilities(null);
     remoteWalletCapable = false;
     const initEpoch = connectionEpoch;
     // 根据设备名称检测设备类型（USB 无名称时，随后会由屏幕参数查询纠正）
@@ -652,6 +653,7 @@ function initBluetooth() {
 function onDisconnected(event) {
     if(window.Ark512) window.Ark512.resetCapabilities();
     window.NfcWallet?.setCapabilities(null);
+    window.WoInk?.setCapabilities(null);
     remoteWalletCapable = false;
     clearConnectionTimers();
     stopDownloadPoll();
@@ -2586,6 +2588,7 @@ async function setupBluetoothListener() {
             window.Ark512?.setCapabilities(caps);
             window.NfcWallet?.setCapabilities(caps);
             window.ArkFiles?.setCapabilities(caps);
+            window.WoInk?.setCapabilities(caps);
             remoteWalletCapable = caps.length === 5 && caps[0] === 1 && (caps[4] & 0x80) !== 0;
             syncRemoteAvailability();
         }

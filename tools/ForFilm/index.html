@@ -251,6 +251,15 @@
                     <span class="mcard__sub">一组照片一次传完</span>
                     <span class="mcard__emo">🎞</span>
                 </button>
+                <!-- 喔INK：仅 NFC 版（n16r8）Ark 才显示（由 js/woink.js 按 0x59 能力位开关） -->
+                <button type="button" class="frame-tab mcard mcard--mint" data-frame-tab="frame-woink"
+                        id="frameWoinkTab" style="display: none;">
+                    <span class="mcard__new">新</span>
+                    <span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24"><use href="#i-image"/></svg></span>
+                    <span class="mcard__name">喔INK</span>
+                    <span class="mcard__sub">刷华为无源墨水屏</span>
+                    <span class="mcard__emo">🖋</span>
+                </button>
             </div>
 
             <!-- 二级页 -->
@@ -451,6 +460,100 @@
                             <div id="frame-batch-transfer-progress" class="transfer-progress">0%</div>
                         </div>
                         <div id="frame-batch-result" class="result" style="display: none;"></div>
+                    </div>
+                </div>
+
+                <!-- 喔INK：华为 3.98" 无源四色墨水屏（552x768），版式与 Film 页一致，走独立 BLE 通道 0x70~0x74 -->
+                <div id="frame-woink" class="frame-tab-content">
+                    <div class="card">
+                        <div class="card__title">
+                            <span class="ic-wrap ic-wrap--mint"><svg class="ic" viewBox="0 0 24 24"><use href="#i-photo"/></svg></span>
+                            上传与算法
+                        </div>
+                        <div class="field">
+                            <label for="woinkImageFile">上传图像</label>
+                            <input type="file" id="woinkImageFile" accept="image/*">
+                            <div class="field-hint">支持各种常见图片格式，自动按 552×768 居中适配</div>
+                        </div>
+                        <div class="field">
+                            <label for="woinkDitherType">抖动算法</label>
+                            <select id="woinkDitherType">
+                                <option value="atkinsonEnhanced">Atkinson 增强（四色）</option>
+                                <option value="floydSteinberg">Floyd-Steinberg</option>
+                                <option value="atkinson">Atkinson</option>
+                                <option value="stucki">Stucki</option>
+                                <option value="bayer">Bayer 4×4 有序抖动</option>
+                                <option value="nearest">最近色（不抖动）</option>
+                            </select>
+                            <div class="field-hint">华为 3.98 寸无源四色屏：黑 / 白 / 黄 / 红</div>
+                        </div>
+                        <div class="slider-container">
+                            <label for="woinkDitherStrength">抖动强度</label>
+                            <input type="range" id="woinkDitherStrength" min="0" max="5" step="0.1" value="1.0">
+                            <span id="woinkDitherStrengthValue">1.0</span>
+                        </div>
+                        <div class="slider-container">
+                            <label for="woinkContrast">对比度</label>
+                            <input type="range" id="woinkContrast" min="0.5" max="2" step="0.1" value="1">
+                            <span id="woinkContrastValue">1</span>
+                        </div>
+                        <div class="slider-container">
+                            <label for="woinkSaturation">饱和度</label>
+                            <input type="range" id="woinkSaturation" min="0" max="3" step="0.1" value="1.0">
+                            <span id="woinkSaturationValue">1.0</span>
+                        </div>
+                        <div class="btn-row">
+                            <button id="woinkToggleDither" class="secondary-button active">禁用抖动</button>
+                            <button class="secondary-button" id="woinkRotateBtn">
+                                <svg class="ic" viewBox="0 0 24 24"><use href="#i-rotate"/></svg> 旋转90度
+                            </button>
+                            <button class="secondary-button" id="woinkResetBtn">
+                                <svg class="ic" viewBox="0 0 24 24"><use href="#i-reset"/></svg> 重置
+                            </button>
+                        </div>
+                        <div class="zoom-hint-row">
+                            <span class="field-hint">双指缩放调整图片大小，拖动调整位置</span>
+                            <button type="button" class="icon-button" id="woinkResetZoom" title="重置缩放">
+                                <svg class="ic" viewBox="0 0 24 24"><use href="#i-zoom"/></svg>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card__title">
+                            <span class="ic-wrap ic-wrap--sun"><svg class="ic" viewBox="0 0 24 24"><use href="#i-image"/></svg></span>
+                            预览
+                        </div>
+                        <div class="polaroid-frame">
+                            <div class="polaroid-inner">
+                                <!-- data-fixed-size：机型切换时不按设备分辨率覆盖（这块屏固定 552x768） -->
+                                <canvas id="woink-canvas" width="552" height="768" data-fixed-size></canvas>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card__title">
+                            <span class="ic-wrap ic-wrap--coral"><svg class="ic" viewBox="0 0 24 24"><use href="#i-send"/></svg></span>
+                            输出
+                        </div>
+                        <p class="info" id="woink-device-state">请先在设备上进入「喔Ink」，并把墨水屏贴在设备的 NFC 区域</p>
+                        <div class="btn-row">
+                            <button type="button" class="secondary-button" id="woinkDownloadBtn">
+                                <svg class="ic" viewBox="0 0 24 24"><use href="#i-download"/></svg> 下载预览图
+                            </button>
+                            <button type="button" class="primary-button" id="woink-upload-btn" disabled>
+                                <svg class="ic" viewBox="0 0 24 24"><use href="#i-send"/></svg> 发送到墨水屏
+                            </button>
+                        </div>
+                        <div id="woink-transfer-container" class="transfer-container" style="display: none;">
+                            <div id="woink-transfer-status" class="transfer-status">准备传输...</div>
+                            <div class="progress-bar"><div id="woink-transfer-progress-bar" class="progress-fill"></div></div>
+                            <div id="woink-transfer-progress" class="transfer-progress">0%</div>
+                            <div class="btn-row">
+                                <button id="woink-upload-cancel" type="button" class="secondary-button" hidden>取消发送</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1693,6 +1796,7 @@
 <script src="js/ark-512.js"></script>
 <script src="js/convert.js?v=e4panel-2"></script>
 <script src="js/frame.js?v=fast-upload-1"></script>
+<script src="js/woink.js?v=woink-4"></script>
 <script src="js/frame-nav.js"></script>
 <script src="js/nfc-wallet.js?v=nfc-11"></script>
 <script src="js/batch.js?v=fix-1"></script>
