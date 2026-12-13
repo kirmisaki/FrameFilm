@@ -602,19 +602,21 @@
     }
 
     /**
-     * @brief A0 / A1 屏体行列转置映射（照参考实现 qpoll_codec.map_panel_type）
+     * @brief A0 / A1 屏体的列映射
      *
-     * 打包结果按"列"排布：共 W 列，每列 stride = H/4 字节。
-     *   A1：直通无映射
-     *   A0：前半部分的列映射到偶数位（0,2,4…），后半部分反向映射到奇数位（…5,3,1）
-     * 反向还原用同一个 target 公式按列读取（gather）即可，见参考的 unpack_preview_rgb：
-     * 注意不是"再散一次"能还原 —— target 是散列位置，不是置换的自己。
+     * 打包结果按"列"排布：共 W 列，每列 stride = H/4 字节。两版屏的列顺序不同：
+     *   'a1'  直通（列顺序与打包一致）
+     *   'a0'  左右半交换：整条点阵按半屏旋转（列 c ↔ c + W/2）。
+     *         实测的 A0 屏是"两个 source driver 各管一半、数据从另一半开始"，
+     *         用半屏旋转正好抵消 —— 错的就是"左半画到右边、右半画到左边"。
+     *   'a0x' 列交错（参考工程 qpoll_codec.map_panel_type 的写法：前半→偶数位、
+     *         后半反向→奇数位）。留作对照，若 'a0' 不对再试它。
      *
      * @param packed  packCodes() 的输出
-     * @param variant 'a1' | 'a0'
+     * @param variant 'a1' | 'a0' | 'a0x'
      */
     function mapPanelType(packed, variant) {
-        if (variant !== 'a0') {
+        if (variant === 'a1') {
             return packed;
         }
 
@@ -622,8 +624,13 @@
         var out = new Uint8Array(packed.length);
 
         for (var col = 0; col < W; col += 1) {
-            var target = (col < W / 2) ? (2 * col) : (2 * W - 1 - 2 * col);
+            var target;
 
+            if (variant === 'a0x') {
+                target = (col < W / 2) ? (2 * col) : (2 * W - 1 - 2 * col);
+            } else {
+                target = (col + W / 2) % W;
+            }
             out.set(packed.subarray(col * stride, (col + 1) * stride), target * stride);
         }
         return out;
@@ -792,17 +799,24 @@
     var m_variant = 'a1';
 
     function variantName(v) {
-        return (v === 'a0') ? 'A0' : 'A1';
+        if (v === 'a0') return 'A0';
+        if (v === 'a0x') return 'A0-交错';
+        return 'A1';
     }
 
     function applyVariant(v) {
-        m_variant = (v === 'a0') ? 'a0' : 'a1';
+        m_variant = (v === 'a0' || v === 'a0x') ? v : 'a1';
 
         var hint = $('woinkVariantHint');
         if (hint) {
-            var text = (m_variant === 'a0')
-                ? '当前：A0 —— 屏体行列转置（参考 qpoll_codec.map_panel_type）'
-                : '当前：A1 —— 直通排布（两版屏的列映射不同）';
+            var text;
+            if (m_variant === 'a0') {
+                text = '当前：A0 —— 左右半交换（抵消 A0 屏的半屏列偏移）';
+            } else if (m_variant === 'a0x') {
+                text = '当前：A0 —— 列交错（参考 qpoll_codec.map_panel_type）';
+            } else {
+                text = '当前：A1 —— 直通排布';
+            }
 
             /* 已经量化出点阵时，把「按当前版本打包后的 CRC」显示出来：
                切换 A0/A1 这个值一定会变，可据此确认选项真的生效了 */
@@ -1310,7 +1324,7 @@
         if (variantSelect) {
             try {
                 var saved = localStorage.getItem(VARIANT_KEY);
-                if (saved === 'a0' || saved === 'a1') variantSelect.value = saved;
+                if (saved === 'a0' || saved === 'a1' || saved === 'a0x') variantSelect.value = saved;
             } catch (error) { /* 隐私模式禁用存储时忽略 */ }
             applyVariant(variantSelect.value);
             variantSelect.addEventListener('change', function () {
