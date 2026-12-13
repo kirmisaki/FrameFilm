@@ -2197,6 +2197,11 @@ static void ble_cmd_process(ble_cmd_t *cmd)
         case BLE_FILM_TRANS_CH_NFC_COVER_BEGIN :
         case BLE_FILM_TRANS_CH_NFC_COVER_DATA :
         case BLE_FILM_TRANS_CH_NFC_COVER_COMMIT :
+        case BLE_FILM_TRANS_CH_WOINK_BEGIN :
+        case BLE_FILM_TRANS_CH_WOINK_DATA :
+        case BLE_FILM_TRANS_CH_WOINK_COMMIT :
+        case BLE_FILM_TRANS_CH_WOINK_STATUS :
+        case BLE_FILM_TRANS_CH_WOINK_ABORT :
 #endif
         {
             ble_cmd_publish_app(cmd);

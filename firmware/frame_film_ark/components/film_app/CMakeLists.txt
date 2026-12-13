@@ -47,6 +47,8 @@ if(CONFIG_ARK_HAS_NFC)
                      "apps/tamago/tamago_sprite.c"
                      "apps/tamago/tamago_frames.c")
     list(APPEND private_include "apps/tamago")
+    list(APPEND srcs "apps/woink/app_woink.c")
+    list(APPEND private_include "apps/woink")
     list(APPEND embed_files
          "apps/tamago/frames/frames_idle.bin"
          "apps/tamago/frames/frames_happy.bin"

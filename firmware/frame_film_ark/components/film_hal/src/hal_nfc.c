@@ -128,6 +128,41 @@ esp_err_t hal_nfc_reader_halt(void)
     return st25r_reader_halt(m_nfc);
 }
 
+esp_err_t hal_nfc_reader_poll_wake(hal_nfc_card_t *card, uint8_t wake_byte, uint8_t wake_bits,
+                                   uint32_t timeout_ms)
+{
+    if(m_nfc == NULL || card == NULL) return ESP_ERR_INVALID_STATE;
+
+    st25r_card_t raw;
+    memset(&raw, 0, sizeof(raw));
+    esp_err_t err = st25r_reader_poll_with_wake(m_nfc, wake_byte, wake_bits, &raw, timeout_ms);
+    if(err != ESP_OK)
+    {
+        return err;
+    }
+
+    memset(card, 0, sizeof(*card));
+    card->kind = HAL_NFC_KIND_M1_UID;
+    card->data_format = HAL_NFC_DATA_NONE;
+    card->atqa[0] = (uint8_t)(raw.atqa & 0xFF);
+    card->atqa[1] = (uint8_t)(raw.atqa >> 8);
+    card->sak = raw.sak;
+    card->uid_len = raw.uid_len;
+    memcpy(card->uid, raw.uid, raw.uid_len > sizeof(card->uid) ? sizeof(card->uid) : raw.uid_len);
+    return ESP_OK;
+}
+
+esp_err_t hal_nfc_reader_set_tx_level(uint8_t level)
+{
+    if(m_nfc == NULL) return ESP_ERR_INVALID_STATE;
+    return st25r_reader_set_tx_level(m_nfc, level);
+}
+
+struct st25r_dev *hal_nfc_handle(void)
+{
+    return m_nfc;
+}
+
 /* 读卡侧 M1 整卡导出：候选密钥逐个认证扇区，成功的扇区 trailer 回填实际密钥。 */
 esp_err_t hal_nfc_m1_read(const hal_nfc_card_t *card, uint8_t *blocks, uint16_t block_count,
                           const uint8_t *keys, uint8_t key_count, bool try_key_b,

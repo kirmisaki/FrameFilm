@@ -42,7 +42,9 @@ extern "C" {
 /* 保留槽位：NFC 总开关（卡包模块使用，见 app_wallet.c）。
  * 不放进 ServiceParam_Def_t —— 改结构体布局会触发整体重置，连带清掉 WiFi 配网与时区。 */
 #define SERVICE_PARAM_APP_ID_NFC_CFG                               (8)
-#define SERVICE_PARAM_APP_NUM                                      (9)
+/* app id 9 = 喔Ink（NFC 刷墨水屏，见 app_woink.c）。它不持久化自身状态，
+   这里只为让"上次运行的 app"能记录到它（`service_param_app_current_set`）。 */
+#define SERVICE_PARAM_APP_NUM                                      (10)
 
 /* 单个 app 状态 blob 中 app 数据的最大字节数（不含 6 字节头）。
  * 各 app 的状态结构体大小不得超过该值，app 侧以 _Static_assert 自行校验。 */

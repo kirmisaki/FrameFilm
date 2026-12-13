@@ -56,6 +56,7 @@
 #include "app_settings.h"   /* BLE 系统设置通道（0x62 / 0x6F） */
 #if (SYS_NFC_ENABLE == 1)
 #include "app_wallet.h"
+#include "app_woink.h"
 #endif
 #include "ui_conf.h"    /* UI_CALIB_FRAME：标定帧模式下的开机页行为 */
 
@@ -108,7 +109,7 @@ static app_id_t m_last_guest_app = APP_ID_MAX;  // 最近一次切入的非图�
 static const app_id_t m_menu_entries[APP_MENU_ENTRY_NUM] = {
     APP_ID_IMAGE, APP_ID_PASS,
 #if (SYS_NFC_ENABLE == 1)
-    APP_ID_WALLET,
+    APP_ID_WALLET, APP_ID_WOINK,
 #endif
     APP_ID_TEMPLATE, APP_ID_CLOCK, APP_ID_ANIMATION,
 #if (SYS_NFC_ENABLE == 1)
@@ -495,6 +496,12 @@ static void app_handle_event(const app_event_t *e)
             app_state_save();
         }
 #if (SYS_NFC_ENABLE == 1)
+        /* 喔Ink 的载波必须先停掉（读卡器模式与模拟互斥），再让卡包按当前卡进入模拟。
+           只在确实停在该 app 时才动射频：其它 app 下这个调用不该去碰卡包的模拟。 */
+        if(m_current_app == APP_ID_WOINK)
+        {
+            app_woink_stop();
+        }
         /* 休眠前以当前卡进入模拟，供 monitor 保持供电并武装 IRQ。 */
         app_wallet_sleep_prepare();
 #endif
@@ -570,6 +577,13 @@ static void app_handle_event(const app_event_t *e)
            e->payload[0] <= BLE_FILM_TRANS_CH_NFC_COVER_COMMIT)
         {
             app_wallet_on_ble_cmd(e->payload[0], &e->payload[1], (uint8_t)(e->len - 1));
+            return;
+        }
+        /* 喔Ink：独立通道段 0x70~0x74（收图 → NFC 直发墨水屏） */
+        if(e->payload[0] >= BLE_FILM_TRANS_CH_WOINK_BEGIN &&
+           e->payload[0] <= BLE_FILM_TRANS_CH_WOINK_ABORT)
+        {
+            app_woink_on_ble_cmd(e->payload[0], &e->payload[1], (uint8_t)(e->len - 1));
             return;
         }
 #endif
@@ -834,6 +848,12 @@ static uint8_t app_do_switch_target(app_id_t id, const char *filename)
         /* 离开卡包只收起读卡，模拟继续（NFC 常驻生效） */
         app_wallet_leave();
     }
+    if(m_current_app == APP_ID_WOINK)
+    {
+        /* 喔Ink 整段占用射频（检测/刷屏）：离开必须先把任务与场收掉，
+           否则下面的 wallet_emu_sync 会在它还在收发时切走射频。 */
+        app_woink_leave();
+    }
 #endif
     app_stop_current();
     /* 切出兜底保存（幂等，覆盖 app 内部未显式保存的改动）。
@@ -865,8 +885,12 @@ static uint8_t app_do_switch_target(app_id_t id, const char *filename)
 #if (SYS_NFC_ENABLE == 1)
     /* NFC 常驻模拟：切到任何 app 后都保证"开关开 + 有卡"时继续模拟当前卡。
        放在切入之后：卡包自己的 enter_block_reason 已完成首次启动，这里是幂等的兜底，
-       也让开机（首个 app 就是图片等）时模拟从一开始就生效。 */
-    app_wallet_emu_sync();
+       也让开机（首个 app 就是图片等）时模拟从一开始就生效。
+       喔Ink 例外：它整段独占射频（读卡器模式），此时起模拟会把场切走。 */
+    if(m_current_app != APP_ID_WOINK)
+    {
+        app_wallet_emu_sync();
+    }
 #endif
     return 0;
 }
@@ -901,6 +925,10 @@ static void app_manager_sleep_from_app(void)
     if(m_current_app == APP_ID_WALLET)
     {
         app_wallet_deactivate();
+    }
+    if(m_current_app == APP_ID_WOINK)
+    {
+        app_woink_stop();   // 停止检测/刷屏并关场，避免带着载波入睡
     }
 #endif
     app_stop_current();

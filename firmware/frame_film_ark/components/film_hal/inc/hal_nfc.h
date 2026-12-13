@@ -106,6 +106,29 @@ esp_err_t hal_nfc_sleep_arm(void);
 void hal_nfc_sleep_disarm(void);
 bool hal_nfc_sleep_armed(void);
 
+/* ---- 无源墨水屏专用（hal_nfc_epd.c 使用）----
+ * 华为无源屏只认自定义 7 位短帧 0x7A，且靠取电运行，需要长预充 + 长应答窗口；
+ * 标准 poll 的超时与唤醒帧都不适用，故单独暴露这两个入口。 */
+
+/**
+ * @brief 用自定义短帧唤醒并选卡（不做防冲突以外的任何事）
+ *
+ * @param wake_byte  短帧字节（墨水屏为 0x7A）；0 表示改用标准 WUPA
+ * @param wake_bits  短帧有效位数（1..7）；wake_byte 为 0 时忽略
+ */
+esp_err_t hal_nfc_reader_poll_wake(hal_nfc_card_t *card, uint8_t wake_byte, uint8_t wake_bits,
+                                   uint32_t timeout_ms);
+
+/**
+ * @brief 设置 TX 驱动档位（0 = 最强场）
+ *
+ * 无源屏在过强场下会被钳位，实测 0 档可用，保留给现场排查。
+ */
+esp_err_t hal_nfc_reader_set_tx_level(uint8_t level);
+
+/** @brief 底层句柄（仅供 hal_nfc_epd.c 使用，不对外承诺语义） */
+struct st25r_dev *hal_nfc_handle(void);
+
 #ifdef __cplusplus
 }
 #endif

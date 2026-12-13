@@ -28,14 +28,14 @@ LARGE_TEXT = {
     36: " 通行证已休眠",
 }
 LARGE_TEXT_NFC = {
-    24: "喂食正餐零食猜大小状态已离开得分第▲▼0123456789/",
+    24: "喂食正餐零食猜大小状态已离开得分第▲▼0123456789/喔Ink",
     36: "本局猜中错TAMAGO",
 }
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.S)
 
 # 只在带 NFC 的 n16r8 固件里编译的 app：它们的中文文案不该进 n4r2 的正文子集，
 # 否则 n4r2 的 1900K app 分区会被挤爆（约 10KB）。
-NFC_ONLY_APPS = {"wallet", "tamago"}
+NFC_ONLY_APPS = {"wallet", "tamago", "woink"}
 
 
 def characters(include_nfc: bool = True) -> list[int]:

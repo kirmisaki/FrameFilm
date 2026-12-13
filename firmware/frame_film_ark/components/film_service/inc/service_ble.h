@@ -174,6 +174,28 @@ extern "C"{
 #define BLE_FILM_TRANS_CH_VERIFIED_OTA_CANCEL             (0x6E)
 #define BLE_NFC_CHUNK_MAX                                 (180)
 
+/* 喔Ink（华为 3.98" 无源四色墨水屏，仅 n16r8）：独立通道段，0x70 起。
+   主机侧（ForFilm「喔INK」）已完成四色量化、2bpp 打包、LZO 压缩与 7B D3 分包，
+   设备只做"收整块 blob → 经 NFC 直发屏幕"，因此这里不解析图像语义。
+
+   0x70 BEGIN ：total(u32 BE) + crc32(u32 BE)            → status(1)
+   0x71 DATA  ：offset(u32 BE) + chunk(<=BLE_WOINK_CHUNK_MAX)
+                                                        → status(1) + received(u32 BE)
+   0x72 COMMIT：空                                       → status(1) 0=已受理 1=忙 4=无会话
+   0x73 STATUS：空                                       → state(1) + progress(1) + error(1)
+   0x74 ABORT ：空                                       → status(1)
+   state：0=检测中 1=已检测到 2=接收中 3=刷屏中 4=完成 5=失败
+   注：一张图的刷屏数据通常 40~110KB，偏移必须 32 位（早期 16 位版本在 64KB 处回绕，
+   表现为设备持续回 PARAM）。 */
+#define BLE_FILM_TRANS_CH_WOINK_BEGIN                     (0x70)
+#define BLE_FILM_TRANS_CH_WOINK_DATA                      (0x71)
+#define BLE_FILM_TRANS_CH_WOINK_COMMIT                    (0x72)
+#define BLE_FILM_TRANS_CH_WOINK_STATUS                    (0x73)
+#define BLE_FILM_TRANS_CH_WOINK_ABORT                     (0x74)
+/* 单包数据上限受 app 层事件负载（SYS_EVENT_PAYLOAD_MAX=192）限制：4+176 < 191；
+   整帧 = 4 + 180 = 184 字节，仍小于卡包通道已验证可用的 186 字节帧。 */
+#define BLE_WOINK_CHUNK_MAX                               (176)
+
 /* 蓝牙设备名 = 编译期前缀 "FRAMEFILMARK-" (13B) + 可配置后缀 (1..16B)，完整名上限 29B
    （不含结尾 NUL，缓冲 30B）。后缀持久化在 ServiceBle_Def_t.ble_name（service_param.h）。 */
 #define BLE_DEVICE_NAME_MAX_BYTES                         (29)
