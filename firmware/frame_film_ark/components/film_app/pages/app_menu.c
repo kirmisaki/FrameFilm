@@ -99,7 +99,7 @@ static const menu_item_t MENU_ITEMS[APP_MENU_ENTRY_NUM] = {
     { "通行证", "PAS", "查看个人档案与身份资料",         "个人档案", "确认键重新加载资料", UI_ICON_PASS },
 #if (SYS_NFC_ENABLE == 1)
     { "卡包",   "WLT", "NFC 卡包：模拟 / 读卡 / 封面",   "卡包",     "双击确认键进入读卡", UI_ICON_WALLET },
-    { "喔Ink",  "INK", "用 NFC 给华为无源墨水屏刷图",    "墨水屏",   "贴屏后用网页传图",   UI_ICON_TEMPLATE },
+    { "喔Ink",  "INK", "用 NFC 给华为无源墨水屏刷图",    "墨水屏",   "贴屏后用网页传图",   UI_ICON_WOINK },
 #endif
     { "模板",   "TPL", "显示实时推送的天气与日历内容",   "实时内容", "接收手机推送",       UI_ICON_TEMPLATE },
     { "时钟",   "CLK", "查看设备时间、日期与星期",       "时间显示", "保持设备时间同步",   UI_ICON_CLOCK },
@@ -114,7 +114,7 @@ static const menu_item_t MENU_ITEMS_EN[APP_MENU_ENTRY_NUM] = {
     {"PASS", "PAS", "PERSONAL PROFILE / ID RECORD", "UI", "ENTER TO RELOAD PROFILE", UI_ICON_PASS},
 #if (SYS_NFC_ENABLE == 1)
     {"WALLET", "WLT", "NFC CARD WALLET / EMULATE, READ, COVER", "WALLET", "DOUBLE ENTER TO READ", UI_ICON_WALLET},
-    {"WOINK", "INK", "NFC PASSIVE 4-COLOR E-PAPER FLASHER", "UI", "SEND FROM FORFILM WEB", UI_ICON_TEMPLATE},
+    {"WOINK", "INK", "NFC PASSIVE 4-COLOR E-PAPER FLASHER", "UI", "SEND FROM FORFILM WEB", UI_ICON_WOINK},
 #endif
     {"TEMPLATE", "TPL", "LIVE PUSH CONTENT / WEATHER, CALENDAR", "DIRECT", "MONO SESSION REBUILD", UI_ICON_TEMPLATE},
     {"CLOCK", "CLK", "DEVICE TIME / DATE AND WEEKDAY", "UI", "UI PAGE (LOW COST)", UI_ICON_CLOCK},

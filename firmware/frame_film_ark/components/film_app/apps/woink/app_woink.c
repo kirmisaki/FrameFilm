@@ -36,6 +36,7 @@
 #include "app_language.h"
 #include "app_manager.h"
 #include "app_woink.h"
+#include "woink_nfc_icon.h"   /* 96x96 1bpp NFC 图标（由 tools 从设计稿素材生成） */
 
 #if (SYS_NFC_ENABLE == 1)
 
@@ -84,9 +85,19 @@
 #define WOINK_RSP_NOSESSION         (4)
 #define WOINK_RSP_NOMEM             (5)
 
+/* 版式与 tools/ui-mockup/woink.html 1:1（480x720 逻辑坐标）：
+   标题行 22 + 间距 10 + 面板 564 + 间距 6 + 说明行 24 = 626，正好等于正文高度 */
 #define WOINK_CONTENT_W             (UI_LOGICAL_W - 2 * SHELL_BODY_PAD_X)
-#define WOINK_STAGE_H               (250)
-#define WOINK_BAR_H                 (10)
+#define WOINK_HEAD_H                (22)
+#define WOINK_PANEL_W               (405)
+#define WOINK_PANEL_H               (564)
+#define WOINK_PANEL_R               (64)     /* 实物是大圆角：外框 64 / 内玻璃 56 */
+#define WOINK_CORE_R                (56)
+#define WOINK_PANEL_PAD             (5)      /* 外框与内玻璃之间的"白胶圈" */
+#define WOINK_CAPTION_H             (24)
+#define WOINK_SEG_NUM               (20)     /* 分段进度条格数 */
+#define WOINK_SEG_H                 (8)
+#define WOINK_STAMP_H               (56)
 
 /*********************************************************************
 * TYPEDEFS
@@ -95,7 +106,7 @@ typedef struct {
     uint8_t state;
     uint8_t progress;
     char title[28];
-    char note[44];
+    char note[64];     /* UTF-8 中文 3 字节/字，留足最长的说明行 */
 } woink_snap_t;
 
 /*********************************************************************
@@ -128,13 +139,25 @@ static SemaphoreHandle_t m_buf_lock;
 static woink_snap_t m_last_snap;
 static uint8_t m_snap_valid;
 
-/* UI 控件（仅 ui_task 持有） */
+/* UI 控件（仅 ui_task 持有）：每个状态一页，切态只改显隐与文案 */
 static app_shell_t m_shell;
-static lv_obj_t *m_stage_title;
-static lv_obj_t *m_note_label;
-static lv_obj_t *m_pct_label;
-static lv_obj_t *m_bar_fill;
-static lv_obj_t *m_spec_label;
+static lv_obj_t *m_layer[6];            /* 下标 = WOINK_ST_* */
+static lv_obj_t *m_title[6];            /* 每层主文案（24px；完成/失败是印章条里的字） */
+static lv_obj_t *m_note[6];             /* 每层说明（14px） */
+static lv_obj_t *m_pct[2];              /* 0=接收 1=刷新（36px 大号百分比） */
+static lv_obj_t *m_seg[2][WOINK_SEG_NUM];
+static uint8_t m_seg_pct[2] = {0xFF, 0xFF};
+static lv_obj_t *m_chip_box;            /* 面板下方右侧的状态 chip */
+static lv_obj_t *m_chip_label;
+static uint8_t m_cur_layer = 0xFF;
+/* 上次已落到控件上的快照（去重，避免无谓的整屏刷新） */
+static woink_snap_t m_applied;
+static uint8_t m_applied_valid;
+
+/* NFC 图标：96x96 1bpp → L8（1:1 显示，不缩放），首次建页时展开一次 */
+static uint8_t m_nfc_l8[WOINK_NFC_ICON_W * WOINK_NFC_ICON_H];
+static lv_image_dsc_t m_nfc_dsc;
+static uint8_t m_nfc_ready;
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -195,8 +218,10 @@ static void woink_build_snap(woink_snap_t *s)
     switch(m_state)
     {
     case WOINK_ST_DETECTED:
-        snprintf(s->title, sizeof(s->title), "%s", app_text("已检测到墨水屏", "DISPLAY DETECTED"));
-        snprintf(s->note, sizeof(s->note), "%s", app_text("可用 ForFilm 网页传输照片", "USE FORFILM WEB TO SEND PHOTO"));
+        snprintf(s->title, sizeof(s->title), "%s", app_text("墨水屏在线", "DISPLAY ONLINE"));
+        snprintf(s->note, sizeof(s->note), "%s",
+                 app_text("用 ForFilm 网页传图 · Frame → 喔INK",
+                          "FORFILM WEB / FRAME > WOINK"));
         break;
     case WOINK_ST_RECEIVING:
         snprintf(s->title, sizeof(s->title), "%s", app_text("正在接收图片", "RECEIVING IMAGE"));
@@ -738,118 +763,392 @@ static lv_obj_t *woink_label(lv_obj_t *parent, const lv_font_t *font, lv_color_t
     return l;
 }
 
+/** @brief 无样式容器（1-bit 下一切都靠显式样式） */
+static lv_obj_t *woink_plain(lv_obj_t *parent)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+
+    lv_obj_remove_style_all(o);
+    lv_obj_set_scrollable(o, false);
+    return o;
+}
+
+/** @brief 弹性空白：把后面的元素推到另一端 */
+static void woink_spacer(lv_obj_t *parent)
+{
+    lv_obj_t *sp = woink_plain(parent);
+
+    lv_obj_set_size(sp, 0, 1);
+    lv_obj_set_flex_grow(sp, 1);
+}
+
+/** @brief 小徽标（chip / tag）：1px 描边，solid=true 时反白 */
+static lv_obj_t *woink_tag(lv_obj_t *parent, const char *text, bool solid, const lv_font_t *font)
+{
+    lv_obj_t *box = woink_plain(parent);
+    lv_obj_t *l;
+
+    lv_obj_set_size(box, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_hor(box, 5, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(box, 3, LV_PART_MAIN);
+    lv_obj_set_style_border_width(box, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(box, lv_color_black(), LV_PART_MAIN);
+    if(solid)
+    {
+        lv_obj_set_style_bg_color(box, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(box, LV_OPA_COVER, LV_PART_MAIN);
+    }
+
+    l = woink_label(box, font, solid ? lv_color_white() : lv_color_black(), text);
+    lv_obj_center(l);
+    return box;
+}
+
+/** @brief 说明文字：整行宽 + 居中换行 */
+static lv_obj_t *woink_note_label(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *l = woink_label(parent, app_font_small(), lv_color_black(), text);
+
+    lv_obj_set_width(l, LV_PCT(100));
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    return l;
+}
+
+/** @brief 分段进度条：20 格，实心 = 已完成 */
+static void woink_build_segments(lv_obj_t *parent, uint8_t which)
+{
+    lv_obj_t *row = woink_plain(parent);
+
+    lv_obj_set_size(row, LV_PCT(100), WOINK_SEG_H);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 2, LV_PART_MAIN);
+
+    for(int i = 0; i < WOINK_SEG_NUM; i++)
+    {
+        lv_obj_t *seg = woink_plain(row);
+
+        lv_obj_set_height(seg, WOINK_SEG_H);
+        lv_obj_set_flex_grow(seg, 1);
+        lv_obj_set_style_border_width(seg, 1, LV_PART_MAIN);
+        lv_obj_set_style_border_color(seg, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(seg, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(seg, LV_OPA_TRANSP, LV_PART_MAIN);
+        m_seg[which][i] = seg;
+    }
+}
+
+/** @brief 进度落到分段条（每格 5%，按整数百分比点亮） */
+static void woink_apply_segments(uint8_t which, uint8_t percent)
+{
+    if(percent > 100)
+    {
+        percent = 100;
+    }
+    if(m_seg_pct[which] == percent)
+    {
+        return;   /* 没变就不碰控件，避免多余刷新 */
+    }
+    m_seg_pct[which] = percent;
+
+    for(int i = 0; i < WOINK_SEG_NUM; i++)
+    {
+        const bool on = ((i + 1) * 100 / WOINK_SEG_NUM) <= (int)percent;
+
+        lv_obj_set_style_bg_opa(m_seg[which][i], on ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+    }
+}
+
+/** @brief 状态 chip 的短文案 */
+static const char *woink_state_name(uint8_t st)
+{
+    switch(st)
+    {
+    case WOINK_ST_DETECTED:  return app_text("已检测到", "DETECTED");
+    case WOINK_ST_RECEIVING: return app_text("接收中", "RECEIVING");
+    case WOINK_ST_FLASHING:  return app_text("刷新中", "REFRESHING");
+    case WOINK_ST_DONE:      return app_text("完成", "DONE");
+    case WOINK_ST_ERROR:     return app_text("失败", "FAILED");
+    default:                 return app_text("检测中", "SCANNING");
+    }
+}
+
+/** @brief NFC 图标图像源：1bpp 展开成 L8（规避 I1 调色板语义），首次使用展开一次 */
+static const void *woink_nfc_image(void)
+{
+    if(!m_nfc_ready)
+    {
+        const uint32_t total = WOINK_NFC_ICON_W * WOINK_NFC_ICON_H;
+
+        for(uint32_t i = 0; i < total; i++)
+        {
+            const uint8_t bit = (uint8_t)((k_woink_nfc_1bpp[i >> 3] >> (7u - (i & 7u))) & 1u);
+
+            m_nfc_l8[i] = bit ? 0x00 : 0xFF;
+        }
+        m_nfc_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        m_nfc_dsc.header.cf = LV_COLOR_FORMAT_L8;
+        m_nfc_dsc.header.w = WOINK_NFC_ICON_W;
+        m_nfc_dsc.header.h = WOINK_NFC_ICON_H;
+        m_nfc_dsc.header.stride = WOINK_NFC_ICON_W;
+        m_nfc_dsc.data_size = total;
+        m_nfc_dsc.data = m_nfc_l8;
+        m_nfc_ready = 1;
+    }
+    return &m_nfc_dsc;
+}
+
+/** @brief 建一个状态页：铺满内玻璃、纵向居中 */
+static lv_obj_t *woink_layer(lv_obj_t *core, uint8_t st)
+{
+    lv_obj_t *o = woink_plain(core);
+
+    lv_obj_set_size(o, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_flex_flow(o, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(o, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(o, 14, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(o, 16, LV_PART_MAIN);
+    lv_obj_set_hidden(o, st != WOINK_ST_SCAN);
+    m_layer[st] = o;
+    return o;
+}
+
+/** @brief 印章条：完成=实心反白；失败=描边 + 左侧 10px 实心色标 */
+static void woink_stamp(lv_obj_t *parent, uint8_t st, bool solid)
+{
+    lv_obj_t *box = woink_plain(parent);
+
+    lv_obj_set_size(box, LV_PCT(100), WOINK_STAMP_H);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    if(solid)
+    {
+        lv_obj_set_style_bg_color(box, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(box, LV_OPA_COVER, LV_PART_MAIN);
+    }
+    else
+    {
+        lv_obj_t *mark;
+
+        lv_obj_set_style_border_width(box, 1, LV_PART_MAIN);
+        lv_obj_set_style_border_color(box, lv_color_black(), LV_PART_MAIN);
+
+        mark = woink_plain(box);
+        lv_obj_set_size(mark, 10, LV_PCT(100));
+        lv_obj_set_style_bg_color(mark, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(mark, LV_OPA_COVER, LV_PART_MAIN);
+    }
+
+    m_title[st] = woink_label(box, app_font_title(), solid ? lv_color_white() : lv_color_black(), "");
+}
+
 static void woink_ui_apply(const woink_snap_t *s)
 {
-    if(m_stage_title != NULL)
+    const uint8_t st = (s->state < 6) ? s->state : WOINK_ST_SCAN;
+
+    /* 内容没变就什么都不碰：电子纸一次整屏刷新约 1s */
+    if(m_applied_valid && memcmp(&m_applied, s, sizeof(*s)) == 0)
     {
-        lv_label_set_text(m_stage_title, s->title);
+        return;
     }
-    if(m_note_label != NULL)
+    m_applied = *s;
+    m_applied_valid = 1;
+
+    if(st != m_cur_layer)
     {
-        lv_label_set_text(m_note_label, s->note);
-    }
-    if(m_pct_label != NULL)
-    {
-        if(s->state == WOINK_ST_RECEIVING || s->state == WOINK_ST_FLASHING ||
-           s->state == WOINK_ST_DONE)
+        for(uint8_t i = 0; i < 6; i++)
         {
-            lv_obj_set_hidden(m_pct_label, false);
-            lv_label_set_text_fmt(m_pct_label, "%u%%", (unsigned)s->progress);
+            if(m_layer[i] != NULL)
+            {
+                lv_obj_set_hidden(m_layer[i], i != st);
+            }
         }
-        else
+        m_cur_layer = st;
+        m_seg_pct[0] = 0xFF;
+        m_seg_pct[1] = 0xFF;
+
+        if(m_chip_label != NULL)
         {
-            lv_obj_set_hidden(m_pct_label, true);
+            const bool solid = (st == WOINK_ST_DETECTED || st == WOINK_ST_DONE);
+
+            lv_label_set_text(m_chip_label, woink_state_name(st));
+            lv_obj_set_style_text_color(m_chip_label,
+                                        solid ? lv_color_white() : lv_color_black(), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(m_chip_box, solid ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
         }
     }
-    if(m_bar_fill != NULL)
+
+    if(m_title[st] != NULL && strcmp(lv_label_get_text(m_title[st]), s->title) != 0)
     {
-        const bool show = (s->state == WOINK_ST_RECEIVING || s->state == WOINK_ST_FLASHING ||
-                           s->state == WOINK_ST_DONE);
-        lv_obj_set_hidden(m_bar_fill, !show);
-        if(show)
-        {
-            int w = (int)((uint32_t)WOINK_CONTENT_W * (s->progress > 100 ? 100 : s->progress) / 100u);
-            if(w < 2) w = 2;
-            lv_obj_set_width(m_bar_fill, w);
-        }
+        lv_label_set_text(m_title[st], s->title);
     }
-    if(m_spec_label != NULL)
+    if(m_note[st] != NULL && strcmp(lv_label_get_text(m_note[st]), s->note) != 0)
     {
-        lv_obj_set_hidden(m_spec_label, s->state != WOINK_ST_DETECTED);
+        lv_label_set_text(m_note[st], s->note);
+    }
+
+    if(st == WOINK_ST_RECEIVING)
+    {
+        if(m_pct[0] != NULL)
+        {
+            lv_label_set_text_fmt(m_pct[0], "%u%%", (unsigned)s->progress);
+        }
+        woink_apply_segments(0, s->progress);
+    }
+    else if(st == WOINK_ST_FLASHING)
+    {
+        if(m_pct[1] != NULL)
+        {
+            lv_label_set_text_fmt(m_pct[1], "%u%%", (unsigned)s->progress);
+        }
+        woink_apply_segments(1, s->progress);
     }
 }
 
 static void woink_ui_create(lv_obj_t *root)
 {
     lv_obj_t *body;
-    lv_obj_t *stage;
-    lv_obj_t *bar;
+    lv_obj_t *head;
+    lv_obj_t *panel;
+    lv_obj_t *core;
+    lv_obj_t *cap;
+    lv_obj_t *lay;
 
     sys_logi(WOINK_TAG, "create woink page");
 
-    app_shell_build(root, app_text("把屏幕贴到 NFC 区域  长按休眠",
-                                   "PLACE DISPLAY ON NFC AREA  HOLD SLEEP"),
+    app_shell_build(root, app_text("贴屏  网页传图  长按休眠",
+                                   "PLACE DISPLAY  WEB SEND  HOLD SLEEP"),
                     app_text("喔Ink", "WOINK"), &m_shell);
     app_shell_request_status();
 
-    body = lv_obj_create(root);
-    lv_obj_remove_style_all(body);
-    lv_obj_set_scrollable(body, false);
+    /* 正文：440 宽，626 高（= 20px 左右边距；高度 720-30-28-36） */
+    body = woink_plain(root);
     lv_obj_set_size(body, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_pad_top(body, SHELL_BODY_TOP, LV_PART_MAIN);
     lv_obj_set_style_pad_bottom(body, SHELL_BODY_BOTTOM, LV_PART_MAIN);
     lv_obj_set_style_pad_hor(body, SHELL_BODY_PAD_X, LV_PART_MAIN);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(body, 14, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(body, 5, LV_PART_MAIN);
 
-    /* 状态块：黑底反白，沿用卡包/菜单"实心块承载状态"的语汇 */
-    stage = lv_obj_create(body);
-    lv_obj_remove_style_all(stage);
-    lv_obj_set_scrollable(stage, false);
-    lv_obj_set_size(stage, WOINK_CONTENT_W, WOINK_STAGE_H);
-    lv_obj_set_style_bg_color(stage, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(stage, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_flex_flow(stage, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(stage, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(stage, 12, LV_PART_MAIN);
+    /* ---- 标题行：喔Ink [EPD] ............ HUAWEI 3.98" · 4C ---- */
+    head = woink_plain(body);
+    lv_obj_set_size(head, WOINK_CONTENT_W, WOINK_HEAD_H);
+    lv_obj_set_style_margin_bottom(head, 4, LV_PART_MAIN);
+    lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(head, 8, LV_PART_MAIN);
 
-    woink_label(stage, &lv_font_unscii_16, lv_color_white(), "NFC");
-    m_stage_title = woink_label(stage, app_font_body(), lv_color_white(),
-                                app_text("正在检测墨水屏", "SCANNING FOR DISPLAY"));
-    m_pct_label = woink_label(stage, app_font_body(), lv_color_white(), "0%");
-    lv_obj_set_hidden(m_pct_label, true);
+    woink_label(head, app_font_body(), lv_color_black(), app_text("喔Ink", "WOINK"));
+    woink_tag(head, "EPD", false, &lv_font_unscii_8);
+    woink_spacer(head);
+    woink_label(head, app_font_small(), lv_color_black(), "HUAWEI 3.98\" · 4C");
 
-    /* 进度条（只有传输/刷新时显示） */
-    bar = lv_obj_create(body);
-    lv_obj_remove_style_all(bar);
-    lv_obj_set_scrollable(bar, false);
-    lv_obj_set_size(bar, WOINK_CONTENT_W, WOINK_BAR_H);
-    lv_obj_set_style_border_width(bar, 1, LV_PART_MAIN);
-    lv_obj_set_style_border_color(bar, lv_color_black(), LV_PART_MAIN);
-    m_bar_fill = lv_obj_create(bar);
-    lv_obj_remove_style_all(m_bar_fill);
-    lv_obj_set_scrollable(m_bar_fill, false);
-    lv_obj_set_size(m_bar_fill, 2, WOINK_BAR_H - 2);
-    lv_obj_set_pos(m_bar_fill, 0, 0);
-    lv_obj_set_style_bg_color(m_bar_fill, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(m_bar_fill, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_hidden(m_bar_fill, true);
+    /* ---- 面板：按实物比例的竖屏 + 大圆角（3px 外框 + 5px 白胶圈 + 1px 内框） ---- */
+    panel = woink_plain(body);
+    lv_obj_set_size(panel, WOINK_PANEL_W, WOINK_PANEL_H);
+    lv_obj_set_style_bg_color(panel, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(panel, 3, LV_PART_MAIN);
+    lv_obj_set_style_border_color(panel, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_radius(panel, WOINK_PANEL_R, LV_PART_MAIN);
+    lv_obj_set_style_clip_corner(panel, true, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(panel, WOINK_PANEL_PAD, LV_PART_MAIN);
 
-    m_note_label = woink_label(body, app_font_small(), lv_color_black(),
-                               app_text("把屏幕贴在设备 NFC 区域", "PLACE THE DISPLAY ON THE NFC AREA"));
-    lv_obj_set_width(m_note_label, WOINK_CONTENT_W);
-    lv_label_set_long_mode(m_note_label, LV_LABEL_LONG_WRAP);
+    core = woink_plain(panel);
+    lv_obj_set_size(core, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_opa(core, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(core, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(core, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_radius(core, WOINK_CORE_R, LV_PART_MAIN);
+    lv_obj_set_style_clip_corner(core, true, LV_PART_MAIN);
 
-    m_spec_label = woink_label(body, app_font_small(), lv_color_black(),
-                               app_text("华为 3.98 英寸  四色  552x768",
-                                        "HUAWEI 3.98 INCH  4 COLORS  552x768"));
-    lv_obj_set_width(m_spec_label, WOINK_CONTENT_W);
-    lv_obj_set_hidden(m_spec_label, false);
+    /* ① 检测中：NFC 图标（96×96，1:1）+ 主文案 + 说明 + 英文小字 */
+    lay = woink_layer(core, WOINK_ST_SCAN);
+    {
+        lv_obj_t *img = lv_image_create(lay);
+
+        lv_image_set_src(img, woink_nfc_image());
+    }
+    m_title[WOINK_ST_SCAN] = woink_label(lay, app_font_title(), lv_color_black(), "");
+    m_note[WOINK_ST_SCAN] = woink_note_label(lay, "");
+    woink_label(lay, &lv_font_unscii_8, lv_color_black(), "SCANNING / FIELD ON 10S");
+
+    /* ② 已检测到：反白标签 + 主文案 + 说明 + 规格 chips */
+    lay = woink_layer(core, WOINK_ST_DETECTED);
+    woink_tag(lay, app_text("已检测到", "DETECTED"), true, app_font_small());
+    m_title[WOINK_ST_DETECTED] = woink_label(lay, app_font_title(), lv_color_black(), "");
+    m_note[WOINK_ST_DETECTED] = woink_note_label(lay, "");
+    {
+        lv_obj_t *row = woink_plain(lay);
+
+        lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(row, 6, LV_PART_MAIN);
+        woink_tag(row, "552 × 768", false, app_font_small());
+        woink_tag(row, app_text("四色", "4 COLORS"), false, app_font_small());
+        woink_tag(row, app_text("无源", "PASSIVE"), false, app_font_small());
+    }
+
+    /* ③ 接收中 / ④ 刷新中：大号百分比 + 20 段进度条 + 主文案 + 说明 */
+    for(uint8_t i = 0; i < 2; i++)
+    {
+        const uint8_t st = (i == 0) ? WOINK_ST_RECEIVING : WOINK_ST_FLASHING;
+
+        lay = woink_layer(core, st);
+        m_pct[i] = woink_label(lay, app_font_hero(), lv_color_black(), "0%");
+        woink_build_segments(lay, i);
+        m_title[st] = woink_label(lay, app_font_title(), lv_color_black(), "");
+        m_note[st] = woink_note_label(lay, "");
+    }
+
+    /* ⑤ 完成：实心黑印章条 + 规格 chips + 说明 */
+    lay = woink_layer(core, WOINK_ST_DONE);
+    woink_stamp(lay, WOINK_ST_DONE, true);
+    {
+        lv_obj_t *row = woink_plain(lay);
+
+        lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(row, 6, LV_PART_MAIN);
+        woink_tag(row, "552 × 768", false, app_font_small());
+        woink_tag(row, app_text("黑 / 白 / 黄 / 红", "BLK / WHT / YEL / RED"), false, app_font_small());
+    }
+    m_note[WOINK_ST_DONE] = woink_note_label(lay, "");
+    woink_label(lay, &lv_font_unscii_8, lv_color_black(), "REFRESH DONE");
+
+    /* ⑥ 失败：描边印章条 + 左侧色标 + 说明 */
+    lay = woink_layer(core, WOINK_ST_ERROR);
+    woink_stamp(lay, WOINK_ST_ERROR, false);
+    m_note[WOINK_ST_ERROR] = woink_note_label(lay, "");
+    woink_label(lay, &lv_font_unscii_8, lv_color_black(), "ERR / NO RESPONSE");
+
+    /* ---- 说明行：左=屏幕规格，右=状态 chip ---- */
+    cap = woink_plain(body);
+    lv_obj_set_size(cap, WOINK_CONTENT_W, WOINK_CAPTION_H);
+    lv_obj_set_flex_flow(cap, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(cap, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    woink_label(cap, app_font_small(), lv_color_black(),
+                app_text("华为 3.98\" · 无源四色 · 552×768",
+                         "HUAWEI 3.98\" / 4-COLOR / 552x768"));
+    woink_spacer(cap);
+
+    m_chip_box = woink_plain(cap);
+    lv_obj_set_size(m_chip_box, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_hor(m_chip_box, 5, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(m_chip_box, 3, LV_PART_MAIN);
+    lv_obj_set_style_border_width(m_chip_box, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(m_chip_box, lv_color_black(), LV_PART_MAIN);
+    m_chip_label = woink_label(m_chip_box, app_font_small(), lv_color_black(),
+                               woink_state_name(WOINK_ST_SCAN));
+    lv_obj_center(m_chip_label);
 
     app_shell_start_tick(&m_shell, NULL);
 
     /* 页面重建后立刻要一帧当前状态（快照可能是在页面存在之前生成的） */
+    m_applied_valid = 0;
     (void)app_manager_post_ui_msg(APP_UI_REQ_WOINK_SYNC, NULL, 0);
 }
 
@@ -858,11 +1157,18 @@ static void woink_ui_destroy(void)
     sys_logi(WOINK_TAG, "destroy woink page");
 
     app_shell_release(&m_shell);
-    m_stage_title = NULL;
-    m_note_label = NULL;
-    m_pct_label = NULL;
-    m_bar_fill = NULL;
-    m_spec_label = NULL;
+    memset(m_layer, 0, sizeof(m_layer));
+    memset(m_title, 0, sizeof(m_title));
+    memset(m_note, 0, sizeof(m_note));
+    memset(m_pct, 0, sizeof(m_pct));
+    memset(m_seg, 0, sizeof(m_seg));
+    m_seg_pct[0] = 0xFF;
+    m_seg_pct[1] = 0xFF;
+    m_chip_box = NULL;
+    m_chip_label = NULL;
+    m_cur_layer = 0xFF;
+    m_applied_valid = 0;
+    /* m_nfc_l8 / m_nfc_dsc 是静态缓冲：展开一次即可复用，不再释放 */
 }
 
 static void woink_ui_on_msg(uint32_t cmd, const void *data, uint8_t len)

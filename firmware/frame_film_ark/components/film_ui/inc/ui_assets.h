@@ -44,6 +44,7 @@ typedef enum {
     UI_ICON_ANIMATION,
     UI_ICON_SETTINGS,
     UI_ICON_TAMAGO,        // 电子宠物（n16r8，菜单独立图标）
+    UI_ICON_WOINK,         // 喔Ink（n16r8，拍立得图标：NFC 刷无源墨水屏）
     UI_ICON_NUM,
 } ui_icon_id_t;
 
