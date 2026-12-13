@@ -152,6 +152,21 @@ TLV = `[TAG(1B)][LEN(1B)][VALUE(LEN B)]...`；查询通道 = 设置通道 + 1；
 - 系统设置「截图」开关默认关闭；关闭时返回键不认双击，开启后才识别双击
 - 仅 UI 层页面可截图；图片/模板/动图为直绘层，不生成截图
 
+## 喔Ink 墨水屏 (0x70-0x74) v1.25
+
+> **适用固件**：仅 `frame_film_ark` 的 n16r8（`CONFIG_ARK_HAS_NFC`，0x59 bit7）。主机侧完成四色量化 / 2bpp 打包 / LZO / D3 分包，设备只做 NFC 转发。
+
+| CH | 名称 | 方向 | 数据 | 说明 |
+|----|------|------|------|------|
+| 0x70 | WOINK_BEGIN | ↓ + ↑ | total(u32 BE)+crc32(u32 BE) | 回 1B status（0/1 忙/2 参数/5 内存） |
+| 0x71 | WOINK_DATA | ↓ + ↑ | offset(u32 BE)+chunk(≤176) | 回 status+received(u32 BE)，按 received 推进 |
+| 0x72 | WOINK_COMMIT | ↓ + ↑ | 空 | 回 1B status；受理后异步刷屏 |
+| 0x73 | WOINK_STATUS | ↓ + ↑ | 空 | 回 state+progress+error |
+| 0x74 | WOINK_ABORT | ↓ + ↑ | 空 | 取消会话并中止刷屏 |
+
+- state：0 检测中 / 1 已检测到屏幕 / 2 接收中 / 3 刷屏中 / 4 完成 / 5 失败
+- 详见 `docs/blecmd/blecmd_protocol.md` §4.24
+
 ## 播放模式枚举
 > **[已废弃]** 下列 CTRL_MODE (0x20) 枚举已下线，播放模式语义下移到图片 app 参数通道（`0x45` 的 `play_mode` / `auto_interval`）。
 
