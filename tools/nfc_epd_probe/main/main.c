@@ -256,10 +256,45 @@ static uint16_t sw_of(const uint8_t *resp, int len)
     return (len >= 2) ? (uint16_t)((resp[len - 2] << 8) | resp[len - 1]) : 0;
 }
 
-/* D8 读扩展信息 →（若 6985 未解锁）PIN → 再 D8；然后 D3 / D4 / DE */
-static bool epd_run_upload(void)
+/* 两张图的两个映射变体：a 带列交错，b 直通 */
+typedef struct {
+    const char *label;
+    const uint8_t *blob;
+    const uint32_t *off;
+    const uint16_t *len;
+    int count;
+    bool done;
+} probe_variant_t;
+
+static probe_variant_t s_variants[] = {
+    {"A(图标+正确排布)", k_epd_blob_a, k_epd_off_a, k_epd_len_a, EPD_PKT_COUNT_A, false},
+    {"B(图标+直通)",     k_epd_blob_b, k_epd_off_b, k_epd_len_b, EPD_PKT_COUNT_B, false},
+    {"C(图标+240列)",    k_epd_blob_c, k_epd_off_c, k_epd_len_c, EPD_PKT_COUNT_C, false},
+};
+
+/* 读一次 D1 信息并打印：用于对比"D3 前 / D3 后 / 刷新后"的屏内状态 */
+static void dump_d1_status(const char *when)
+{
+    static const uint8_t d1[5] = {0x00, 0xD1, 0x00, 0x00, 0x00};
+    uint8_t buf[ST25R_MAX_FRAME];
+    const int n = isodep_xfer(d1, sizeof(d1), buf, sizeof(buf), 2000);
+    if (n < 2) {
+        ESP_LOGW(TAG, "   D1[%s]：无应答", when);
+        return;
+    }
+    log_hex(when, buf, n);
+    if (n >= 2) {
+        ESP_LOGI(TAG, "   D1[%s] SW=%04X len=%d", when,
+                 (uint16_t)((buf[n - 2] << 8) | buf[n - 1]), n);
+    }
+}
+
+/* D8 读扩展信息 →（若 6985 未解锁）PIN → 再 D8；然后 D1(状态) → D3 → D1(状态) → D4 → D1(状态) */
+static bool epd_run_upload(probe_variant_t *v)
 {
     uint8_t resp[64];
+
+    dump_d1_status("D3前");
 
     static const uint8_t d8[10] = {0xF0, 0xD8, 0x00, 0x00, 0x05,
                                     0x00, 0x00, 0x00, 0x00, 0x0E};
@@ -287,9 +322,9 @@ static bool epd_run_upload(void)
     }
 
     const int64_t t0 = esp_timer_get_time();
-    for (int i = 0; i < EPD_TEST_PKT_COUNT; ++i) {
-        const uint8_t *pkt = k_epd_test_blob + k_epd_test_off[i];
-        const uint16_t len = k_epd_test_len[i];
+    for (int i = 0; i < v->count; ++i) {
+        const uint8_t *pkt = v->blob + v->off[i];
+        const uint16_t len = v->len[i];
         bool ok = false;
         int retries = 0;
         for (; retries < 3 && !ok; ++retries) {
@@ -300,18 +335,32 @@ static bool epd_run_upload(void)
             }
         }
         if (!ok) {
-            ESP_LOGE(TAG, "   D3 %d/%d 失败（SW=%04X）", i + 1, EPD_TEST_PKT_COUNT, sw_of(resp, n));
+            ESP_LOGE(TAG, "   D3 %d/%d 失败（SW=%04X）", i + 1, v->count, sw_of(resp, n));
             return false;
         }
-        if ((i + 1) % 10 == 0 || i + 1 == EPD_TEST_PKT_COUNT) {
-            ESP_LOGI(TAG, "   D3 %d/%d（重试 %d 次）", i + 1, EPD_TEST_PKT_COUNT, retries - 1);
+        if ((i + 1) % 10 == 0 || i + 1 == v->count) {
+            ESP_LOGI(TAG, "   D3 %d/%d（重试 %d 次）", i + 1, v->count, retries - 1);
         }
     }
     ESP_LOGI(TAG, "   D3 上传完成，耗时 %d ms", (int)((esp_timer_get_time() - t0) / 1000));
+    dump_d1_status("D3后");
+
+    /* 同一会话内重发一遍 D3：排除"部分写入"导致屏认为帧不完整 */
+    ESP_LOGW(TAG, "   重发一遍 D3（同会话，共 %d 包）", v->count);
+    for (int i = 0; i < v->count; ++i) {
+        const uint8_t *pkt = v->blob + v->off[i];
+        n = isodep_send(pkt, v->len[i], resp, sizeof(resp), 5000);
+        if (sw_of(resp, n) != 0x9000) {
+            ESP_LOGW(TAG, "   重发中断于第 %d 包（SW=%04X）", i + 1, sw_of(resp, n));
+            break;
+        }
+    }
+    dump_d1_status("重发后");
 
     ESP_LOGW(TAG, "   D3 完成，纯载波补给 2s（升压电容蓄能）后再发 D4");
     vTaskDelay(pdMS_TO_TICKS(2000));
 
+    /* 楼梯图 + 只对调第 0/1 列：判断"1px 粒度置换"本身会不会让屏不刷 */
     static const uint8_t d4[5] = {0xF0, 0xD4, 0x94, 0x80, 0x00};
     sw = 0;
     for (int attempt = 1; attempt <= 3; ++attempt) {
@@ -327,32 +376,36 @@ static bool epd_run_upload(void)
         return false;
     }
 
-    ESP_LOGW(TAG, "   刷新中：保持纯载波 22s，期间不发任何数据");
-    vTaskDelay(pdMS_TO_TICKS(22000));
-
+    /* D4 之后屏进入电泳，要一直保持载波并轮询 DE 到 busy=否 为止。
+       关键教训：之前只轮询 6 次就收工，随后切场 —— 等于把正在跑的刷新掐断，
+       画面自然出不来。这里每 2s 查一次，最多等 180s，期间绝不切场。 */
     const int64_t t_refresh = esp_timer_get_time();
-    for (int i = 0; i < 120; ++i) {
+    bool idle_confirmed = false;
+    for (int i = 0; i < 90; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(2000));
         static const uint8_t de[5] = {0xF0, 0xDE, 0x00, 0x00, 0x01};
         n = isodep_send(de, sizeof(de), resp, sizeof(resp), 5000);
         const uint16_t de_sw = sw_of(resp, n);
-        if (i == 0 || (i + 1) % 10 == 0 || (de_sw == 0x9000 && n >= 3 && resp[0] == 0x00)) {
-            ESP_LOGI(TAG, "   DE %d：len=%d SW=%04X busy=%s（刷新已过 %d s）", i + 1, n, de_sw,
-                     (n >= 3) ? (resp[0] ? "是" : "否") : "?",
-                     (int)((esp_timer_get_time() - t_refresh) / 1000000));
-        }
+        ESP_LOGI(TAG, "   DE %d：len=%d SW=%04X busy=%s（刷新已过 %d s）", i + 1, n, de_sw,
+                 (n >= 3) ? (resp[0] ? "是" : "否") : "?",
+                 (int)((esp_timer_get_time() - t_refresh) / 1000000));
         if (de_sw == 0x9000 && n >= 3 && resp[0] == 0x00) {
             ESP_LOGI(TAG, "   刷新完成（DE 空闲）");
-            return true;
+            idle_confirmed = true;
+            break;
         }
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (n < 2) {
+            /* 偶发丢包不算结束：大图刷新初期屏常短暂不应答，继续等到上限 */
+            ESP_LOGW(TAG, "     （本次无应答，继续等）");
+        }
     }
-    ESP_LOGW(TAG, "   DE 轮询超时（屏可能仍在刷新）");
-    return false;
+    if (!idle_confirmed) {
+        ESP_LOGW(TAG, "   等到上限仍未空闲（这一帧屏端没跑完）");
+    }
+    return idle_confirmed;
 }
 
-static bool s_upload_done = false;
-
-static void probe_round(void)
+static void probe_round(probe_variant_t *v)
 {
     /* 场上电循环：无源屏需要一次完整的断电→上电才会重新启动 */
     if (s_field_on) {
@@ -416,12 +469,11 @@ static void probe_round(void)
     ESP_LOGI(TAG, "③ D1 耗时 %d ms，SW=%04X（%s）", (int)((esp_timer_get_time() - t0) / 1000), sw,
              sw == 0x9000 ? "屏在线，本机可行" : "非预期状态字");
 
-    if (sw == 0x9000 && !s_upload_done) {
-        ESP_LOGW(TAG, "④ 开始刷测试图：PIN → D3 × %d → D4 → DE", EPD_TEST_PKT_COUNT);
-        s_upload_done = epd_run_upload();
-        ESP_LOGW(TAG, "④ 测试图刷入结果：%s", s_upload_done ? "成功" : "失败");
-    } else if (s_upload_done) {
-        ESP_LOGI(TAG, "④ 测试图已刷过，本轮只做链路检查");
+    if (sw == 0x9000 && v) {
+        /* 每轮都重发同一份数据：要看「同一变体重复发能否成功」，所以不再按 done 跳过 */
+        ESP_LOGW(TAG, "④ 开始刷测试图 [%s]：PIN → D3 × %d → D4 → DE", v->label, v->count);
+        v->done = epd_run_upload(v);
+        ESP_LOGW(TAG, "④ 测试图 [%s] 刷入结果：%s", v->label, v->done ? "D4 已受理" : "失败");
     }
 }
 
@@ -450,8 +502,13 @@ void app_main(void)
     }
 
     for (int round = 1;; ++round) {
-        ESP_LOGW(TAG, "======== 第 %d 轮（场上电 → 预充 → 唤醒）========", round);
-        probe_round();
+        /* 同一套"正确排布"，三种不同内容：看屏挂掉是跟内容有关还是跟排布有关。
+           判定用 DE：能走到 "busy=否 / 刷新完成" 就是屏接受了这一帧。 */
+        /* 次序：图标+正确排布 → 图标+直通（对照）。 */
+        static const int k_seq[] = {0, 1};
+        probe_variant_t *v = &s_variants[k_seq[(round - 1) % 2]];
+        ESP_LOGW(TAG, "======== 第 %d 轮 [%s]（场上电 → 预充 → 唤醒）========", round, v->label);
+        probe_round(v);
         vTaskDelay(pdMS_TO_TICKS(CYCLE_PAUSE_MS));
     }
 }
