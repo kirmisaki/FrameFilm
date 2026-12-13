@@ -765,12 +765,39 @@
         return ['OK', 'BUSY', 'PARAM', 'ERR 3', 'NO SESSION', 'NO MEM'][code] || ('ERR ' + code);
     }
 
-    /* 屏幕版本：两版屏的像素排布方向相反，默认 A1（当前验证可用的那版） */
+    /* 屏幕版本：两版屏的像素排布方向相反，默认 A1（当前验证可用的那版）。
+       值存在模块变量里，发送时只读它 —— 不依赖下拉框此刻是否还在页面上。 */
     var VARIANT_KEY = 'woink.panelVariant';
+    var m_variant = 'a1';
+
+    function variantName(v) {
+        return (v === 'a0') ? 'A0' : 'A1';
+    }
+
+    function applyVariant(v) {
+        m_variant = (v === 'a0') ? 'a0' : 'a1';
+
+        var hint = $('woinkVariantHint');
+        if (hint) {
+            var text = (m_variant === 'a0')
+                ? '当前：A0 —— 发送时整幅图按 180° 排布'
+                : '当前：A1 —— 与参考实现一致（两版排布方向相反）';
+
+            /* 已经量化出点阵时，把「按当前版本打包后的 CRC」显示出来：
+               切换 A0/A1 这个值一定会变，可据此确认选项真的生效了 */
+            if (m_codes) {
+                var sum = crc32(packCodes(m_codes, m_variant));
+                text += ' · 点阵 CRC ' + ('0000000' + sum.toString(16).toUpperCase()).slice(-8);
+            }
+            hint.textContent = text;
+        }
+        try {
+            localStorage.setItem(VARIANT_KEY, m_variant);
+        } catch (error) { /* 隐私模式禁用存储时忽略 */ }
+    }
 
     function currentVariant() {
-        var sel = $('woinkPanelVariant');
-        return (sel && sel.value === 'a0') ? 'a0' : 'a1';
+        return m_variant;
     }
 
     function sleep(ms) {
@@ -1156,7 +1183,8 @@
                    偏移是 32 位：整图刷屏数据常在 40~110KB，16 位会在 64KB 处回绕。 */
                 var cursor = 0;
                 var guard = 0;
-                setDeviceText('正在传输图片…', false);
+                setDeviceText('正在传输图片… · ' + variantName(variant) + ' · CRC ' +
+                              ('0000000' + blobCrc.toString(16).toUpperCase()).slice(-8), false);
                 while (cursor < blob.length) {
                     var end = Math.min(cursor + BLE_CHUNK, blob.length);
                     var payload = new Uint8Array(4 + (end - cursor));
@@ -1263,10 +1291,11 @@
                 var saved = localStorage.getItem(VARIANT_KEY);
                 if (saved === 'a0' || saved === 'a1') variantSelect.value = saved;
             } catch (error) { /* 隐私模式禁用存储时忽略 */ }
+            applyVariant(variantSelect.value);
             variantSelect.addEventListener('change', function () {
-                try { localStorage.setItem(VARIANT_KEY, this.value); } catch (error) { /* 同上 */ }
+                applyVariant(this.value);
                 if (!m_busy) {
-                    setDeviceText('屏幕版本：' + (this.value === 'a0' ? 'A0' : 'A1') +
+                    setDeviceText('屏幕版本已切换为 ' + variantName(this.value) +
                                   '（刷出来上下颠倒就换另一版）', false);
                 }
             });
