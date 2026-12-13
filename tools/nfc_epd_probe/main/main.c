@@ -330,10 +330,17 @@ static bool epd_run_upload(void)
     ESP_LOGW(TAG, "   刷新中：保持纯载波 22s，期间不发任何数据");
     vTaskDelay(pdMS_TO_TICKS(22000));
 
+    const int64_t t_refresh = esp_timer_get_time();
     for (int i = 0; i < 120; ++i) {
         static const uint8_t de[5] = {0xF0, 0xDE, 0x00, 0x00, 0x01};
         n = isodep_send(de, sizeof(de), resp, sizeof(resp), 5000);
-        if (sw_of(resp, n) == 0x9000 && n >= 3 && resp[0] == 0x00) {
+        const uint16_t de_sw = sw_of(resp, n);
+        if (i == 0 || (i + 1) % 10 == 0 || (de_sw == 0x9000 && n >= 3 && resp[0] == 0x00)) {
+            ESP_LOGI(TAG, "   DE %d：len=%d SW=%04X busy=%s（刷新已过 %d s）", i + 1, n, de_sw,
+                     (n >= 3) ? (resp[0] ? "是" : "否") : "?",
+                     (int)((esp_timer_get_time() - t_refresh) / 1000000));
+        }
+        if (de_sw == 0x9000 && n >= 3 && resp[0] == 0x00) {
             ESP_LOGI(TAG, "   刷新完成（DE 空闲）");
             return true;
         }
