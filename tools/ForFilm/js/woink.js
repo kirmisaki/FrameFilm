@@ -602,15 +602,39 @@
     }
 
     /**
+     * @brief 把打包结果的每一列做上下翻转（等价于先把图片上下翻转再打包）
+     *
+     * 打包格式：每列 stride=H/4 字节，字节按 y 从 H-1 递减、每字节装 y..y-3 四个像素（MSB 先）。
+     * 所以"上下翻转"= 列内字节顺序取反 + 每个字节内 2bit 像素对位置取反。
+     */
+    function flipPackedY(packed) {
+        var stride = H / 4;
+        var out = new Uint8Array(packed.length);
+
+        for (var col = 0; col < W; col += 1) {
+            var base = col * stride;
+
+            for (var i = 0; i < stride; i += 1) {
+                var b = packed[base + i];
+
+                out[base + stride - 1 - i] =
+                    ((b & 3) << 6) | ((b & 12) << 2) | ((b & 48) >> 2) | ((b & 192) >> 6);
+            }
+        }
+        return out;
+    }
+
+    /**
      * @brief A0 / A1 屏体的列映射
      *
      * 打包结果按"列"排布：共 W 列，每列 stride = H/4 字节。
      *   'a1'  直通（列顺序与打包一致，A1 屏）
-     *   'a0'  两步：
-     *         ① 列交错 —— 前半列 → 偶数位（0,2,4…），后半列反向 → 奇数位（…5,3,1）
-     *            （参考工程 qpoll_codec.map_panel_type 的写法）
-     *         ② 左右半交换 —— 再把整条点阵按半屏旋转
-     *         实测：只做 ① 时画面左右两半是反的（镜像观感），叠上 ② 才正。
+     *   'a0'  上下翻转 + 中心向外交错：
+     *         图第 p 列应落在第 t(p) 块，p < W/2 时 t = (W-1) - 2p，否则 t = 2(p - W/2)。
+     *         （旧写法"前半→偶数位、后半反向→奇数位 + 左右半交换"是错的，已废弃）
+     *
+     * 该映射由 tools/nfc_epd_probe 实机标定：用这套排布 + 保持载波等 DE 空闲约 32s，
+     * 屏可正确显示（实测拍立得图标居中、比例正确）。
      *
      * @param packed  packCodes() 的输出
      * @param variant 'a1' | 'a0'
@@ -621,20 +645,14 @@
         }
 
         var stride = H / 4;
-        var mid = (W / 2) * stride;
-        var inter = new Uint8Array(packed.length);
+        var flipped = flipPackedY(packed);
         var out = new Uint8Array(packed.length);
 
-        /* ① 列交错 */
-        for (var col = 0; col < W; col += 1) {
-            var target = (col < W / 2) ? (2 * col) : (2 * W - 1 - 2 * col);
+        for (var p = 0; p < W; p += 1) {
+            var target = (p >= W / 2) ? (2 * (p - W / 2)) : ((W - 1) - 2 * p);
 
-            inter.set(packed.subarray(col * stride, (col + 1) * stride), target * stride);
+            out.set(flipped.subarray((W - 1 - p) * stride, (W - p) * stride), target * stride);
         }
-
-        /* ② 左右半交换 */
-        out.set(inter.subarray(mid), 0);
-        out.set(inter.subarray(0, mid), mid);
         return out;
     }
 
@@ -810,7 +828,7 @@
         var hint = $('woinkVariantHint');
         if (hint) {
             var text = (m_variant === 'a0')
-                ? '当前：A0 —— 列交错 + 左右半交换'
+                ? '当前：A0 —— 上下翻转 + 中心向外交错（实机标定）'
                 : '当前：A1 —— 直通排布';
 
             /* 已经量化出点阵时，把「按当前版本打包后的 CRC」显示出来：
@@ -1255,10 +1273,17 @@
             });
             showMessage('墨水屏已刷新', 'success');
         } catch (error) {
-            updateStatus('失败：' + error.message, 0);
-            setDeviceText('刷屏失败：' + error.message, true);
-            showMessage('刷屏失败: ' + error.message, 'error');
-            /* 让设备尽快放弃本次会话，射频好回到检测状态 */
+            var cancelled = (error && error.message === '操作已取消');
+            if (cancelled) {
+                /* 用户主动取消：不算失败，也不弹错误提示 */
+                updateStatus('已取消', 0);
+                setDeviceText('已取消本次发送，可以重新点「发送到墨水屏」', false);
+            } else {
+                updateStatus('失败：' + error.message, 0);
+                setDeviceText('刷屏失败：' + error.message, true);
+                showMessage('刷屏失败: ' + error.message, 'error');
+            }
+            /* 无论取消还是异常，都让设备尽快释放会话，射频回到检测状态 */
             if (connected() && root.ArkDevice) {
                 root.ArkDevice.run('喔Ink 取消', function (ctx) {
                     return ctx.request(CH_ABORT, new Uint8Array(), 3000).catch(function () {});
