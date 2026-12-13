@@ -29,7 +29,19 @@ function buildCodes() {
   for (let y = 0; y < H; y += 1) {
     for (let x = 0; x < W; x += 1) {
       let code
-      if (PATTERN === 'checker') {
+      if (PATTERN === 'stair') {
+        /* 标定图：顶部黑条（左红块 / 右黄块）、底部黄条、中间 11 块由左上到右下的楼梯。
+           刷完拍一张，就能读出屏的列顺序（镜像 / 半交换 / 交错 / 正常）。 */
+        code = 1
+        if (y < 40) code = 0
+        if (y < 40 && x < 40) code = 3
+        if (y < 40 && x >= W - 40) code = 2
+        if (y >= H - 40) code = 2
+        const band = Math.min(10, Math.floor(x / 50))
+        const y0 = 100 + band * 50
+        const x1 = band === 10 ? W : band * 50 + 50
+        if (y >= y0 && y < y0 + 36 && x >= band * 50 + 4 && x < x1 - 4) code = 0
+      } else if (PATTERN === 'checker') {
         code = ((Math.floor(x / CELL) + Math.floor(y / CELL)) & 1) ? 1 : 0
       } else {
         code = Math.min(3, Math.floor((x * 4) / W))
