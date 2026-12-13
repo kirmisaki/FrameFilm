@@ -1045,7 +1045,10 @@ static void woink_ui_create(lv_obj_t *root)
     woink_spacer(head);
     woink_label(head, app_font_small(), lv_color_black(), "HUAWEI 3.98\" · 4C");
 
-    /* ---- 面板：按实物比例的竖屏 + 大圆角（3px 外框 + 5px 白胶圈 + 1px 内框） ---- */
+    /* ---- 面板：按实物比例的竖屏 + 大圆角（3px 外框 + 5px 白胶圈 + 1px 内框 ----
+       注意：**不要开 clip_corner**。它会把圆角裁切做成遮罩图层，按 405x64 / 389x56 的
+       ARGB8888 去申请（约 103KB / 87KB）内部 RAM，本板申请不到，随后每个绘制任务都失败，
+       整页画不出来。内容都离四角很远，圆角只用 border-radius 画外观就够。 */
     panel = woink_plain(body);
     lv_obj_set_size(panel, WOINK_PANEL_W, WOINK_PANEL_H);
     lv_obj_set_style_bg_color(panel, lv_color_white(), LV_PART_MAIN);
@@ -1053,7 +1056,6 @@ static void woink_ui_create(lv_obj_t *root)
     lv_obj_set_style_border_width(panel, 3, LV_PART_MAIN);
     lv_obj_set_style_border_color(panel, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_radius(panel, WOINK_PANEL_R, LV_PART_MAIN);
-    lv_obj_set_style_clip_corner(panel, true, LV_PART_MAIN);
     lv_obj_set_style_pad_all(panel, WOINK_PANEL_PAD, LV_PART_MAIN);
 
     core = woink_plain(panel);
@@ -1062,7 +1064,6 @@ static void woink_ui_create(lv_obj_t *root)
     lv_obj_set_style_border_width(core, 1, LV_PART_MAIN);
     lv_obj_set_style_border_color(core, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_radius(core, WOINK_CORE_R, LV_PART_MAIN);
-    lv_obj_set_style_clip_corner(core, true, LV_PART_MAIN);
 
     /* ① 检测中：NFC 图标（96×96，1:1）+ 主文案 + 说明 + 英文小字 */
     lay = woink_layer(core, WOINK_ST_SCAN);
