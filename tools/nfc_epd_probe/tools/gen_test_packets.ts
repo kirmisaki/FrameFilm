@@ -20,16 +20,39 @@ const H = 768
 const BLOCK = 2000
 const CHUNK = 250
 
-const PATTERN = process.env.PATTERN ?? 'bars'
+const PATTERN = process.env.PATTERN ?? 'quad'
+
+/** none / a0（列交错，偶数列进右半）/ a1ref（参考实现的交错，奇偶相反） */
+const PANEL_MAP = process.env.PANEL_MAP ?? 'a0'
+
+/** 1 = 发图前把整幅上下翻转（packCodes 的扫描方向决定内容会上下颠倒） */
+const YFLIP = (process.env.YFLIP ?? '1') !== '0'
 
 /** 4 色：0 黑 / 1 白 / 2 黄 / 3 红 */
 function buildCodes() {
   const codes = new Uint8Array(W * H)
   const CELL = 24
+  const MARK = 120
   for (let y = 0; y < H; y += 1) {
     for (let x = 0; x < W; x += 1) {
       let code
-      if (PATTERN === 'stair') {
+      if (PATTERN === 'quad') {
+        /* 四角标定：左上黑 / 右上红 / 左下黄 / 右下留白。
+           刷完对一眼颜色在哪个角，就能同时读出列映射对不对、以及上下有没有颠倒。 */
+        code = 1
+        if (x < MARK && y < MARK) code = 0
+        if (x >= W - MARK && y < MARK) code = 3
+        if (x < MARK && y >= H - MARK) code = 2
+      } else if (PATTERN === 'calib2') {
+        /* 奇偶列标定：中间区按列奇偶填黑/白（即 1px 竖条），上黑下黄两条粗横条定上下。
+           A0 面板把数据列按奇偶交错送进左右两个半屏，所以刷完只会看到两种结果：
+             · 左半屏纯黑、右半屏纯白  → 偶数下标进左半
+             · 左半屏纯白、右半屏纯黑  → 偶数下标进右半
+           （若看到的是细竖条，说明这块屏根本没做交错，是 A1 直通） */
+        code = (x & 1) === 0 ? 0 : 1
+        if (y < 80) code = 0
+        if (y >= H - 80) code = 2
+      } else if (PATTERN === 'stair') {
         /* 标定图：顶部黑条（左红块 / 右黄块）、底部黄条、中间 11 块由左上到右下的楼梯。
            刷完拍一张，就能读出屏的列顺序（镜像 / 半交换 / 交错 / 正常）。 */
         code = 1
@@ -71,7 +94,38 @@ function packCodes(codes) {
   return packed
 }
 
-const packed = packCodes(buildCodes())
+/** A0 面板的列交错：数据按 1px 列交替送进左右两个半屏，其中一个半屏是反向的。
+ *  a0   = 偶数下标的列进右半屏（本机实测）；a1ref = 参考实现的写法（奇偶相反，实测左右半屏反）。 */
+function remapPanel(packed, mode) {
+  if (mode === 'none') return packed
+  const stride = H / 4
+  const out = new Uint8Array(packed.length)
+  for (let b = 0; b < W; b += 1) {
+    const t = mode === 'a0'
+      ? (b < W / 2 ? 2 * b + 1 : 2 * (W - 1) - 2 * b)
+      : (b < W / 2 ? 2 * b : 2 * W - 1 - 2 * b)
+    out.set(packed.subarray(b * stride, (b + 1) * stride), t * stride)
+  }
+  return out
+}
+
+function buildImage() {
+  const codes = buildCodes()
+  if (YFLIP) {
+    for (let y = 0; y < H / 2; y += 1) {
+      for (let x = 0; x < W; x += 1) {
+        const a = y * W + x
+        const b = (H - 1 - y) * W + x
+        const tmp = codes[a]
+        codes[a] = codes[b]
+        codes[b] = tmp
+      }
+    }
+  }
+  return codes
+}
+
+const packed = remapPanel(packCodes(buildImage()), PANEL_MAP)
 if (packed.length !== (W * H) / 4) throw new Error('packed size mismatch')
 
 const packets = []
@@ -111,7 +165,8 @@ const hex = (buf, perLine = 16) => {
 }
 
 const out = `/* 自动生成：node --experimental-strip-types tools/gen_test_packets.ts
- * 552x768 四色测试图，${packets.length} 个 D3 包，共 ${blob.length} 字节 */
+ * 552x768 四色测试图，${packets.length} 个 D3 包，共 ${blob.length} 字节
+ * PATTERN=${PATTERN} PANEL_MAP=${PANEL_MAP} YFLIP=${YFLIP ? 1 : 0} */
 #pragma once
 
 #include <stdint.h>
