@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title> FrameFilm · 喔Ink 设备端页面 · 1-bit 原型</title>
+<style>
+/* ============================================================
+   FrameFilm · 喔Ink 设备端页面原型
+   目标设备：Ark（720x480 面板，物理旋转 90° → 逻辑竖屏 480x720）
+   渲染约束：纯 1-bit（只有黑/白，无灰阶/阴影/渐变/抗锯齿）
+   本页只做"设计评审"，数值与固件 1:1：480x720，栅格 8px，正文左右边距 20px
+   ============================================================ */
+:root{
+  --ink:#000; --paper:#fff;
+  --panel-tint:#eceee4;      /* 仅示意电子纸本体的偏色，评审仍按纯白 */
+  --font-ui:'Helvetica Neue',Helvetica,Arial,'PingFang SC',sans-serif;
+  --font-mono:ui-monospace,'SFMono-Regular',Menlo,Consolas,'Courier New',monospace;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#16171a;color:#c9cbc6;font:14px/1.65 var(--font-ui);padding:44px 24px 96px}
+body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.03) 0 1px,transparent 1px 6px)}
+.wrap{position:relative;z-index:1;max-width:1120px;margin:0 auto}
+
+/* ---------- 页头 ---------- */
+.masthead{border-bottom:2px solid #3a3c40;padding-bottom:18px;margin-bottom:36px}
+.masthead .kicker{font:11px/1 var(--font-mono);letter-spacing:.22em;color:#7d8178;text-transform:uppercase}
+.masthead h1{font-size:32px;font-weight:700;letter-spacing:-.01em;color:#f2f3ee;margin:12px 0 10px}
+.masthead p{max-width:70ch;color:#9a9d94;font-size:13.5px}
+.masthead .meta{margin-top:14px;font:11px/1.9 var(--font-mono);color:#6d7168;letter-spacing:.06em}
+
+/* ---------- 机位 ---------- */
+.stage{display:grid;grid-template-columns:500px 1fr;gap:40px;align-items:start;margin-bottom:52px}
+@media (max-width:1020px){.stage{grid-template-columns:1fr}}
+.device{width:480px;height:720px;position:relative;flex:none;box-sizing:content-box;
+  background:#0c0d0e;padding:10px}
+.device-inner{width:100%;height:100%;background:var(--paper);color:var(--ink);
+  position:relative;overflow:hidden;font-family:var(--font-ui)}
+.device-tag{font:10px/1 var(--font-mono);letter-spacing:.18em;color:#7d8178;margin-top:12px;text-align:right}
+
+/* ---------- 屏内骨架（与固件 app_shell 一致：30 / 28 / 18-20） ---------- */
+.status{position:relative;height:30px;display:flex;align-items:center;gap:8px;padding:0 14px;
+  border-bottom:1px solid var(--ink);font:10px/1 var(--font-mono);letter-spacing:.08em}
+.status .brand{display:flex;align-items:center;gap:6px;font-weight:700;letter-spacing:.16em}
+.status .brand .mark{width:7px;height:7px;background:var(--ink);flex:none}
+.status .sp{flex:1}
+.status .clock{position:absolute;left:50%;transform:translateX(-50%);font-weight:700;letter-spacing:.14em}
+.status .cell{display:flex;align-items:center;gap:5px}
+.status .bat{display:flex;align-items:center;gap:4px}
+.status .bat i{display:block;width:18px;height:9px;border:1px solid var(--ink);position:relative}
+.status .bat i::after{content:'';position:absolute;right:-3px;top:2px;width:2px;height:5px;background:var(--ink)}
+.status .bat i b{position:absolute;left:1px;top:1px;bottom:1px;width:80%;background:var(--ink)}
+.foot{position:absolute;left:0;right:0;bottom:0;height:28px;display:flex;align-items:center;gap:10px;
+  padding:0 14px;border-top:1px solid var(--ink);font:9.5px/1 var(--font-mono);letter-spacing:.1em}
+.foot .sp{flex:1}
+
+/* 正文：20px 左右边距，上下 18px；内容宽 440 */
+.body{position:absolute;left:0;right:0;top:30px;bottom:28px;padding:18px 20px}
+.wonk{display:flex;flex-direction:column;align-items:stretch}
+.micro{font:9.5px/1.6 var(--font-mono);letter-spacing:.14em;text-transform:uppercase}
+.dim{opacity:.62}
+.rule{height:1px;background:var(--ink)}
+
+/* ---------- 标题行 ---------- */
+.head{height:22px;display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.head .name{font:700 15px/1 var(--font-ui);letter-spacing:.02em}
+.head .tag{font:9px/1 var(--font-mono);letter-spacing:.16em;border:1px solid var(--ink);padding:3px 5px}
+.head .sp{flex:1}
+.head .spec{font:9.5px/1 var(--font-mono);letter-spacing:.1em}
+
+/* ---------- 中间：实际屏幕比例的面板（真实屏是**大圆角**，画板要跟着走） ---------- */
+/* 内容区 440x626：标题 22 + 间距 10 + 面板 564 + 间距 6 + 说明 24 = 626（正好） */
+.panelwrap{position:relative;width:405px;margin:0 auto;flex:none}
+
+/* 双层边框＝"设备外框 + 白色胶圈 + 屏玻璃"，全部硬边；圆角按实物比例（外 64 / 内 57） */
+.epd{width:100%;aspect-ratio:552/768;border:3px solid var(--ink);background:var(--paper);
+  padding:5px;position:relative;overflow:hidden;border-radius:64px}
+.epd-core{position:absolute;inset:5px;border:1px solid var(--ink);overflow:hidden;
+  border-radius:56px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px}
+
+/* 面板内的栅格（可选，帮助评审对齐；固件不实现） */
+.epd-grid{position:absolute;inset:5px;pointer-events:none;opacity:.18;display:none;
+  background-image:linear-gradient(to right,var(--ink) 0 1px,transparent 1px 100%),
+                   linear-gradient(to bottom,var(--ink) 0 1px,transparent 1px 100%);
+  background-size:20px 20px}
+body.show-grid .epd-grid{display:block}
+
+/* 状态层：一次只显示一层 */
+.epd .layer{display:none;flex-direction:column;align-items:center;justify-content:center;
+  width:100%;height:100%;text-align:center;gap:14px}
+.epd[data-state="scan"]  .l-scan,
+.epd[data-state="found"] .l-found,
+.epd[data-state="rx"]    .l-rx,
+.epd[data-state="flash"] .l-flash,
+.epd[data-state="done"]  .l-done,
+.epd[data-state="fail"]  .l-fail{display:flex}
+
+.l-title{font:700 25px/1.2 var(--font-ui);letter-spacing:.01em}
+.l-sub{font-size:13px;line-height:1.6;max-width:15em}
+.l-code{font:9.5px/1.6 var(--font-mono);letter-spacing:.14em;text-transform:uppercase}
+
+/* NFC 图标：96x96 的 1-bit 素材（黑线 + 透明底），1:1 显示不缩放 */
+.nfc-img{width:96px;height:96px;flex:none;image-rendering:pixelated}
+
+/* 去掉会横穿文字的"扫描线"：电子纸刷新只有 1fps，动效本身就是误导；
+   检测中的语义交给 NFC 波纹 + SCANNING 小字 */
+
+/* 已检测到 */
+.found-tag{background:var(--ink);color:var(--paper);font:700 11px/1 var(--font-mono);
+  letter-spacing:.14em;padding:6px 10px}
+.found-arrow{display:flex;align-items:center;gap:8px;font:9.5px/1 var(--font-mono);letter-spacing:.1em}
+.found-arrow b{width:0;height:0;border-left:9px solid var(--ink);border-top:5px solid transparent;
+  border-bottom:5px solid transparent}
+.chips{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.chip{border:1px solid var(--ink);font:9px/1 var(--font-mono);letter-spacing:.1em;padding:4px 6px}
+
+/* 进度态 */
+.pct{font:700 92px/1 var(--font-mono);letter-spacing:-.04em}
+.pct small{font-size:30px;letter-spacing:0;margin-left:2px}
+.seg{display:flex;gap:2px;width:100%}
+.seg i{flex:1;height:8px;border:1px solid var(--ink)}
+.seg i.on{background:var(--ink)}
+.seg.hatch i.on{background-image:repeating-linear-gradient(45deg,var(--ink) 0 2px,transparent 2px 4px)}
+
+/* 结束态：不用孤零零的方标，改成横贯面板的"印章条"。
+   完成=实心黑条（收尾/盖章），失败=描边条 + 左侧斜纹色标（故障/止步）。 */
+.stamp{width:100%;height:56px;flex:none;display:flex;align-items:center;justify-content:center;
+  font:700 24px/1 var(--font-ui);letter-spacing:.04em}
+.stamp.solid{background:var(--ink);color:var(--paper)}
+.stamp.line{border:1px solid var(--ink);color:var(--ink);position:relative;padding-left:12px}
+.stamp.line::before{content:'';position:absolute;left:0;top:0;bottom:0;width:10px;
+  border-right:1px solid var(--ink);
+  background-image:repeating-linear-gradient(45deg,var(--ink) 0 2px,transparent 2px 5px)}
+.stamp-sub{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+
+/* 面板下的说明行 */
+.caption{height:24px;display:flex;align-items:center;gap:8px;margin-top:6px}
+.caption .sp{flex:1}
+.state-chip{border:1px solid var(--ink);font:9px/1 var(--font-mono);letter-spacing:.12em;padding:4px 6px}
+.state-chip.solid{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+
+/* ---------- 右侧控制区 ---------- */
+.side{display:flex;flex-direction:column;gap:22px;min-width:280px}
+.card{background:#1b1c1f;border:1px solid #2c2e31;padding:18px}
+.card h3{font:11px/1 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:#8f938a;margin-bottom:12px}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btns button{appearance:none;cursor:pointer;border:1px solid #3a3c40;background:#202224;color:#cfd2c9;
+  font:12px/1 var(--font-ui);padding:10px 12px;text-align:left}
+.btns button:hover{border-color:#6d7168}
+.btns button.on{background:#f2f3ee;color:#16171a;border-color:#f2f3ee;font-weight:700}
+.sw{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#b9bcb3;margin-top:10px;cursor:pointer}
+.sw input{accent-color:#f2f3ee}
+.note{font-size:12.5px;color:#8b8f85;line-height:1.7}
+.note b{color:#d8dad2;font-weight:600}
+.note code{font:11.5px/1.6 var(--font-mono);color:#b9bcb3;background:#202224;padding:1px 5px}
+
+/* ---------- 表格 ---------- */
+h2{font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:#f2f3ee;display:flex;align-items:center;
+  gap:12px;margin:0 0 18px;font-weight:700}
+h2::before{content:'';width:0;height:0;border-left:11px solid #f2f3ee;border-top:6px solid transparent;
+  border-bottom:6px solid transparent;flex:none}
+h2::after{content:'';height:1px;background:#3a3c40;flex:1}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid #2c2e31;vertical-align:top}
+th{font:11px/1.5 var(--font-mono);letter-spacing:.12em;color:#7d8178;text-transform:uppercase;font-weight:400}
+td:first-child{color:#e6e8e2;white-space:nowrap}
+td code{font:12px/1.5 var(--font-mono);color:#b9bcb3;background:#202224;padding:1px 5px;border-radius:2px}
+
+/* ---------- 纯机位模式：?shot=1 只留设备，便于截图评审 ---------- */
+body.shot{padding:12px}
+body.shot .masthead,body.shot .side,body.shot .doc{display:none}
+body.shot .stage{grid-template-columns:1fr;gap:0;margin-bottom:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <div class="kicker">FrameFilm · Ark · Device UI Prototype</div>
+    <h1>喔Ink · 设备端页面改版</h1>
+    <p>把现在那块"横着的黑方块"换成一整块<strong>按真实比例竖放的墨水屏</strong>：552×768 的屏体占满正文，
+      状态与进度画在"屏里"，让人一眼看出这是个被 NFC 点亮的无源电子纸。</p>
+    <div class="meta">逻辑画布 480×720 · 纯 1-bit · 正文边距 20px · 面板区 405×564（552:768，外 R64 / 内 R56 圆角）</div>
+  </header>
+
+  <section class="stage">
+    <div>
+      <div class="device">
+        <div class="device-inner">
+
+          <!-- 顶部状态栏（与 app_shell 完全同构：左=品牌，右=WIFI/BT/NFC/电量，时间绝对居中） -->
+          <div class="status">
+            <span class="brand"><b class="mark"></b>RHODES ISLAND</span>
+            <span class="sp"></span>
+            <span class="cell">WIFI<span class="pip"></span></span>
+            <span class="cell">BT<span class="pip on"></span></span>
+            <span class="cell">NFC<span class="pip on"></span></span>
+            <span class="bat"><i><b></b></i>82%</span>
+            <span class="clock">09:41</span>
+          </div>
+
+          <!-- 正文 -->
+          <div class="body wonk">
+            <div class="head">
+              <span class="name">喔Ink</span>
+              <span class="tag">EPD</span>
+              <span class="sp"></span>
+              <span class="spec">HUAWEI 3.98" · 4C</span>
+            </div>
+
+            <!-- 真实比例面板 -->
+            <div class="panelwrap">
+              <div class="epd" id="epd" data-state="scan">
+                <div class="epd-grid"></div>
+                <div class="epd-core">
+
+                  <!-- 检测中 -->
+                  <div class="layer l-scan">
+                    <img class="nfc-img" src="assets/woink_nfc.png" alt="NFC">
+                    <div class="l-title">正在检测墨水屏</div>
+                    <div class="l-sub">把屏幕贴在设备的 NFC 区域</div>
+                    <div class="l-code">SCANNING · FIELD ON 10s</div>
+                  </div>
+
+                  <!-- 已检测到 -->
+                  <div class="layer l-found">
+                    <div class="found-tag">已检测到</div>
+                    <div class="l-title">墨水屏在线</div>
+                    <div class="l-sub">用 ForFilm 网页传图<br>Frame → 喔INK → 发送</div>
+                    <div class="chips">
+                      <span class="chip">552 × 768</span>
+                      <span class="chip">四色</span>
+                      <span class="chip">无源</span>
+                    </div>
+                    <div class="found-arrow"><b></b>等待图片数据</div>
+                  </div>
+
+                  <!-- 接收中 -->
+                  <div class="layer l-rx">
+                    <div class="pct"><span id="rxPct">0</span><small>%</small></div>
+                    <div class="seg" id="rxSeg"></div>
+                    <div class="l-title">正在接收图片</div>
+                    <div class="l-sub">请保持连接，勿移开屏幕</div>
+                  </div>
+
+                  <!-- 刷新中 -->
+                  <div class="layer l-flash">
+                    <div class="pct"><span id="flPct">0</span><small>%</small></div>
+                    <div class="seg hatch" id="flSeg"></div>
+                    <div class="l-title">正在刷新屏幕</div>
+                    <div class="l-sub">约需一分钟，请勿移开</div>
+                  </div>
+
+                  <!-- 完成 -->
+                  <div class="layer l-done">
+                    <div class="stamp solid">刷新完成</div>
+                    <div class="stamp-sub">
+                      <span class="chip">552 × 768</span>
+                      <span class="chip">黑 / 白 / 黄 / 红</span>
+                    </div>
+                    <div class="l-sub">可继续在网页更换图片</div>
+                    <div class="l-code">REFRESH DONE</div>
+                  </div>
+
+                  <!-- 失败 -->
+                  <div class="layer l-fail">
+                    <div class="stamp line">刷新失败</div>
+                    <div class="l-sub">屏幕不在线，请重新贴屏<br>贴稳后会自动重新检测</div>
+                    <div class="l-code">ERR 01 · NO RESPONSE</div>
+                  </div>
+
+                </div>
+              </div>
+            </div>
+
+            <!-- 面板下的说明 -->
+            <div class="caption">
+              <span class="micro dim">华为 3.98" · 无源四色 · 552×768</span>
+              <span class="sp"></span>
+              <span class="state-chip" id="stateChip">检测中</span>
+            </div>
+          </div>
+
+          <!-- 底部提示行 -->
+          <div class="foot">
+            <span>贴屏&nbsp;&nbsp;网页传图&nbsp;&nbsp;长按休眠</span>
+            <span class="sp"></span>
+            <span>喔Ink</span>
+          </div>
+
+        </div>
+      </div>
+      <div class="device-tag">1:1 · 480×720 · 面板 405×564（552:768 · R64）</div>
+    </div>
+
+    <aside class="side">
+      <div class="card">
+        <h3>切换状态</h3>
+        <div class="btns" id="stateBtns">
+          <button data-s="scan" class="on">检测中</button>
+          <button data-s="found">已检测到</button>
+          <button data-s="rx">接收中</button>
+          <button data-s="flash">刷新中</button>
+          <button data-s="done">完成</button>
+          <button data-s="fail">失败</button>
+        </div>
+        <h3 style="margin-top:20px">预览开关</h3>
+        <label class="sw"><input type="checkbox" id="animChk" checked> 进度动画（仅原型）</label>
+        <label class="sw"><input type="checkbox" id="gridChk"> 显示 20px 栅格</label>
+      </div>
+
+      <div class="card">
+        <h3>为什么这么改</h3>
+        <div class="note">
+          <b>1. 有一块"真屏"</b><br>
+          旧版是 440×250 的横黑块，看不出是屏幕；新版按 552:768 竖放，并且按实物做成
+          <b>大圆角</b>（外 R64 / 内 R56 的双层边框＝设备外框 + 白胶圈 + 屏玻璃），
+          读起来就是一台被贴上去的电子纸。<br><br>
+          <b>2. 状态画在屏里</b><br>
+          检测 / 已检测到 / 接收 / 刷新 / 完成 / 失败都画在面板内部，
+          视线不用在"黑块"和"文字"之间来回跳。<br><br>
+          <b>3. 进度可读</b><br>
+          接收与刷新用大号百分比 + 20 段进度条（刷新段用斜纹区分"写入中"）。<br><br>
+          <b>4. 1-bit 约束内实现</b><br>
+          全部可用 LVGL 基础对象画出来：矩形/边框/标签/线条，无图片资源、无灰度。
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <section class="doc">
+    <h2>状态与面板内容</h2>    <table>
+      <thead><tr><th>状态</th><th>面板内主视觉</th><th>文案</th><th>底部状态</th></tr></thead>
+      <tbody>
+        <tr><td>检测中</td><td>NFC 波纹 + SCANNING 小字</td><td>正在检测墨水屏 / 把屏幕贴在设备的 NFC 区域</td><td>检测中</td></tr>
+        <tr><td>已检测到</td><td>反白标签「已检测到」+ 规格 chips</td><td>墨水屏在线 / 用 ForFilm 网页传图</td><td>反白「已检测到」</td></tr>
+        <tr><td>接收中</td><td>大号百分比 + 实心分段条</td><td>正在接收图片 / 请保持连接</td><td>接收中</td></tr>
+        <tr><td>刷新中</td><td>大号百分比 + 斜纹分段条</td><td>正在刷新屏幕 / 约需一分钟</td><td>刷新中</td></tr>
+        <tr><td>完成</td><td>实心黑印章条「刷新完成」+ 规格 chips</td><td>刷新完成 / 可继续在网页更换图片</td><td>反白「完成」</td></tr>
+        <tr><td>失败</td><td>描边印章条 + 左侧斜纹色标</td><td>刷新失败 / 屏幕不在线，请重新贴屏</td><td>「失败」</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var epd = document.getElementById('epd');
+  var chip = document.getElementById('stateChip');
+  var rxPct = document.getElementById('rxPct');
+  var flPct = document.getElementById('flPct');
+  var rxSeg = document.getElementById('rxSeg');
+  var flSeg = document.getElementById('flSeg');
+  var NAMES = {scan:'检测中', found:'已检测到', rx:'接收中', flash:'刷新中', done:'完成', fail:'失败'};
+  var state = 'scan';
+  var rx = 0;
+  var fl = 0;
+  var timer = 0;
+
+  function buildSeg(host){
+    host.innerHTML = '';
+    for (var i = 0; i < 20; i++) host.appendChild(document.createElement('i'));
+  }
+  buildSeg(rxSeg);
+  buildSeg(flSeg);
+
+  function paintSeg(host, percent){
+    var on = Math.round(percent / 5);
+    var items = host.children;
+    for (var i = 0; i < items.length; i++) items[i].classList.toggle('on', i < on);
+  }
+
+  function render(){
+    epd.setAttribute('data-state', state);
+    chip.textContent = NAMES[state];
+    chip.classList.toggle('solid', state === 'found' || state === 'done');
+    rxPct.textContent = Math.round(rx);
+    flPct.textContent = Math.round(fl);
+    paintSeg(rxSeg, rx);
+    paintSeg(flSeg, fl);
+  }
+
+  function tick(){
+    if (state === 'rx') {
+      rx = rx >= 88 ? 0 : rx + 4;
+    }
+    if (state === 'flash') {
+      fl = fl >= 100 ? 0 : fl + 3;
+    }
+    render();
+  }
+
+  function syncTimer(){
+    if (timer) { clearInterval(timer); timer = 0; }
+    if (document.body.classList.contains('anim') && (state === 'rx' || state === 'flash')) {
+      timer = setInterval(tick, 260);
+    }
+  }
+
+  document.getElementById('stateBtns').addEventListener('click', function(e){
+    var b = e.target.closest('button');
+    if (!b) return;
+    this.querySelectorAll('button').forEach(function(x){ x.classList.remove('on'); });
+    b.classList.add('on');
+    state = b.getAttribute('data-s');
+    if (state === 'rx') { rx = 0; }
+    if (state === 'flash') { fl = 0; }
+    render();
+    syncTimer();
+  });
+
+  var animChk = document.getElementById('animChk');
+  document.body.classList.toggle('anim', animChk.checked);
+  animChk.addEventListener('change', function(){
+    document.body.classList.toggle('anim', this.checked);
+    syncTimer();
+  });
+
+  var gridChk = document.getElementById('gridChk');
+  gridChk.addEventListener('change', function(){
+    document.body.classList.toggle('show-grid', this.checked);
+  });
+
+  render();
+
+  /* 便于评审时直接分享某个状态：woink.html?state=found */
+  var preset = new URLSearchParams(location.search).get('state');
+  if (preset && NAMES[preset]) {
+    state = preset;
+    if (state === 'rx') rx = 62;
+    if (state === 'flash') fl = 47;
+    var b = document.querySelector('#stateBtns button[data-s="' + state + '"]');
+    if (b) {
+      document.querySelectorAll('#stateBtns button').forEach(function(x){ x.classList.remove('on'); });
+      b.classList.add('on');
+    }
+    render();
+  }
+
+  /* 纯机位：woink.html?state=found&shot=1 只留设备本体，便于截图评审 */
+  if (new URLSearchParams(location.search).get('shot') === '1') {
+    document.body.classList.add('shot');
+  }
+
+  syncTimer();
+})();
+</script>
+</body>
+</html>
