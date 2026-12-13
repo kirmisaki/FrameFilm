@@ -578,15 +578,29 @@
         return codes;
     }
 
-    /** 2bpp 打包：列优先（从右到左），列内每 4 行一个字节 */
-    function packCodes(codes) {
+    /**
+     * @brief 2bpp 打包
+     *
+     * @param codes   每像素四色码（0..3）
+     * @param variant 'a1'（默认）列优先、从右到左、每列自下而上；
+     *                'a0' 同一块屏的反向扫描版本，等价于整幅图 180°：
+     *                从左到右、自上而下（x/y 顺序与字节内像素顺序都反过来）
+     */
+    function packCodes(codes, variant) {
         var packed = new Uint8Array((W * H) / 4);
         var offset = 0;
-        for (var x = W - 1; x >= 0; x -= 1) {
-            for (var y = H - 1; y >= 0; y -= 4) {
+        var a0 = (variant === 'a0');
+
+        for (var i = 0; i < W; i += 1) {
+            var x = a0 ? i : (W - 1 - i);
+            for (var j = 0; j < H / 4; j += 1) {
+                var y0 = a0 ? (j * 4) : (H - 1 - j * 4);
                 var value = 0;
+
                 for (var bit = 0; bit < 4; bit += 1) {
-                    value |= codes[(y - bit) * W + x] << (6 - 2 * bit);
+                    var y = a0 ? (y0 + bit) : (y0 - bit);
+
+                    value |= codes[y * W + x] << (6 - 2 * bit);
                 }
                 packed[offset++] = value;
             }
@@ -749,6 +763,14 @@
 
     function statusName(code) {
         return ['OK', 'BUSY', 'PARAM', 'ERR 3', 'NO SESSION', 'NO MEM'][code] || ('ERR ' + code);
+    }
+
+    /* 屏幕版本：两版屏的像素排布方向相反，默认 A1（当前验证可用的那版） */
+    var VARIANT_KEY = 'woink.panelVariant';
+
+    function currentVariant() {
+        var sel = $('woinkPanelVariant');
+        return (sel && sel.value === 'a0') ? 'a0' : 'a1';
     }
 
     function sleep(ms) {
@@ -1104,10 +1126,12 @@
             /* 打包要跑 53 块 LZO，先让提示画出来再做（否则界面会僵住几百毫秒） */
             updateStatus('正在打包刷屏数据…', 0);
             await sleep(30);
-            var packed = packCodes(m_codes);
+            var variant = currentVariant();
+            var packed = packCodes(m_codes, variant);
             var blob = buildD3Packets(packed);
             var blobCrc = crc32(blob);
-            setDeviceText('数据已打包（' + (blob.length / 1024).toFixed(1) + ' KB）', false);
+            setDeviceText('数据已打包（' + (blob.length / 1024).toFixed(1) + ' KB · ' +
+                (variant === 'a0' ? 'A0' : 'A1') + '）', false);
 
             await root.ArkDevice.run('喔Ink 刷屏', async function (ctx) {
                 var caps = await ctx.request(CH_CAPABILITIES, new Uint8Array(), 2500)
@@ -1230,6 +1254,21 @@
         if (ditherSelect) {
             ditherSelect.addEventListener('change', function () {
                 render(false);
+            });
+        }
+
+        var variantSelect = $('woinkPanelVariant');
+        if (variantSelect) {
+            try {
+                var saved = localStorage.getItem(VARIANT_KEY);
+                if (saved === 'a0' || saved === 'a1') variantSelect.value = saved;
+            } catch (error) { /* 隐私模式禁用存储时忽略 */ }
+            variantSelect.addEventListener('change', function () {
+                try { localStorage.setItem(VARIANT_KEY, this.value); } catch (error) { /* 同上 */ }
+                if (!m_busy) {
+                    setDeviceText('屏幕版本：' + (this.value === 'a0' ? 'A0' : 'A1') +
+                                  '（刷出来上下颠倒就换另一版）', false);
+                }
             });
         }
 
