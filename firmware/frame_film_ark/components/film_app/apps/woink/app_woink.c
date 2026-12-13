@@ -1207,6 +1207,27 @@ static const app_ui_ops_t g_woink_ui_ops = {
     .on_key  = NULL,
 };
 
+/**
+ * @brief 返回键：传输/刷屏中按一下 = 取消本次会话，回到"等待贴屏"；其余状态不消费
+ *
+ * 取消只重置状态机与射频，缓冲由 BEGIN/leave 一侧回收（与 0x74 同一套路径）。
+ */
+static bool woink_on_back(void)
+{
+    if(m_state != WOINK_ST_RECEIVING && m_state != WOINK_ST_FLASHING)
+    {
+        return false;   // 空闲态：让返回键照常退回主菜单
+    }
+
+    atomic_store(&m_flash_req, false);
+    atomic_store(&m_discard, true);
+    hal_nfc_epd_abort();
+    m_error = WOINK_ERR_NONE;
+    sys_logw(WOINK_TAG, "按键取消：退出传输/刷屏，回到等待贴屏");
+    woink_post_snapshot();
+    return true;
+}
+
 const app_entry_t g_app_woink_entry = {
     .id = APP_ID_WOINK,
     .name = "woink",
@@ -1218,6 +1239,7 @@ const app_entry_t g_app_woink_entry = {
     .layer = APP_LAYER_UI,
     .ui_ops = &g_woink_ui_ops,
     .on_event = woink_on_event,
+    .on_back = woink_on_back,
 };
 
 #endif /* SYS_NFC_ENABLE */
