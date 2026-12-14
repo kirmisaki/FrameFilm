@@ -19,7 +19,9 @@ var gpState = {
     mask: 0,
     pointers: {},       // pointerId -> 位图
     dpadPointer: null,  // 正在方向键上滑动的手指
-    keepAlive: null
+    keepAlive: null,
+    orient: 'landscape',
+    orientManual: false // 本次打开里用户手动切过布局后，不再跟随旋转
 };
 
 function gpHasPointer(id) {
@@ -143,6 +145,29 @@ function gpDpadMove(el, event) {
     gpApply();
 }
 
+// ==================== 横竖屏布局 ====================
+// 布局与手机真实方向解耦：默认按视口长宽比选，点顶栏按钮可强制切换；
+// 本次打开里手动切过之后，旋转手机不再覆盖用户选择。
+
+function gpViewportOrient() {
+    return (window.innerHeight > window.innerWidth) ? 'portrait' : 'landscape';
+}
+
+function gpApplyOrient(mode) {
+    var screen = document.getElementById('gamepad-screen');
+    if (!screen || !mode) return;
+    gpState.orient = mode;
+    screen.classList.toggle('gp-portrait', mode === 'portrait');
+    screen.classList.toggle('gp-landscape', mode !== 'portrait');
+    var btn = document.getElementById('gamepad-orient');
+    if (btn) btn.textContent = mode === 'portrait' ? '竖屏' : '横屏';
+}
+
+function toggleGamepadOrientation() {
+    gpState.orientManual = true;
+    gpApplyOrient(gpState.orient === 'portrait' ? 'landscape' : 'portrait');
+}
+
 function openGamepad() {
     if (typeof currentDeviceType !== 'undefined' && currentDeviceType !== 'FRAMEFILMARK') {
         showMessage('全屏手柄仅通行证版（FRAMEFILMARK）支持', 'warning');
@@ -158,6 +183,8 @@ function openGamepad() {
     gpState.open = true;
     gpState.pointers = {};
     gpState.dpadPointer = null;
+    gpState.orientManual = false;
+    gpApplyOrient(gpViewportOrient());
     screen.classList.add('show');
     document.body.classList.add('gp-locked');
     gpApply();   // 顺带发一帧 0x0000，清掉设备侧可能残留的按下状态
@@ -191,6 +218,11 @@ function initGamepad() {
     if (dpad) gpBindDpad(dpad);
 
     window.addEventListener('blur', gpReleaseAll);
+    /* 旋转手机：未手动切换时跟随视口重新选布局 */
+    window.addEventListener('resize', function() {
+        if (!gpState.open || gpState.orientManual) return;
+        gpApplyOrient(gpViewportOrient());
+    });
     document.addEventListener('visibilitychange', function() {
         if (document.hidden) gpReleaseAll();
     });

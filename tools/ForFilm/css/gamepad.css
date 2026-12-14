@@ -71,6 +71,25 @@ body.gp-locked { overflow: hidden; }
     box-shadow: none;
 }
 
+.gp-bar__orient {
+    flex: 0 0 auto;
+    padding: 6px 12px;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 12.5px;
+    color: var(--ink);
+    background: var(--paper);
+    border: var(--line) solid var(--ink);
+    border-radius: var(--r-xs);
+    box-shadow: var(--sh-1);
+    cursor: pointer;
+}
+
+.gp-bar__orient:active {
+    transform: translate(2px, 2px);
+    box-shadow: none;
+}
+
 /* —— 通用按键 —— */
 .gp-key {
     display: grid;
@@ -204,16 +223,44 @@ body.gp-locked { overflow: hidden; }
     text-align: center;
 }
 
+/* —— 横竖屏布局 —— */
+/* 横屏：左右分列，中间留空，方向键与 A/B 在同一水平线上 */
+.gp-screen.gp-landscape .gp-stage { flex: 1; }
+
+/* 竖屏：控件整体压到屏幕下半部，SELECT/START 与 L/R 叠在方向键上方，方便双拇指 */
+.gp-screen.gp-portrait {
+    --gp-dpad: min(44vw, 30vh, 260px);
+    --gp-face: min(38vw, 26vh, 200px);
+}
+
+.gp-screen.gp-portrait .gp-bar { order: 0; }
+
+.gp-screen.gp-portrait .gp-center {
+    order: 1;
+    margin-top: auto;
+    padding-top: var(--sp-3);
+}
+
+.gp-screen.gp-portrait .gp-shoulder-row { order: 2; }
+
+.gp-screen.gp-portrait .gp-stage {
+    order: 3;
+    flex: 0 0 auto;
+    padding-top: var(--sp-2);
+}
+
+.gp-screen.gp-portrait .gp-hint { order: 4; }
+
 /* —— Ark 主题：与站内其它按钮一致的平面方角风格 —— */
 body.theme-ark .gp-screen { background: var(--ark-bg); }
 
-body.theme-ark :is(.gp-key, .gp-dpad__key, .gp-bar__exit) {
+body.theme-ark :is(.gp-key, .gp-dpad__key, .gp-bar__exit, .gp-bar__orient) {
     border-radius: 0;
     box-shadow: none;
     font-family: var(--ark-body);
 }
 
-body.theme-ark :is(.gp-key, .gp-dpad__key) {
+body.theme-ark :is(.gp-key, .gp-dpad__key, .gp-bar__orient) {
     background: transparent;
     border-color: var(--ark-line);
 }
