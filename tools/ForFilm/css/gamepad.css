@@ -251,6 +251,47 @@ body.gp-locked { overflow: hidden; }
 
 .gp-screen.gp-portrait .gp-hint { order: 4; }
 
+/* 整块旋转：所选布局与屏幕方向不一致时用，竖持手机也能横着玩。
+   旋转后宽高互换并贴住视口；安全区方向已不一致，改用统一内边距。 */
+.gp-screen.gp-rotate,
+.gp-screen.gp-rotate-rev {
+    padding: 12px;
+    right: auto;
+    bottom: auto;
+}
+
+.gp-screen.gp-rotate {
+    width: 100vh;
+    height: 100vw;
+    left: 100vw;
+    top: 0;
+    transform: rotate(90deg);
+    transform-origin: 0 0;
+}
+
+.gp-screen.gp-rotate-rev {
+    width: 100vh;
+    height: 100vw;
+    left: 0;
+    top: 100vh;
+    transform: rotate(-90deg);
+    transform-origin: 0 0;
+}
+
+@supports (height: 100dvh) {
+    .gp-screen.gp-rotate {
+        width: 100dvh;
+        height: 100dvw;
+        left: 100dvw;
+    }
+
+    .gp-screen.gp-rotate-rev {
+        width: 100dvh;
+        height: 100dvw;
+        top: 100dvh;
+    }
+}
+
 /* —— Ark 主题：与站内其它按钮一致的平面方角风格 —— */
 body.theme-ark .gp-screen { background: var(--ark-bg); }
 
