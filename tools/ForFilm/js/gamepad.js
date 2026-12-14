@@ -178,8 +178,20 @@ function gpApplySizes(screen) {
         dpad = Math.min(w * 0.40, h * 0.52, 240);
         face = Math.min(w * 0.32, h * 0.44, 190);
     }
+    /* 内容高度吃紧时先收起底部提示行，把空间让给方向键 */
+    screen.classList.toggle('gp-compact', h < 430);
     screen.style.setProperty('--gp-dpad', Math.round(dpad) + 'px');
     screen.style.setProperty('--gp-face', Math.round(face) + 'px');
+
+    /* 方向键与 A/B 所在行是弹性高度，矮横屏下按视口比例算出来的尺寸会顶出这一行、
+       压到上面的 L/R。这里再用舞台的实际可用高度收紧一次（只在手柄展开时可量）。 */
+    var stage = screen.querySelector('.gp-stage');
+    if (!stage || !gpState.open) return;
+    var avail = stage.clientHeight;
+    if (avail < 80) return;   // 视口矮到放不下时不再硬压，保持可点尺寸
+    var fit = Math.max(0, avail - 2);
+    if (dpad > fit) screen.style.setProperty('--gp-dpad', Math.round(fit) + 'px');
+    if (face > fit) screen.style.setProperty('--gp-face', Math.round(fit) + 'px');
 }
 
 function gpApplyOrient(mode) {
@@ -225,9 +237,10 @@ function openGamepad() {
     gpState.pointers = {};
     gpState.dpadPointer = null;
     gpState.orientManual = false;
-    gpApplyOrient(gpViewportOrient());
     screen.classList.add('show');
     document.body.classList.add('gp-locked');
+    /* 先显示再算布局：gpApplySizes 要读舞台的实际可用高度 */
+    gpApplyOrient(gpViewportOrient());
     gpApply();   // 顺带发一帧 0x0000，清掉设备侧可能残留的按下状态
 }
 

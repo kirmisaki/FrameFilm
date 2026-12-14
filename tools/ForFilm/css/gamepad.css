@@ -223,6 +223,9 @@ body.gp-locked { overflow: hidden; }
     text-align: center;
 }
 
+/* 矮横屏（内容高度不足）时收起提示行，避免挤占方向键与 L/R 的空间 */
+.gp-screen.gp-compact .gp-hint { display: none; }
+
 /* —— 横竖屏布局 —— */
 /* 横屏：左右分列，中间留空，方向键与 A/B 在同一水平线上 */
 .gp-screen.gp-landscape .gp-stage { flex: 1; }
