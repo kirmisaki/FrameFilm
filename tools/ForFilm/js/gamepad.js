@@ -1,14 +1,16 @@
 // 全屏游戏手柄（0x75 GAMEPAD_INPUT）
 //
-// 遥控卡片点「游戏手柄」进入遮挡层：左侧方向键、右侧 A/B、顶部 L/R、底部 SELECT/START。
+// 遥控卡片点「游戏手柄」进入遮挡层：左侧方向键、右侧 A/B、顶部 L/R、底部 SELECT/START/退出游戏。
 // 本文件只负责界面与按压状态，封包与发送在 bluetooth.js（sendGamepadState）。
 // 位图约定与固件一致：bit0 A / bit1 B / bit2 Select / bit3 Start / bit4 Right /
 // bit5 Left / bit6 Up / bit7 Down / bit8 R / bit9 L，1 = 按下。
+// bit10 是本项目扩展的「退出游戏」：不是 GB 按键，设备收到边沿就停模拟器回列表页。
 
 var GP_BIT = {
     A: 0x001, B: 0x002, SELECT: 0x004, START: 0x008,
     RIGHT: 0x010, LEFT: 0x020, UP: 0x040, DOWN: 0x080,
-    R: 0x100, L: 0x200
+    R: 0x100, L: 0x200,
+    EXIT: 0x400
 };
 
 var GP_KEEPALIVE_MS = 400;    // 按住期间重发整帧：丢包自愈，也向设备证明仍在按
@@ -86,7 +88,7 @@ function gpApply() {
     for (var id in gpState.pointers) {
         if (gpHasPointer(id)) mask |= gpState.pointers[id];
     }
-    gpState.mask = mask & 0x3FF;
+    gpState.mask = mask & 0x7FF;
     gpPaint();
     gpSyncKeepAlive();
     sendGamepadState(gpState.mask);

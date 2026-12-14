@@ -204,6 +204,7 @@ body.gp-locked { overflow: hidden; }
 .gp-center {
     display: flex;
     justify-content: center;
+    flex-wrap: wrap;
     gap: var(--sp-4);
     padding-top: var(--sp-1);
 }
@@ -214,6 +215,14 @@ body.gp-locked { overflow: hidden; }
     font-size: 12px;
     letter-spacing: .1em;
     border-radius: var(--r-sm);
+}
+
+/* 「退出游戏」是发给设备的一次性动作（不是 GB 按键），用虚线框与常驻键区分 */
+.gp-center .gp-exit {
+    min-width: 84px;
+    padding: 8px 14px;
+    border-style: dashed;
+    letter-spacing: .04em;
 }
 
 .gp-hint {

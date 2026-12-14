@@ -2458,7 +2458,7 @@ let gamepadQueuedMask = null;
 
 function sendGamepadState(mask) {
     if (!device || !server || !characteristic) return;
-    gamepadQueuedMask = (mask | 0) & 0x3FF;
+    gamepadQueuedMask = (mask | 0) & 0x7FF;   // bit0..bit9 = GB 键，bit10 = 退出游戏
     if (gamepadWriteBusy) return;
     flushGamepadState();
 }

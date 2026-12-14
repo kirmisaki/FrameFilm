@@ -1827,14 +1827,16 @@
     <div class="gp-center">
         <button type="button" class="gp-key" data-gp-bit="4">SELECT</button>
         <button type="button" class="gp-key" data-gp-bit="8">START</button>
+        <button type="button" class="gp-key gp-exit" data-gp-bit="1024"
+                title="让设备停掉游戏、回到游戏列表（等同长按 L+R）">退出游戏</button>
     </div>
-    <p class="gp-hint">按住方向键可滑动换向，A/B/L/R 支持多指同时按；退出、断开或切走页面会自动松开全部按键。顶部「横屏 / 竖屏」切换布局：手机竖持时会整块转 90°，把手机横过来即可。</p>
+    <p class="gp-hint">按住方向键可滑动换向，A/B/L/R 支持多指同时按；断开或切走页面会自动松开全部按键。顶部「横屏 / 竖屏」切换布局：手机竖持时会整块转 90°，把手机横过来即可。「退出游戏」会让设备停掉模拟器、回到游戏列表页（游戏进度不保存）。</p>
 </div>
 
 <script src="js/utils.js?v=settings-tlv-1"></script>
 <script src="js/atkinson_enhanced_lut.js"></script>
 <script src="js/sz_enhanced.js"></script>
-<script src="js/bluetooth.js?rev=fast-upload-1"></script>
+<script src="js/bluetooth.js?rev=fast-upload-2"></script>
 <script src="js/serial-log.js?rev=serial-log-2"></script>
 <script src="js/ark-device.js?rev=ark-chunk-fallback-1"></script>
 <script src="js/ark-files.js?rev=ark-files-5"></script>
@@ -1847,7 +1849,7 @@
 <script src="js/bluink-ota.js?rev=bluink-ota-1"></script>
 <script src="js/usb.js"></script>
 <script src="js/keyboard.js"></script>
-<script src="js/gamepad.js?v=gamepad-4"></script>
+<script src="js/gamepad.js?v=gamepad-5"></script>
 <script src="js/source-fit.js"></script>
 <script src="js/ark-512-profile.js"></script>
 <script src="js/ark-512.js"></script>
