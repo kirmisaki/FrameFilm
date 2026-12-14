@@ -234,6 +234,7 @@ film_service → film_hal → film_sys → ESP-IDF
 18. **不要往 `film_app/` 根目录塞源码** — 分层已定：`inc/`（对外公共头，只有 `app_init.h` + `app_interface.h`）、`core/`（框架核心：调度/初始化/渲染/外壳/开机参数）、`pages/`（框架页面：开机画面/主菜单/系统设置/休眠卡，**系统设置属于框架而不是内容 app**）、`apps/<name>/`（内容 app，一个 app 一个文件夹，头文件与源文件同目录）。组件用的是**显式文件列表**（不是 GLOB），新增 `.c` 必须在 `CMakeLists.txt` 的 `srcs` 里登记，新增目录要加进 `INCLUDE_DIRS`，否则静默不编译/找不到头
 19. **不要在 `frame_film_ark` 里重新引入机型/屏幕切换** — 该固件刻意收敛为单机型（`FRAMEFILMARK`、固定 720×480、三按键），`FRAMEFILM_STD/PRO/MAX` 与全部 `EPD_SELECT_E6_*` 已删除；要多机型请改 `firmware/frame_film/`。**裁剪屏幕驱动时务必同时去掉驱动文件里那层 `#if EPD_SELECT_... == 1` 外壳** —— 宏不存在时该条件会静默为假，整个驱动被编译掉，只在链接期报"未定义引用"
 20. **不要用 `0x42` 的面板 ID 反推机型** — `0x02`（3.70" 720×480）既可能是 `frame_film` 的 Pro、也可能是通行证版 Ark，两者同屏同驱动，面板参数无法区分。客户端机型一律以 **BLE 广播名**为准（`FRAMEFILMARK` → Ark），面板参数只用来校正尺寸/像素排布，**不要覆盖**由名字判定的机型（见 `tools/ForFilm/js/utils.js` 的 `applyScreenParams`）。注意把「机型身份」与「能力可用性」分开：身份看广播名；**能力看它实际依赖什么** —— 46/55 色（8bpp 索引色 ColorFast/ColorQual）**当前只对 Ark 开放**（只有 ark 的 EPD 驱动实现了 8bpp 播放，`frame_film` 收到会按 4bpp 解出乱码；等其移植 film 2.0 后再放开成"仅按屏幕判定"，见 `tools/ForFilm/js/utils.js` 的 `is8bppAvailable()`），而 SZ 增强因需同屏标定、输出 v1 4bpp，按机型（Pro/Ark）开放
+21. **app 开发不要默认吃内部 RAM**（建议性约束） — 8 KB 以上且不参与 DMA 的数据默认 `heap_caps_malloc(size, MALLOC_CAP_SPIRAM)`。内部 RAM 留给：DMA 描述符与 EPD 发送缓冲（`DMA_ATTR`）、中断与 cache 初始化前的数据、长驻任务栈、每帧万次以上的热点结构。**必须显式写 `MALLOC_CAP_SPIRAM`**：普通 `malloc()` 在内部还有余量时优先给内部，大块不指定 cap 会把内部 RAM 慢慢掏空而 PSRAM 空着，编译期与单次运行都不报错。确需留在内部 RAM 时在注释里写明理由（频率 / DMA / cache 关闭期访问）。分配口径、例外清单与余量查法见 `docs/knowledge/conventions.md` 的「内存分配（内部 RAM 尽量不用）」
 
 ## BLE 协议速览
 
