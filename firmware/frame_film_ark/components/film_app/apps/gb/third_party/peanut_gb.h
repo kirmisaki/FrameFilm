@@ -780,6 +780,33 @@ struct gb_s
  * Internal function used to read bytes.
  * addr is host platform endian.
  */
+/* [FrameFilm patch] P1(0xFF00) 的低四位必须在**读**的那一刻合成，且要按真机语义
+ * 对"选通的组"取与，而不是 if/else 二选一。上游实现有两处偏差：
+ *
+ * 1) 它在**写**的时候就把按键位算进 hram_io，之后不再更新。有些 ROM 惯用
+ *    "写一次 P1、连读多次去抖"（kupman 写 0x1F 后连读 7 次），这样读到的是
+ *    写入那一刻的冻结值，按住键也永远读不到。
+ * 2) P14 与 P15 可以同时为 0（两组一起选通），真机此时低四位是方向线与按键线
+ *    的"与"。上游是 if(P14==0) {...} else {...}，写 0x1F 的 ROM 只会拿到方向键，
+ *    START / A / B / SELECT 全丢——kupman 的标题页因此按 START 没反应。
+ */
+static uint8_t __gb_joyp_read(struct gb_s *gb)
+{
+	const uint8_t sel = gb->hram_io[IO_JOYP];
+	uint8_t jp = 0x0F;
+
+	/* 方向组（P14 = 0）：direct.joypad 的高四位是 右/左/上/下 */
+	if((sel & 0x10) == 0)
+		jp &= (uint8_t)(gb->direct.joypad >> 4);
+
+	/* 按键组（P15 = 0）：低四位是 A/B/SELECT/START */
+	if((sel & 0x20) == 0)
+		jp &= (uint8_t)(gb->direct.joypad & 0x0F);
+
+	/* 未用位读回 1；P14/P15 原样回读 */
+	return (uint8_t)(0xC0 | (sel & 0x30) | jp);
+}
+
 uint8_t __gb_read(struct gb_s *gb, uint16_t addr)
 {
 	switch(PEANUT_GB_GET_MSN16(addr))
@@ -855,6 +882,10 @@ uint8_t __gb_read(struct gb_s *gb, uint16_t addr)
 		/* Unusable memory area. Reading from this area returns 0xFF.*/
 		if(addr < IO_ADDR)
 			return 0xFF;
+
+		/* [FrameFilm patch] JOYP 每次读都按当前选择位重新合成（见 __gb_joyp_read） */
+		if(addr == (uint16_t)(IO_ADDR + IO_JOYP))
+			return __gb_joyp_read(gb);
 
 		/* APU registers. */
 		if((addr >= 0xFF10) && (addr <= 0xFF3F))
@@ -1094,16 +1125,10 @@ void __gb_write(struct gb_s *gb, uint_fast16_t addr, uint8_t val)
 			/* Only bits 5 and 4 are R/W.
 			 * The lower bits are overwritten later.
 			 * The two most significant bits are unused,
-			 * but they must always be read as 1. */
-			gb->hram_io[IO_JOYP] = val | 0xC0;
-
-			/* Direction keys selected */
-			if((gb->hram_io[IO_JOYP] & 0x10) == 0)
-				gb->hram_io[IO_JOYP] |= (gb->direct.joypad >> 4);
-			/* Button keys selected */
-			else
-				gb->hram_io[IO_JOYP] |= (gb->direct.joypad & 0x0F);
-
+			 * but they must always be read as 1.
+			 * [FrameFilm patch] 低四位改到读的时候合成（__gb_joyp_read），
+			 * 这里只保留选择位，避免写时算一份、读时又算一份互相打架。 */
+			gb->hram_io[IO_JOYP] = (uint8_t)((val & 0x30) | 0xC0);
 			return;
 
 		/* Serial */
