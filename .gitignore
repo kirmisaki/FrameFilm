@@ -25,6 +25,9 @@ design/
 /tools/gb-test-roms/*.ram
 /tools/gb-test-roms/*.sav
 
+# Miora workspace files (local notes / preview exports, not part of the project)
+*.miora
+
 # Generated dependencies and build caches
 node_modules/
 __pycache__/
