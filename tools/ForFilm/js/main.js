@@ -64,6 +64,44 @@ async function syncCommitId() {
     el.href = 'https://github.com/' + APP_REPO + '/commit/' + sha;
 }
 
+/* 可折叠卡片：默认只显示标题，点标题或右侧箭头展开 / 收起 */
+function initFoldCards() {
+    const cards = document.querySelectorAll('.card--fold');
+    cards.forEach(function(card) {
+        const title = card.querySelector('.card__title');
+        if (!title || title.querySelector('.card__fold')) return;
+
+        /* 箭头用真正的 button：标题栏里已有按钮时，键盘用户也能展开 */
+        const fold = document.createElement('button');
+        fold.type = 'button';
+        fold.className = 'card__fold';
+        fold.setAttribute('aria-expanded', 'false');
+        fold.setAttribute('aria-label', '展开');
+        fold.innerHTML = '<svg class="ic" viewBox="0 0 24 24"><use href="#i-chevron"/></svg>';
+        title.appendChild(fold);
+
+        fold.addEventListener('click', function(e) {
+            e.stopPropagation();
+            toggleFoldCard(card);
+        });
+
+        title.addEventListener('click', function(e) {
+            /* 标题栏里的按钮 / 下拉框保持原行为，不触发折叠 */
+            if (e.target.closest('button, a, select, input, label')) return;
+            toggleFoldCard(card);
+        });
+    });
+}
+
+function toggleFoldCard(card) {
+    if (!card) return;
+    const open = card.classList.toggle('is-open');
+    const fold = card.querySelector('.card__title .card__fold');
+    if (!fold) return;
+    fold.setAttribute('aria-expanded', open ? 'true' : 'false');
+    fold.setAttribute('aria-label', open ? '收起' : '展开');
+}
+
 // 初始化应用
 function initApp() {
     const versionEl = document.getElementById('appVersion');
@@ -74,6 +112,7 @@ function initApp() {
     initUsb();
     initKeyboardSetting();
     initGamepad();
+    initFoldCards();
     initConvertTool();
 }
 

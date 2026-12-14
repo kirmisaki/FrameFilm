@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>ForFilm</title>
-    <link id="style-sheet" rel="stylesheet" href="css/style.css?v=dev-panel-1">
+    <link id="style-sheet" rel="stylesheet" href="css/style.css?v=fold-1">
     <link rel="stylesheet" href="css/keyboard.css">
     <link rel="stylesheet" href="css/gamepad.css?v=gamepad-3">
     <!-- ARK 通行证版皮肤：默认不生效，连上 FRAMEFILMARK 后由 js/ark-theme.js 激活 -->
@@ -1245,7 +1245,7 @@
                 <div id="screenshot-status" class="field-hint" role="status"></div>
             </div>
 
-            <div class="card">
+            <div class="card card--fold">
                 <div class="card__title">
                     <span class="ic-wrap ic-wrap--mint"><svg class="ic" viewBox="0 0 24 24"><use href="#i-moon"/></svg></span>
                     休眠设置
@@ -1310,7 +1310,7 @@
             </div>
 
             <!-- 蓝牙遥控（0x4E 按键注入）：仅通行证版（FRAMEFILMARK）支持，默认隐藏，连上 ARK 才显示 -->
-            <div id="remote-section" class="card" style="display:none;">
+            <div id="remote-section" class="card card--fold" style="display:none;">
                 <div class="card__title">
                     <span class="ic-wrap ic-wrap--coral"><svg class="ic" viewBox="0 0 24 24"><use href="#i-board"/></svg></span>
                     蓝牙遥控
@@ -1354,7 +1354,7 @@
             </div>
 
             <!-- 设备终端：蓝牙实时日志（0x5E/0x5F，经典固件与 Ark 均支持）+ Web Serial 串口日志，默认显示 -->
-            <div id="device-log-section" class="card">
+            <div id="device-log-section" class="card card--fold">
                 <div class="card__title device-log-card__title">
                     <span class="ic-wrap ic-wrap--coral"><svg class="ic" viewBox="0 0 24 24"><use href="#i-bug"/></svg></span>
                     设备终端
@@ -1383,7 +1383,7 @@
                 <div id="device-log-view" class="debug-log show device-log-view"></div>
             </div>
 
-            <div class="card" id="device-control-card">
+            <div class="card card--fold" id="device-control-card">
                 <div class="card__title">
                     <span class="ic-wrap ic-wrap--sun"><svg class="ic" viewBox="0 0 24 24"><use href="#i-board"/></svg></span>
                     设备控制
@@ -1588,7 +1588,7 @@
             </div>
 
             <!-- 串口烧录：走 Web Serial 整片写固件（等价 idf.py flash），比 BLE OTA 快且能刷 bootloader/分区表 -->
-            <div class="card" id="serial-flash-card">
+            <div class="card card--fold" id="serial-flash-card">
                 <div class="card__title">
                     <span class="ic-wrap ic-wrap--sun"><svg class="ic" viewBox="0 0 24 24"><use href="#i-board"/></svg></span>
                     串口烧录 · 完整固件
@@ -1855,7 +1855,7 @@
 <!-- 串口烧录：esptool-js（内嵌，官方 bundle 转经典脚本，挂 window.ESPTOOL）+ 本仓库的烧录流程 -->
 <script src="js/esptool-js.js"></script>
 <script src="js/serial-flash.js?rev=ci-channel-1"></script>
-<script src="js/main.js?rev=settings-tlv-1"></script>
+<script src="js/main.js?rev=fold-1"></script>
 <script src="js/ark-theme.js?v=prts-3"></script>
 <script src="js/ark-controls.js?v=classic-ext-2"></script>
 </body>

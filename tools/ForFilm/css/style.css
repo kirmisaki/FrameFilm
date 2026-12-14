@@ -253,6 +253,35 @@ body {
 
 .card__title .spacer { margin-left: auto; }
 
+/* 可折叠卡片：默认只留标题，点标题展开（折叠状态只隐藏子元素，展开时不干预原有 display） */
+.card--fold > .card__title {
+    cursor: pointer;
+    user-select: none;
+}
+
+.card--fold:not(.is-open) > *:not(.card__title) { display: none; }
+
+.card--fold:not(.is-open) > .card__title { margin-bottom: 0; }
+
+.card__fold {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    margin-left: auto;
+    padding: 0;
+    color: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+    transition: transform .18s var(--ease-out);
+}
+
+.card__title > .spacer ~ .card__fold { margin-left: 0; }
+
+.card__fold .ic { width: 18px; height: 18px; }
+
+.card--fold.is-open > .card__title .card__fold { transform: rotate(180deg); }
+
 .spacer { margin-left: auto; }
 
 .divider {
