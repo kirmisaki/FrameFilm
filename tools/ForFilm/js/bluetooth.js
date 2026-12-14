@@ -3750,3 +3750,56 @@ function selectDisplayFile() {
         setTimeout(() => sendBleFileDisplayGet().catch(error => console.info('显示状态未读取', error.message)), 500);
     }).catch(function (error) { showMessage(error.message, 'error'); });
 }
+
+/* ===== GB 游戏 ROM 上传（写入设备 /sdcard/gb，仅通行证版 Ark n16r8）=====
+ * 复用通用文件传输（0x03/0x00/0x01/0x02/0x04）；文件名带路径 "gb/xxx.gb"，
+ * 固件侧 service_file_save_start_to 会逐级建目录并以显式路径落盘，
+ * 不参与图片/动图列表刷新。 */
+function triggerGbUpload() {
+    var el = document.getElementById('gbRomFileInput');
+    if (!el) return;
+    if (typeof transferFilmFile !== 'function') {
+        showMessage('当前页面缺少文件传输模块', 'error');
+        return;
+    }
+    el.click();
+}
+
+function gbSanitizeName(name) {
+    var base = String(name || '').replace(/^.*[\\\/]/, '');
+    /* ArkDevice.uploadFile 只接受 A-Za-z0-9 空格 _ . - 与 '/'，其它一律替换 */
+    base = base.replace(/[^A-Za-z0-9 ._-]/g, '_');
+    if (!/\.(gb|gbc)$/i.test(base)) base += '.gb';
+    if (base.length > 58) base = base.slice(0, 48) + base.slice(-10);
+    return base || 'game.gb';
+}
+
+async function gbUploadOne(file, index, total) {
+    var base = gbSanitizeName(file.name);
+    var buf = await file.arrayBuffer();
+    var data = new Uint8Array(buf);
+    if (data.length === 0) throw new Error(base + ' 是空文件');
+    if (data.length > 4 * 1024 * 1024) throw new Error(base + ' 超过 4MB 上限');
+    var target = 'gb/' + base;
+    var tag = total > 1 ? ('(' + (index + 1) + '/' + total + ') ') : '';
+    await transferFilmFile(target, data, function (sent, all) {
+        var pct = all ? Math.round(sent * 100 / all) : 0;
+        showMessage(tag + '上传 ' + base + ' ' + pct + '%', 'info');
+    }, 'GB 游戏上传');
+}
+
+async function handleGbRomUpload(ev) {
+    var input = ev && ev.target ? ev.target : null;
+    var files = input && input.files ? input.files : null;
+    if (!files || !files.length) return;
+    try {
+        for (var i = 0; i < files.length; i++) {
+            await gbUploadOne(files[i], i, files.length);
+        }
+        showMessage('游戏已上传，进入设备「游戏」即可游玩', 'success');
+    } catch (error) {
+        showMessage('游戏上传失败: ' + (error && error.message ? error.message : error), 'error');
+    } finally {
+        if (input) input.value = '';
+    }
+}
