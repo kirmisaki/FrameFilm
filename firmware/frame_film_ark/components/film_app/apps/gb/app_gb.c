@@ -215,6 +215,10 @@ static volatile uint8_t m_playing = 0;
 static uint16_t m_pad_latch = 0;
 static uint8_t  m_pad_latch_frames = 0;
 
+/* 上一帧的 joypad 位图（0 = 按下），用来找"按下沿"去请求手柄中断。
+ * 0x00 是"全按下"，所以起始值不会凭空造出一个边沿。 */
+static uint8_t  m_joyp_prev = 0x00;
+
 /* 手柄界面的「退出游戏」键（0x75 bit10）：读到边沿就置位，由模拟任务消费 */
 static volatile uint8_t m_pad_exit_req = 0;
 
@@ -238,6 +242,7 @@ static uint32_t m_stat_rounds = 0;  /* 窗口内刷屏次数 */
 static uint64_t m_stat_emu_us = 0;  /* 窗口内纯模拟耗时 */
 static uint64_t m_stat_blit_us = 0; /* 窗口内二值化耗时 */
 static uint64_t m_stat_disp_us = 0; /* 窗口内刷屏耗时 */
+static uint32_t m_stat_waits = 0;   /* 窗口内"HALT 等外部事件"的早退次数（日志诊断用） */
 
 /* ---- 页面侧（全部只在 ui_task 上下文访问） ---- */
 static app_shell_t m_shell;
@@ -522,6 +527,17 @@ static uint8_t gb_read_joypad(void)
     if(p & SERVICE_GAMEPAD_DOWN)   jp &= (uint8_t)~JOYPAD_DOWN;
     if(p & SERVICE_GAMEPAD_LEFT)   jp &= (uint8_t)~JOYPAD_LEFT;
     if(p & SERVICE_GAMEPAD_RIGHT)  jp &= (uint8_t)~JOYPAD_RIGHT;
+
+    /* [手柄中断] 真机在按键线被拉低（位 1→0）时请求 INT 0x60。peanut-GB 只做
+     * 轮询、从不产生这个中断，于是"halt 等按键"的 ROM（snake 的标题页就是）
+     * 会停在 halt 上再也醒不过来。这里在按下沿补一次请求；只有游戏自己把
+     * IE 的 bit4 打开时才会真的进中断，其它 ROM 照旧靠轮询读 P1。 */
+    if((uint8_t)(m_joyp_prev & (uint8_t)~jp) != 0)
+    {
+        m_gb.hram_io[IO_IF] |= CONTROL_INTR;
+    }
+    m_joyp_prev = jp;
+
     return jp;
 }
 
@@ -609,6 +625,7 @@ static bool gb_start_game(uint16_t idx)
     /* 首帧：建表 + 跑一帧 + 上屏，让进游戏立刻看到画面 */
     gb_expand_init();
     memset(m_mono, 0x00, GB_MONO_BYTES);   /* 擦掉列表页残留：gb_build_mono 只写中间 480×432 */
+    m_joyp_prev = 0x00;                    /* 新游戏：不吃上一局遗留的"按下沿" */
     m_gb.direct.joypad = gb_read_joypad();
     gb_run_frame(&m_gb);
     gb_build_mono();
@@ -631,6 +648,7 @@ static bool gb_start_game(uint16_t idx)
     m_stat_emu_us  = 0;
     m_stat_blit_us = 0;
     m_stat_disp_us = 0;
+    m_stat_waits   = 0;
 
     if(xTaskCreate(gb_sim_task, "gb_sim", GB_SIM_STACK, NULL, GB_SIM_PRIO, &m_sim_task) != pdPASS)
     {
@@ -772,6 +790,7 @@ static void gb_sim_task(void *arg)
             gb_run_frame(&m_gb);
             m_stat_emu_us  += (uint64_t)(esp_timer_get_time() - e0);
             m_stat_frames++;
+            if(m_gb.gb_halt) m_stat_waits++;   /* halt 让出：等按键中断 */
 
             m_next_frame_us = next_after;
             n++;
@@ -788,7 +807,10 @@ static void gb_sim_task(void *arg)
             break;
         }
 
-        if(draw)
+        /* 游戏停在 HALT 等按键（标题页常见）时画面不变，刷屏纯属白花 197ms ——
+         * 那 197ms 里按键采样也停了，按下去要等一轮才被读到。跳过即可，
+         * 面板本来就停着上一帧。解除 HALT 后自然恢复。 */
+        if(draw && !m_gb.gb_halt)
         {
             const int64_t b0 = esp_timer_get_time();
             gb_build_mono();
@@ -813,12 +835,13 @@ static void gb_sim_task(void *arg)
             uint32_t fps_x10  = (uint32_t)((uint64_t)m_stat_rounds * 10000u / ms);
             uint32_t permille = (uint32_t)((uint64_t)m_stat_frames * GB_FRAME_US / ms);
 
-            sys_logi(GB_TAG, "perf %ums: display %u.%uHz  game %u.%u%%  emu %uus/frame  blit %uus  disp %uus  fault %u",
+            sys_logi(GB_TAG, "perf %ums: display %u.%uHz  game %u.%u%%  emu %uus/frame  blit %uus  disp %uus  wait %u  fault %u",
                      (unsigned)ms, (unsigned)(fps_x10 / 10), (unsigned)(fps_x10 % 10),
                      (unsigned)(permille / 10), (unsigned)(permille % 10),
                      (unsigned)(m_stat_emu_us  / f),
                      (unsigned)(m_stat_blit_us / r),
                      (unsigned)(m_stat_disp_us / r),
+                     (unsigned)m_stat_waits,
                      (unsigned)m_fault_count);
 
             m_stat_t0      = now2;
@@ -827,6 +850,7 @@ static void gb_sim_task(void *arg)
             m_stat_emu_us  = 0;
             m_stat_blit_us = 0;
             m_stat_disp_us = 0;
+            m_stat_waits   = 0;
         }
     }
 

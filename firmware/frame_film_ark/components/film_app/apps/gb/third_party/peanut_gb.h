@@ -1847,6 +1847,16 @@ void __gb_step_cpu(struct gb_s *gb)
 	};
 	static const uint_fast16_t TAC_CYCLES[4] = {1024, 16, 64, 256};
 
+	/* [FrameFilm patch] CPU 停在 HALT 上等中断：直接返回，别碰 IME/栈。
+	 * 下面的派发循环假定"进来时一定有待处理中断"（它无条件清 IME 并压一次 PC），
+	 * 那是靠 halt 之后原地推进 LCD 直到中断到来才成立的。允许宿主在 halt 期间
+	 * 取回控制权（见文件末尾 gb_run_frame 与本函数末尾的说明）之后，这个前提
+	 * 不再成立，必须在这里挡住：否则每进一次就白压两个字节、IME 被清掉，
+	 * 手柄中断再也派不出去。 */
+	if(gb->gb_halt && gb->gb_ime &&
+			(gb->hram_io[IO_IF] & gb->hram_io[IO_IE] & ANY_INTR) == 0)
+		return;
+
 	/* Handle interrupts */
 	/* If gb_halt is positive, then an interrupt must have occurred by the
 	 * time we reach here, because on HALT, we jump to the next interrupt
@@ -3562,7 +3572,19 @@ void __gb_step_cpu(struct gb_s *gb)
 			if (gb->counter.lcd_count < LCD_MODE3_LCD_DRAW_MIN_DURATION)
 				inst_cycles = LCD_MODE3_LCD_DRAW_MIN_DURATION - gb->counter.lcd_count;
 		}
-	} while(gb->gb_halt && (gb->hram_io[IO_IF] & gb->hram_io[IO_IE]) == 0);
+	} while(!gb->gb_frame && gb->gb_halt &&
+		(gb->hram_io[IO_IF] & gb->hram_io[IO_IE]) == 0 &&
+		/* [FrameFilm patch] 原条件只有前两项，即 halt 之后就原地推进 LCD
+		 * 一路等到有中断为止。这对"halt 等 VBlank / 定时器"的常见写法是对的，
+		 * 但 peanut-GB 从不产生 CONTROL_INTR（手柄中断），于是 "halt 等按键"
+		 * 的 ROM（snake 的标题页就是）会永远卡在这个循环里：宿主连
+		 * direct.joypad 都刷新不到，按什么键都没反应。
+		 * 这里加两条收窄：①每跑完一帧就返回宿主（gb_frame 已置位），
+		 * ②只有"时间推进就会到来"的中断（VBlank/STAT/定时器/串口）还开着时
+		 * 才继续原地等；只剩手柄中断时立刻交还，由宿主刷新按键并请求
+		 * CONTROL_INTR，下次进入时函数开头的中断派发会走 0x60 醒来。
+		 * IE 为 0（永久停机）仍按原意跑到帧边界再返回。 */
+		((gb->hram_io[IO_IE] & 0x0F) != 0 || gb->hram_io[IO_IE] == 0));
 	/* If halted, loop until an interrupt occurs. */
 }
 
@@ -3571,7 +3593,17 @@ void gb_run_frame(struct gb_s *gb)
 	gb->gb_frame = false;
 
 	while(!gb->gb_frame)
+	{
 		__gb_step_cpu(gb);
+
+		/* [FrameFilm patch] 已 halt 且没有任何待处理中断：CPU 在等外部事件
+		 * （典型就是手柄中断）。这时先返回宿主，让它在帧节拍里刷新
+		 * direct.joypad 并请求 CONTROL_INTR；下一次调用时由 __gb_step_cpu
+		 * 开头的中断派发进入 0x60，halt 自然解除。
+		 * 早退时 gb_frame 仍为 false，宿主按自己的节拍继续调用即可。 */
+		if(gb->gb_halt && (gb->hram_io[IO_IF] & gb->hram_io[IO_IE]) == 0)
+			break;
+	}
 }
 
 int gb_get_save_size_s(struct gb_s *gb, size_t *ram_size)
