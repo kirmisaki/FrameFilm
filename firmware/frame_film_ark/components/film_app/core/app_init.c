@@ -60,6 +60,7 @@
 #include "app_wallet.h"
 #include "app_tamago.h"
 #include "app_woink.h"
+#include "app_gb.h"
 #endif
 #include "app_boot.h"
 #include "app_boot_cfg.h"
@@ -144,6 +145,7 @@ void film_app_init(void)
     app_manager_register(&g_app_wallet_entry);  // 卡包（仅 n16r8）
     app_manager_register(&g_app_tamago_entry);  // 电子宠物（仅 n16r8）
     app_manager_register(&g_app_woink_entry);   // 喔Ink：NFC 刷华为无源墨水屏（仅 n16r8）
+    app_manager_register(&g_app_gb_entry);      // Game Boy 模拟器（仅 n16r8）
 #endif
 #endif
 #endif

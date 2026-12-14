@@ -18,6 +18,12 @@ design/
 /tools/ark-pass-editor/student-card-psd.png
 /tools/ark-pass-editor/student-palettes/
 
+# Third-party homebrew ROMs for the GB emulator (download locally, don't commit)
+/tools/gb-test-roms/*.gb
+/tools/gb-test-roms/*.gbc
+/tools/gb-test-roms/*.ram
+/tools/gb-test-roms/*.sav
+
 # Generated dependencies and build caches
 node_modules/
 __pycache__/

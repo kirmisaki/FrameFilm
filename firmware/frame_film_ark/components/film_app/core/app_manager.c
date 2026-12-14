@@ -113,7 +113,7 @@ static const app_id_t m_menu_entries[APP_MENU_ENTRY_NUM] = {
 #endif
     APP_ID_TEMPLATE, APP_ID_CLOCK, APP_ID_ANIMATION,
 #if (SYS_NFC_ENABLE == 1)
-    APP_ID_TAMAGO,
+    APP_ID_TAMAGO, APP_ID_GB,
 #endif
     APP_ID_SETTINGS,
 };

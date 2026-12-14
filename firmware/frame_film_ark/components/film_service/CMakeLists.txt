@@ -10,6 +10,7 @@ set(srcs "src/service_init.c"
          "src/service_wifi.c"
          "src/service_update.c"
          "src/service_log.c"
+         "src/service_gamepad.c"
          )
 
 set(public_include "inc")

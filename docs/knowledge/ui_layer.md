@@ -17,10 +17,15 @@
 | 显示层 | 承载 app | 渲染方式 | 面板能力 |
 |---|---|---|---|
 | `APP_LAYER_DIRECT`（直接显示层） | 图片 / 模板 / 动图 | app 自绘整帧 → `hal_epd_display_film()` | 4bpp 彩色、8bpp 彩色、mono |
-| `APP_LAYER_UI`（UI 框架层） | 时钟（及未来 UI app） | LVGL 渲染 → 1bpp 缓冲 → `hal_epd_display_mono()` | 仅 mono |
+| `APP_LAYER_UI`（UI 框架层） | 时钟 / 主菜单 / 设置 / 通行证 / 卡包 / 宠物 / 喔Ink / GB 列表页 | LVGL 渲染 → 1bpp 缓冲 → `hal_epd_display_mono()` | 仅 mono |
 
 **核心约束**：两层**互斥**（不能同时驱动面板）。UI 层依赖 mono 能力，只在 3.7"（面板 ID `0x02`）可用；
 进入 DIRECT 层 app 时 UI 层必须挂起，把面板让出去。
+
+> **同一个 app 内部也能跨层**：GB 模拟器（`APP_ID_GB`）是 UI 层 app，ROM 列表页是普通 LVGL 页面；
+> 开始游戏时由 app 任务调用 `ui_core_pause()` 把面板让给直绘（游戏帧走 `app_render_display_mono()`），
+> 退出时 `ui_core_resume()` 让页面整屏重绘回来。这样"低频交互页"吃到 UI 层的排版/字体/i18n，
+> "高频画面"仍走直绘快刷，不必为了一层切换去拆成两个 app。
 
 ---
 
@@ -414,7 +419,7 @@ app_task                                ui_task
 |---|---|---|---|
 | `IDLE` | 否 | 无 | display 与缓冲已就绪，仅等命令 |
 | `ACTIVE` | 是 | 有 | 正常 UI app 运行 |
-| `PAUSED` | 否 | **保留** | 面板被直绘场景临时占用（当前无调用方，保留能力）|
+| `PAUSED` | 否 | **保留** | 面板被直绘场景临时占用（GB 模拟器游戏期间：`ui_core_pause()` → 直绘 → `ui_core_resume()`）|
 
 **为什么 PAUSED 要保留页面**：暂停是一次短暂的临时占屏，销毁再重建页面毫无必要，也丢失页面内部状态
 （页面内 `lv_timer`、滚动位置等）。
@@ -488,7 +493,10 @@ if(key == INPUT_PRESS_LONG && app_menu_available()) { app_menu_open(); return AP
 > 落地时改成了"菜单本身就是 UI 层页面"，于是 UI app → 主菜单 = 同层换页（`page_exit` + `page_enter`），
 > 只有 UI app → DIRECT app 才跨层。
 > `ui_core_pause()/resume()` 仍保留（用户明确要求 "UI 框架可挂起"，且 `resume` 只在 `PAUSED` 态生效，
-> 重复调用不额外付清场代价），当前唯一调用点是 `app_do_switch()` 的早退分支 —— 兜底"页面曾被直绘占屏暂停"。
+> 重复调用不额外付清场代价）。调用点有两处：`app_do_switch()` 的早退分支（兜底"页面曾被直绘占屏暂停"），
+> 以及 GB 模拟器 —— 列表页保持 ACTIVE，点开始后由 app 任务 `ui_core_pause()` 让出面板给游戏帧，
+> 返回键 `ui_core_resume()` 收回。此时 LVGL 的 `lv_timer_handler` 不再驱动，
+> 不会与 5Hz 的模拟任务抢 CPU。
 
 > **踩过的坑：菜单里选中"当前 app"会让画面看起来卡死。**
 > （针对旧的 DIRECT 封面菜单）`app_do_switch()` 开头有 `if(id == m_current_app && m_app_running) return;` 的早退，
@@ -502,7 +510,7 @@ if(key == INPUT_PRESS_LONG && app_menu_available()) { app_menu_open(); return AP
 |---|---|
 | 主菜单（`APP_ID_MENU`）| app_manager 接管：上/下换选中索引、确认键进入 |
 | UI 层 app，`ACTIVE` | 长按 → app_manager 回主菜单；其余 → `ui_core` → `ops->on_key` |
-| UI 层 app，`PAUSED`（被直绘占屏）| app_manager 与 `ui_core` 都不驱动 UI（当前无调用方）|
+| UI 层 app，`PAUSED`（被直绘占屏）| app_manager 与 `ui_core` 都不驱动 UI；`on_key` 仍会被投递（GB 用它判掉游戏中的列表导航）|
 | DIRECT 层 app | 各 app 自己的按键语义；长按 → app_manager 回主菜单 |
 
 是否需要 `lv_indev`：时钟页无交互，**v1 先只用 `ops->on_key`**，不引入 indev。

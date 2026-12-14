@@ -106,6 +106,7 @@ static const menu_item_t MENU_ITEMS[APP_MENU_ENTRY_NUM] = {
     { "动图",   "ANI", "播放多帧画面，支持调整速度",     "连续播放", "设置中调整播放参数", UI_ICON_ANIMATION },
 #if (SYS_NFC_ENABLE == 1)
     { "宠物",   "PET", "养育电子宠物：喂食 / 游戏 / 管教", "电子宠物", "上下选图标 确认执行", UI_ICON_TAMAGO },
+    { "游戏",   "GB",  "Game Boy 模拟器：玩 SD 卡中的 .gb", "GB 模拟器", "网页手柄操作 返回键退出", UI_ICON_GB },
 #endif
     { "设置",   "SET", "设备信息、连接与系统参数",       "系统管理", "确认键修改当前选项", UI_ICON_SETTINGS },
 };
@@ -121,6 +122,7 @@ static const menu_item_t MENU_ITEMS_EN[APP_MENU_ENTRY_NUM] = {
     {"ANIMATION", "ANI", "FRAME ANIMATION / ADJUSTABLE RATE", "DIRECT", "MONO SESSION REBUILD", UI_ICON_ANIMATION},
 #if (SYS_NFC_ENABLE == 1)
     {"TAMAGO", "PET", "RAISE A PET / FEED, PLAY, DISCIPLINE", "UI", "UP/DOWN PICK, ENTER RUN", UI_ICON_TAMAGO},
+    {"GAMEBOY", "GB", "GAME BOY EMULATOR / PLAY .GB FROM SD", "GB EMULATOR", "WEB GAMEPAD / BACK EXIT", UI_ICON_GB},
 #endif
     {"SETTINGS", "SET", "DEVICE INFO AND SYSTEM PARAMETERS", "UI", "UI PAGE (LOW COST)", UI_ICON_SETTINGS},
 };

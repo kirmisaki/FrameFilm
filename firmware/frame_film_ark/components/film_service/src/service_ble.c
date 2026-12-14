@@ -57,6 +57,7 @@
 #include "service_time.h"
 #include "service_wifi.h"
 #include "service_log.h"
+#include "service_gamepad.h"
 #include "freertos/semphr.h"
 #include "service_monitor.h"
 
@@ -2218,6 +2219,17 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             resp_buf[4] = ble_checksum(resp_buf, 4);
             service_ble_msg_gatts_data_send(resp_buf, sizeof(resp_buf), MSG_BLE_CH1_OUT_DATA);
             sys_logi(BEL_SERVICE_TAG, "Current app id: %d", app_id);
+            break;
+        }
+        case BLE_FILM_TRANS_CH_GAMEPAD_INPUT : // 全屏手柄输入（0x75）
+        {
+            /* payload: 2B 大端位图（1=按下，0x0000=全部松开）。高频状态流，
+               设备不回包：app 层（GB 模拟器等）在自身任务里轮询 service_gamepad_get()。
+               位序与 ForFilm js/gamepad.js 一致。非法长度直接忽略。 */
+            if(cmd->len == 2)
+            {
+                service_gamepad_set((uint16_t)(((uint16_t)cmd->pdata[0] << 8) | cmd->pdata[1]));
+            }
             break;
         }
         case BLE_FILM_TRANS_CH_CTRL_KEY_INJECT : // 远程按键注入（遥控器）

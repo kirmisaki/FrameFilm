@@ -49,6 +49,9 @@ if(CONFIG_ARK_HAS_NFC)
     list(APPEND private_include "apps/tamago")
     list(APPEND srcs "apps/woink/app_woink.c")
     list(APPEND private_include "apps/woink")
+    # Game Boy 模拟器（n16r8）：peanut-GB 单头文件库；列表页是普通 UI 页面
+    list(APPEND srcs "apps/gb/app_gb.c")
+    list(APPEND private_include "apps/gb" "apps/gb/third_party")
     list(APPEND embed_files
          "apps/tamago/frames/frames_idle.bin"
          "apps/tamago/frames/frames_happy.bin"

@@ -117,6 +117,11 @@ static ui_asset_slot_t m_icons[UI_ICON_NUM] = {
       .def = ui_def_icon_woink
 #endif
     },
+    { .code = "gb",        .w = UI_ICON_W, .h = UI_ICON_H,
+#if CONFIG_ARK_HAS_NFC
+      .def = ui_def_icon_gb
+#endif
+    },
 };
 
 /* 自定义徽章的 SD 缓存；没有内置默认图。 */

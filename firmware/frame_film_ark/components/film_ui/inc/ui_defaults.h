@@ -34,4 +34,7 @@ extern const uint8_t ui_def_icon_tamago[800];
 /* 80x80, 800 B */
 extern const uint8_t ui_def_icon_woink[800];
 
+/* 80x80, 800 B */
+extern const uint8_t ui_def_icon_gb[800];
+
 #endif /* __UI_DEFAULTS_H__ */

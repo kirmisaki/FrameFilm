@@ -60,6 +60,7 @@ typedef enum {
     APP_ID_WALLET,         // 卡包（NFC，仅 n16r8；UI 层显示）
     APP_ID_TAMAGO,         // 拓麻歌子（养育玩法，仅 n16r8；UI 层显示）
     APP_ID_WOINK,          // 喔Ink（用 NFC 给华为无源四色墨水屏刷图，仅 n16r8；UI 层显示）
+    APP_ID_GB,             // Game Boy 模拟器（仅 n16r8；UI 层列表页，游戏期间自行切成直绘）
     APP_ID_MAX,
 } app_id_t;
 
@@ -72,7 +73,7 @@ typedef enum {
  * 卡包 / 喔Ink / 宠物只在 n16r8（SYS_NFC_ENABLE）出现。
  */
 #if (SYS_NFC_ENABLE == 1)
-#define APP_MENU_ENTRY_NUM      (9)
+#define APP_MENU_ENTRY_NUM      (10)
 #else
 #define APP_MENU_ENTRY_NUM      (6)
 #endif
@@ -149,6 +150,10 @@ typedef struct {
 #define APP_UI_REQ_BOOT_DONE        (0x04)  // 上行：无负载，开机页进度走完，可以进主菜单了
 #define APP_UI_REQ_ABOUT_SYNC       (0x05)  // 上行：无负载，请求下发「关于」弹窗信息
 #define APP_UI_REQ_UPDATE_CHECK     (0x06)  // 上行：无负载，请求检查并升级最新 CI 固件
+#define APP_UI_REQ_GB_LIST          (0x07)  // 上行：无负载，请求重新扫描 ROM 目录并回发列表快照
+#define APP_UI_REQ_GB_SEL           (0x08)  // 上行：payload = [选中索引(2, 本机字节序)]，仅落盘
+#define APP_UI_REQ_GB_PLAY          (0x09)  // 上行：payload = [选中索引(2, 本机字节序)]，开始游戏
+#define APP_UI_REQ_GB_QUIT          (0x0A)  // 上行：无负载，列表页请求退回上一级（手柄「退出」键）
 #define APP_UI_MSG_MENU_SEL         (0x11)  // 下行：payload = [选中索引(1)]
 #define APP_UI_MSG_SETTINGS_SNAPSHOT (0x13) // 下行：payload = settings_snapshot_t
 #define APP_UI_MSG_STATUS           (0x14)  // 下行：payload = app_status_t
@@ -156,6 +161,9 @@ typedef struct {
 #define APP_UI_MSG_ABOUT_INFO       (0x16)  // 下行：payload = app_about_info_t
 #define APP_UI_MSG_UPDATE_STATUS    (0x17)  // 下行：payload = app_update_status_t
 #define APP_UI_MSG_MODAL_CLOSE      (0x18)  // 下行：无负载，关闭设置页的「关于」弹窗
+#define APP_UI_MSG_GB_LIST          (0x19)  // 下行：payload = { 选中索引(2), ROM 个数(2) }
+#define APP_UI_MSG_GB_ERR           (0x1A)  // 下行：payload = 启动失败原因（UTF-8，无 '\0'）
+#define APP_UI_MSG_GB_EXIT          (0x1B)  // 下行：无负载，用户主动退出游戏（非故障），提示条改为中性文案
 
 /**
  * @brief 「关于」弹窗信息（app_task 采集，ui_task 只渲染）

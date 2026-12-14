@@ -202,6 +202,10 @@ film_service → film_hal → film_sys → ESP-IDF
 | UI 页公共外壳（状态栏 + 居中时间 + 提示行 + 周期 tick） | `firmware/frame_film_ark/components/film_app/core/app_shell.{h,c}` |
 | 开机行为参数（BOOT PAGE / START APP） | `firmware/frame_film_ark/components/film_app/core/app_boot_cfg.{h,c}`（持久化在 `service_param` 的 `app7` 槽位） |
 | 内容 app（图片/模板/时钟/动图/通行证） | `firmware/frame_film_ark/components/film_app/apps/<name>/app_<name>.{h,c}`（一个 app 一个文件夹） |
+| GB 模拟器 app（仅 n16r8，UI 层列表页 + 游戏期间直绘） | `firmware/frame_film_ark/components/film_app/apps/gb/app_gb.c`（内核 `third_party/peanut_gb.h`；列表页走 `app_shell`/`ui_font_*`，开始游戏后 `ui_core_pause()` 让出面板给 mono 快刷） |
+| 游戏手柄输入状态桥（BLE 0x75 → app 轮询） | `firmware/frame_film_ark/components/film_service/src/service_gamepad.c` |
+| GB 游戏上传（ForFilm，写 /sdcard/gb） | `tools/ForFilm/js/bluetooth.js`（`handleGbRomUpload` → `transferFilmFile("gb/xxx.gb")`） |
+| GB 测试 ROM 与参考画面（不含商业 ROM，ROM 文件不入库） | `tools/gb-test-roms/README.md` + `preview/` |
 | Ark 硬件变体切换（n4r2 / n16r8） | `firmware/frame_film_ark/build.ps1` + `CMakePresets.json`（VS Code `ESP-IDF: 选择项目配置`） |
 | SD 可替换图标（FFUI 容器） | `firmware/frame_film_ark/components/film_ui/src/ui_assets.c` + `tools/ui-assets/gen_ui_assets.py` |
 | 协议文档 | `docs/blecmd/blecmd_protocol.md` |
@@ -244,6 +248,7 @@ film_service → film_hal → film_sys → ESP-IDF
 | 心跳/屏幕 | 0x3E-0x42 | 心跳0x3E-0x41, 屏幕参数0x42 |
 | App | 0x45-0x4E | 参数0x45-0x4A, 切换0x4B/查询0x4C, 时间同步0x4D, 遥控按键0x4E（0x43/0x44 仅 dock 键盘键值） |
 | 喔Ink 墨水屏 | 0x70-0x74 | BEGIN0x70 / DATA0x71 / COMMIT0x72 / STATUS0x73 / ABORT0x74（仅 n16r8，直发华为无源四色屏） |
+| 游戏手柄 | 0x75 | GAMEPAD_INPUT：DATA=2B 大端位图（1=按下），设备不回包；ForFilm 全屏手柄发、Ark n16r8 的 GB 模拟器消费（service_gamepad）。bit0~9 = GB 键，**bit10 = 退出游戏**（边沿消费，停模拟器回列表）；备用退出为 L+R 同按 600ms |
 | 系统设置 | 0x62 / 0x6F | TLV 读写自动休眠时长、LED 亮度、Ark 语言/开机画面/启动应用/截图/NFC/蓝牙等（见协议文档 §3.22） |
 
 完整命令表: `docs/blecmd/blecmd_protocol.md` 或 `docs/knowledge/ble_commands.md`

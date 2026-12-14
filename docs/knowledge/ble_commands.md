@@ -169,14 +169,16 @@ TLV = `[TAG(1B)][LEN(1B)][VALUE(LEN B)]...`；查询通道 = 设置通道 + 1；
 
 ## 游戏手柄输入 (0x75) v1.26
 
-> **适用固件**：仅 `frame_film_ark`（模拟器 app 待实现，ForFilm「设置 → 蓝牙遥控 → 游戏手柄」已接入）。
+> **适用固件**：仅 `frame_film_ark`（消费方为 n16r8 的 Game Boy 模拟器 app（`0x45` 号段之外的 `APP_ID_GB`），ForFilm「设置 → 蓝牙遥控 → 游戏手柄」发送）。
 
 | CH | 名称 | 方向 | 数据 | 说明 |
 |----|------|------|------|------|
 | 0x75 | GAMEPAD_INPUT | ↓ | uint16 BE 位图 | 1=按下，0x0000=全部松开；设备不回包 |
 
-位序：bit0 A / bit1 B / bit2 Select / bit3 Start / bit4 Right / bit5 Left / bit6 Up / bit7 Down / bit8 R / bit9 L。
+位序：bit0 A / bit1 B / bit2 Select / bit3 Start / bit4 Right / bit5 Left / bit6 Up / bit7 Down / bit8 R / bit9 L / **bit10 EXIT**。
 
+- bit10 是本项目扩展的「退出游戏」，不是 GB 按键：手柄界面点一下即下发，设备按 0→1 边沿停模拟器、回 ROM 列表。游戏进行中这是手机端唯一的退出方式（0x4E 的 BACK 遥控键归 UI 页，游戏期间 UI 已让出面板）。设备另把 L+R 同按约 600ms 作为备用退出组合
+- ROM 列表页里 B 键等同「返回上一级」（游戏进行中 B 仍是游戏动作键）
 - 与 0x4E 不同：手柄是「按住 / 松开」语义，每次变化发整帧状态，写忙时最新值覆盖
 - 按住期间客户端每 400ms 重发整帧（丢包自愈 + 在按证明）；设备建议 1s 未收到即视为全部松开
 - 退出全屏手柄、断连、页面切后台或失焦时客户端补发 `0x0000`，避免按键卡住
