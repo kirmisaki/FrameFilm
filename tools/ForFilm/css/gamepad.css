@@ -1,0 +1,231 @@
+/* 全屏游戏手柄（蓝牙遥控 → 游戏手柄）· 独立样式
+ *
+ * 遮挡层铺满视口：左侧方向键、右侧 A/B、顶部 L/R、底部 SELECT/START。
+ * 配色全部走全局变量，随 Ark 主题（方角 / 深色）自动切换。
+ */
+
+.gp-screen {
+    --gp-dpad: min(40vw, 52vh, 240px);
+    --gp-face: min(32vw, 44vh, 190px);
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 1300;
+    flex-direction: column;
+    gap: var(--sp-2);
+    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+             max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    color: var(--ink);
+    background: var(--cream);
+    touch-action: none;
+    overscroll-behavior: contain;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.gp-screen.show { display: flex; }
+
+body.gp-locked { overflow: hidden; }
+
+/* —— 顶栏 —— */
+.gp-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+}
+
+.gp-bar__title {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 15px;
+    white-space: nowrap;
+}
+
+.gp-bar__status {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--ink-soft);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gp-bar__exit {
+    flex: 0 0 auto;
+    padding: 7px 16px;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--ink);
+    background: var(--coral);
+    border: var(--line) solid var(--ink);
+    border-radius: var(--r-xs);
+    box-shadow: var(--sh-1);
+    cursor: pointer;
+}
+
+.gp-bar__exit:active {
+    transform: translate(2px, 2px);
+    box-shadow: none;
+}
+
+/* —— 通用按键 —— */
+.gp-key {
+    display: grid;
+    place-items: center;
+    font-family: var(--font-display);
+    font-weight: 700;
+    color: var(--ink);
+    background: var(--paper);
+    border: var(--line) solid var(--ink);
+    box-shadow: var(--sh-1);
+    cursor: pointer;
+}
+
+.gp-key.is-active {
+    background: var(--ink);
+    color: var(--paper);
+}
+
+/* —— L / R —— */
+.gp-shoulder-row {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--sp-3);
+}
+
+.gp-shoulder {
+    flex: 0 0 34%;
+    padding: 9px 0;
+    font-size: 14px;
+    letter-spacing: .08em;
+    border-radius: var(--r-xs);
+}
+
+/* —— 主体：方向键 + A/B —— */
+.gp-stage {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    min-height: 0;
+}
+
+.gp-dpad {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    width: var(--gp-dpad);
+    height: var(--gp-dpad);
+    touch-action: none;
+}
+
+/* 方向键的四个键不单独收事件：由容器按坐标算方向，手指滑动即可换向 */
+.gp-dpad__key {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    font-size: 14px;
+    line-height: 1;
+    color: var(--ink);
+    background: var(--paper);
+    border: var(--line) solid var(--ink);
+    box-shadow: var(--sh-1);
+    pointer-events: none;
+}
+
+.gp-dpad__up { grid-area: 1 / 2; border-radius: var(--r-xs) var(--r-xs) 0 0; }
+.gp-dpad__left { grid-area: 2 / 1; border-radius: var(--r-xs) 0 0 var(--r-xs); }
+.gp-dpad__right { grid-area: 2 / 3; border-radius: 0 var(--r-xs) var(--r-xs) 0; }
+.gp-dpad__down { grid-area: 3 / 2; border-radius: 0 0 var(--r-xs) var(--r-xs); }
+
+.gp-dpad__key.is-active {
+    background: var(--ink);
+    color: var(--paper);
+}
+
+.gp-dpad__hub {
+    grid-area: 2 / 2;
+    display: grid;
+    place-items: center;
+}
+
+.gp-dpad__hub::before {
+    content: '';
+    width: 34%;
+    height: 34%;
+    border-radius: 50%;
+    background: var(--ink-soft);
+    opacity: .35;
+}
+
+.gp-face {
+    position: relative;
+    flex: 0 0 auto;
+    width: var(--gp-face);
+    height: var(--gp-face);
+}
+
+.gp-face .gp-key {
+    position: absolute;
+    width: 48%;
+    height: 48%;
+    border-radius: 50%;
+    font-size: clamp(15px, 3.6vw, 20px);
+}
+
+.gp-face__a { right: 0; top: 2%; }
+.gp-face__b { left: 0; bottom: 2%; }
+
+/* —— SELECT / START —— */
+.gp-center {
+    display: flex;
+    justify-content: center;
+    gap: var(--sp-4);
+    padding-top: var(--sp-1);
+}
+
+.gp-center .gp-key {
+    min-width: 96px;
+    padding: 8px 20px;
+    font-size: 12px;
+    letter-spacing: .1em;
+    border-radius: var(--r-sm);
+}
+
+.gp-hint {
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--ink-soft);
+    text-align: center;
+}
+
+/* —— Ark 主题：与站内其它按钮一致的平面方角风格 —— */
+body.theme-ark .gp-screen { background: var(--ark-bg); }
+
+body.theme-ark :is(.gp-key, .gp-dpad__key, .gp-bar__exit) {
+    border-radius: 0;
+    box-shadow: none;
+    font-family: var(--ark-body);
+}
+
+body.theme-ark :is(.gp-key, .gp-dpad__key) {
+    background: transparent;
+    border-color: var(--ark-line);
+}
+
+body.theme-ark .gp-bar__exit {
+    background: transparent;
+    border-color: var(--ark-line);
+}
+
+body.theme-ark :is(.gp-key, .gp-dpad__key, .gp-bar__exit).is-active {
+    background: var(--ark-accent);
+    border-color: var(--ark-accent);
+    color: var(--ark-bg);
+}
+

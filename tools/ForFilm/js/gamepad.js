@@ -1,0 +1,202 @@
+// 全屏游戏手柄（0x75 GAMEPAD_INPUT）
+//
+// 遥控卡片点「游戏手柄」进入遮挡层：左侧方向键、右侧 A/B、顶部 L/R、底部 SELECT/START。
+// 本文件只负责界面与按压状态，封包与发送在 bluetooth.js（sendGamepadState）。
+// 位图约定与固件一致：bit0 A / bit1 B / bit2 Select / bit3 Start / bit4 Right /
+// bit5 Left / bit6 Up / bit7 Down / bit8 R / bit9 L，1 = 按下。
+
+var GP_BIT = {
+    A: 0x001, B: 0x002, SELECT: 0x004, START: 0x008,
+    RIGHT: 0x010, LEFT: 0x020, UP: 0x040, DOWN: 0x080,
+    R: 0x100, L: 0x200
+};
+
+var GP_KEEPALIVE_MS = 400;    // 按住期间重发整帧：丢包自愈，也向设备证明仍在按
+var GP_DPAD_DEADZONE = 0.26;  // 方向键中心死区（按半径比例）
+
+var gpState = {
+    open: false,
+    mask: 0,
+    pointers: {},       // pointerId -> 位图
+    dpadPointer: null,  // 正在方向键上滑动的手指
+    keepAlive: null
+};
+
+function gpHasPointer(id) {
+    return Object.prototype.hasOwnProperty.call(gpState.pointers, id);
+}
+
+function gpDpadBits(el, event) {
+    var rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return 0;
+    var dx = (event.clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
+    var dy = (event.clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+    var bits = 0;
+    if (dx <= -GP_DPAD_DEADZONE) bits |= GP_BIT.LEFT;
+    else if (dx >= GP_DPAD_DEADZONE) bits |= GP_BIT.RIGHT;
+    if (dy <= -GP_DPAD_DEADZONE) bits |= GP_BIT.UP;
+    else if (dy >= GP_DPAD_DEADZONE) bits |= GP_BIT.DOWN;
+    return bits;
+}
+
+function gpPaint() {
+    var nodes = document.querySelectorAll('#gamepad-screen [data-gp-bit]');
+    for (var i = 0; i < nodes.length; i++) {
+        var bit = parseInt(nodes[i].getAttribute('data-gp-bit'), 10) || 0;
+        nodes[i].classList.toggle('is-active', !!(gpState.mask & bit));
+    }
+}
+
+function gpStopKeepAlive() {
+    if (!gpState.keepAlive) return;
+    clearInterval(gpState.keepAlive);
+    gpState.keepAlive = null;
+}
+
+function gpSyncKeepAlive() {
+    if (gpState.mask) {
+        if (!gpState.keepAlive) {
+            gpState.keepAlive = setInterval(function() {
+                if (!gpState.open || !gpState.mask) {
+                    gpStopKeepAlive();
+                    return;
+                }
+                sendGamepadState(gpState.mask);
+            }, GP_KEEPALIVE_MS);
+        }
+    } else {
+        gpStopKeepAlive();
+    }
+}
+
+// 汇总所有手指的位图后下发；同一包内可同时按下多个键（例如方向斜按 + A）
+function gpApply() {
+    var mask = 0;
+    for (var id in gpState.pointers) {
+        if (gpHasPointer(id)) mask |= gpState.pointers[id];
+    }
+    gpState.mask = mask & 0x3FF;
+    gpPaint();
+    gpSyncKeepAlive();
+    sendGamepadState(gpState.mask);
+}
+
+// 页面被切走 / 失焦时松开全部，避免设备端按键卡在按下状态
+function gpReleaseAll() {
+    if (!gpState.open || !gpState.mask) return;
+    gpState.pointers = {};
+    gpState.dpadPointer = null;
+    gpApply();
+}
+
+function gpBindKey(el) {
+    var bit = parseInt(el.getAttribute('data-gp-bit'), 10) || 0;
+    if (!bit) return;
+
+    el.addEventListener('pointerdown', function(e) {
+        e.preventDefault();
+        try { el.setPointerCapture(e.pointerId); } catch (err) { /* 老浏览器无捕获也能靠 pointerup 收尾 */ }
+        gpState.pointers[e.pointerId] = bit;
+        gpApply();
+    });
+
+    function release(e) {
+        if (!gpHasPointer(e.pointerId)) return;
+        delete gpState.pointers[e.pointerId];
+        gpApply();
+    }
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+    el.addEventListener('lostpointercapture', release);
+}
+
+// 方向键整体接管指针：按坐标算方向，手指滑动可连续换向，斜按同时上报两个方向
+function gpBindDpad(el) {
+    el.addEventListener('pointerdown', function(e) {
+        e.preventDefault();
+        try { el.setPointerCapture(e.pointerId); } catch (err) { /* 同上 */ }
+        gpState.dpadPointer = e.pointerId;
+        gpDpadMove(el, e);
+    });
+
+    el.addEventListener('pointermove', function(e) {
+        if (gpState.dpadPointer !== e.pointerId) return;
+        e.preventDefault();
+        gpDpadMove(el, e);
+    });
+
+    function release(e) {
+        if (gpState.dpadPointer !== e.pointerId) return;
+        gpState.dpadPointer = null;
+        delete gpState.pointers[e.pointerId];
+        gpApply();
+    }
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+    el.addEventListener('lostpointercapture', release);
+}
+
+function gpDpadMove(el, event) {
+    var bits = gpDpadBits(el, event);
+    if (bits) gpState.pointers[event.pointerId] = bits;
+    else delete gpState.pointers[event.pointerId];
+    gpApply();
+}
+
+function openGamepad() {
+    if (typeof currentDeviceType !== 'undefined' && currentDeviceType !== 'FRAMEFILMARK') {
+        showMessage('全屏手柄仅通行证版（FRAMEFILMARK）支持', 'warning');
+        return;
+    }
+    if (!device || !device.gatt || !device.gatt.connected || !characteristic) {
+        showMessage('请先连接设备', 'error');
+        return;
+    }
+    var screen = document.getElementById('gamepad-screen');
+    if (!screen) return;
+
+    gpState.open = true;
+    gpState.pointers = {};
+    gpState.dpadPointer = null;
+    screen.classList.add('show');
+    document.body.classList.add('gp-locked');
+    gpApply();   // 顺带发一帧 0x0000，清掉设备侧可能残留的按下状态
+}
+
+function closeGamepad() {
+    var screen = document.getElementById('gamepad-screen');
+    if (!screen || !gpState.open) return;
+    gpState.open = false;
+    gpState.pointers = {};
+    gpState.dpadPointer = null;
+    gpStopKeepAlive();
+    screen.classList.remove('show');
+    document.body.classList.remove('gp-locked');
+    gpState.mask = 0;
+    gpPaint();
+    sendGamepadState(0);
+}
+
+function initGamepad() {
+    var screen = document.getElementById('gamepad-screen');
+    if (!screen) return;
+
+    /* 手柄按钮长按会触发系统菜单 / 选中文字，统一禁掉 */
+    screen.addEventListener('contextmenu', function(e) { e.preventDefault(); });
+
+    var keys = screen.querySelectorAll('[data-gp-bit].gp-key');
+    for (var i = 0; i < keys.length; i++) gpBindKey(keys[i]);
+
+    var dpad = document.getElementById('gamepad-dpad');
+    if (dpad) gpBindDpad(dpad);
+
+    window.addEventListener('blur', gpReleaseAll);
+    document.addEventListener('visibilitychange', function() {
+        if (document.hidden) gpReleaseAll();
+    });
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape' && gpState.open) closeGamepad();
+    });
+
+    gpPaint();
+}

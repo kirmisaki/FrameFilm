@@ -332,6 +332,7 @@ const BLE_FILM_TRANS_CH_CTRL_KEYBOARD_KEY_SET = 0x43;
 const BLE_FILM_TRANS_CH_CTRL_KEYBOARD_KEY_GET = 0x44;
 const BLE_FILM_TRANS_CH_CTRL_TIME_SYNC = 0x4D;
 const BLE_FILM_TRANS_CH_CTRL_KEY_INJECT = 0x4E;
+const BLE_FILM_TRANS_CH_GAMEPAD_INPUT = 0x75;   // 手柄输入：2B 大端按键位图，设备不回包
 const BLE_FILM_TRANS_CH_DEVICE_NAME_GET = 0x54;
 const BLE_FILM_TRANS_CH_DEVICE_NAME_SET = 0x55;
 const BLE_FILM_TRANS_CH_BUILD_INFO_GET = 0x56;
@@ -2441,6 +2442,57 @@ function syncRemoteAvailability() {
     const doubleBtn = document.getElementById('remote-double-btn');
     if (doubleBtn) {
         doubleBtn.style.display = (currentDeviceType === 'FRAMEFILMARK' && remoteWalletCapable) ? '' : 'none';
+    }
+    /* 手柄（0x75）同样是 Ark 专属：设备断连或换机型时退出遮挡层，
+       避免对着已断开的设备继续按 */
+    if (currentDeviceType !== 'FRAMEFILMARK' && typeof closeGamepad === 'function') closeGamepad();
+}
+
+// ==================== 游戏手柄输入（0x75） ====================
+// 与 0x4E 遥控不同：手柄是「按住 / 松开」语义，DATA 为 2 字节大端按键位图（1 = 按下），
+// 设备不回包。连接端只维护当前状态，写队列忙时用最新值覆盖（高频输入允许丢掉中间帧）。
+// 位序与固件约定一致：bit0 A / bit1 B / bit2 Select / bit3 Start / bit4 Right /
+// bit5 Left / bit6 Up / bit7 Down / bit8 R / bit9 L。
+let gamepadWriteBusy = false;
+let gamepadQueuedMask = null;
+
+function sendGamepadState(mask) {
+    if (!device || !server || !characteristic) return;
+    gamepadQueuedMask = (mask | 0) & 0x3FF;
+    if (gamepadWriteBusy) return;
+    flushGamepadState();
+}
+
+async function flushGamepadState() {
+    if (gamepadQueuedMask === null) return;
+    if (!device || !server || !characteristic || !device.gatt || !device.gatt.connected) {
+        gamepadQueuedMask = null;
+        return;
+    }
+    const mask = gamepadQueuedMask;
+    gamepadQueuedMask = null;
+
+    const packet = new Uint8Array(6);
+    packet[0] = BLE_CMD_HEAD;
+    packet[1] = BLE_FILM_TRANS_CH_GAMEPAD_INPUT;
+    packet[2] = 2;
+    packet[3] = (mask >> 8) & 0xFF;
+    packet[4] = mask & 0xFF;
+    packet[5] = calculateChecksum(packet, 5);
+
+    gamepadWriteBusy = true;
+    try {
+        /* 手柄要的是低延迟：特征支持无响应写就走它，省掉逐包等确认 */
+        if (arkBulkWriteSupported()) {
+            await characteristic.writeValueWithoutResponse(packet);
+        } else {
+            await characteristic.writeValue(packet);
+        }
+    } catch (error) {
+        debugLog('手柄输入发送失败: ' + error.message, 'error');
+    } finally {
+        gamepadWriteBusy = false;
+        if (gamepadQueuedMask !== null) flushGamepadState();
     }
 }
 

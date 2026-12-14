@@ -73,6 +73,7 @@ function initApp() {
     initBluetooth();
     initUsb();
     initKeyboardSetting();
+    initGamepad();
     initConvertTool();
 }
 

@@ -2,7 +2,7 @@
 
 > AI 开发快速参考 — 完整命令列表、数据格式、使用示例
 >
-> 协议在冰箱贴固件（`frame_film` 三机型 / `frame_film_ark` 单机型）**同源**（命令值与回包格式一致）；但 **app 通道（`0x45~0x4F`、含 App 控制/参数/时间同步/远程按键/动图按名播放）只有 `frame_film_ark` 实现**，`frame_film` 会直接忽略（其命令表止于 `0x00~0x42`）；底座 `frame_film_dock` 另有专属通道。
+> 协议在冰箱贴固件（`frame_film` 三机型 / `frame_film_ark` 单机型）**同源**（命令值与回包格式一致）；但 **app 通道（`0x45~0x4F`、含 App 控制/参数/时间同步/远程按键/动图按名播放）只有 `frame_film_ark` 实现**，`frame_film` 会直接忽略（其命令表止于 `0x00~0x42`）；`0x75` 游戏手柄输入同样仅 Ark；底座 `frame_film_dock` 另有专属通道。
 
 ## 数据包格式
 
@@ -166,6 +166,22 @@ TLV = `[TAG(1B)][LEN(1B)][VALUE(LEN B)]...`；查询通道 = 设置通道 + 1；
 
 - state：0 检测中 / 1 已检测到屏幕 / 2 接收中 / 3 刷屏中 / 4 完成 / 5 失败
 - 详见 `docs/blecmd/blecmd_protocol.md` §4.24
+
+## 游戏手柄输入 (0x75) v1.26
+
+> **适用固件**：仅 `frame_film_ark`（模拟器 app 待实现，ForFilm「设置 → 蓝牙遥控 → 游戏手柄」已接入）。
+
+| CH | 名称 | 方向 | 数据 | 说明 |
+|----|------|------|------|------|
+| 0x75 | GAMEPAD_INPUT | ↓ | uint16 BE 位图 | 1=按下，0x0000=全部松开；设备不回包 |
+
+位序：bit0 A / bit1 B / bit2 Select / bit3 Start / bit4 Right / bit5 Left / bit6 Up / bit7 Down / bit8 R / bit9 L。
+
+- 与 0x4E 不同：手柄是「按住 / 松开」语义，每次变化发整帧状态，写忙时最新值覆盖
+- 按住期间客户端每 400ms 重发整帧（丢包自愈 + 在按证明）；设备建议 1s 未收到即视为全部松开
+- 退出全屏手柄、断连、页面切后台或失焦时客户端补发 `0x0000`，避免按键卡住
+
+详见 `docs/blecmd/blecmd_protocol.md` §3.24 / §4.25。
 
 ## 播放模式枚举
 > **[已废弃]** 下列 CTRL_MODE (0x20) 枚举已下线，播放模式语义下移到图片 app 参数通道（`0x45` 的 `play_mode` / `auto_interval`）。
