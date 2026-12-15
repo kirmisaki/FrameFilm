@@ -27,20 +27,21 @@ TITLE = ROOT / "assets/fonts/NotoSansCJKsc-Bold.otf"
 # 新增 app_font_title / app_font_hero 文案时，把新字补进对应的表（漏字不会报错，
 # 上屏时只会缺字形）。
 LARGE_TEXT = {
-    24: " 图片通行证模板时钟动图设置卡包宠物",
+    24: " 图片通行证模板时钟动图设置卡包宠物游戏",
     36: " 通行证已休眠",
 }
 LARGE_TEXT_NFC = {
     24: "喂食正餐零食猜大小状态已离开得分第▲▼0123456789/喔Ink"
-        "正在检测墨水屏幕线接收图片刷新完成失败"
-        "游戏",  # 主菜单 GB 条目名（app_font_menu_name → ui_font_24）
+        "正在检测墨水屏幕线接收图片刷新完成失败",
     36: "本局猜中错TAMAGO0123456789%",
 }
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.S)
 
 # 只在带 NFC 的 n16r8 固件里编译的 app：它们的中文文案不该进 n4r2 的正文子集，
 # 否则 n4r2 的 1900K app 分区会被挤爆（约 10KB）。
-NFC_ONLY_APPS = {"wallet", "tamago", "woink", "gb"}
+# gb 不在其中：GB 模拟器由 ARK_HAS_GB 控制，n4r2 也编，界面文案必须是中文，
+# 它的 ROM 文件名则按变体换字体（n16r8 用 wallet 字库，n4r2 用 UNSCII）。
+NFC_ONLY_APPS = {"wallet", "tamago", "woink"}
 
 
 def characters(include_nfc: bool = True) -> list[int]:

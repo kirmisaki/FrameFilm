@@ -1,6 +1,6 @@
 # GB 测试 ROM
 
-用于验证 `firmware/frame_film_ark`（n16r8）里的 GB 模拟器（`film_app/apps/gb` + peanut-GB 内核）。
+用于验证 `firmware/frame_film_ark`（n16r8 / n4r2）里的 GB 模拟器（`film_app/apps/gb` + peanut-GB 内核）。
 
 **全部为公开发布的 homebrew / 测试 ROM，不含任何商业游戏。** 需要跑商业游戏请自备合法卡带转储。
 ROM 文件不入库（见根目录 `.gitignore`），本目录只提交这份说明与 `preview/` 下的参考图。

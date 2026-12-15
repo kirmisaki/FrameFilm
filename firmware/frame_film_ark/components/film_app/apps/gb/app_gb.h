@@ -2,11 +2,13 @@
 #define __APP_GB_H__
 
 /*********************************************************************
- * Game Boy 模拟器 app（仅 Ark n16r8）
+ * Game Boy 模拟器 app（Ark 双变体，CONFIG_ARK_HAS_GB）
  *
- * 走 DIRECT 直绘层：模拟器把 160×144 画面二值化、3 倍放大后直接交给
- * hal_epd 的 mono 快刷上屏，不经过 LVGL。控制来自 ForFilm 全屏手柄
- * （BLE 0x75 → service_gamepad），本机三按键作为兜底方向输入。
+ * 单 app 跨两层：ROM 列表页是普通 UI 页面（app_shell + LVGL），选中后
+ * 调 ui_core_pause() 把面板交给模拟器直绘 —— 160×144 画面二值化、3 倍
+ * 放大后走 hal_epd 的 mono 快刷，退出时 ui_core_resume() 重绘列表页。
+ * 控制来自 ForFilm 全屏手柄（BLE 0x75 → service_gamepad）；设备物理键
+ * 负责列表导航，n4r2 无 BACK 键时双击确认键退出。
  *********************************************************************/
 
 #include "app_interface.h"

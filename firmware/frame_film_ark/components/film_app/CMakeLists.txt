@@ -49,9 +49,6 @@ if(CONFIG_ARK_HAS_NFC)
     list(APPEND private_include "apps/tamago")
     list(APPEND srcs "apps/woink/app_woink.c")
     list(APPEND private_include "apps/woink")
-    # Game Boy 模拟器（n16r8）：peanut-GB 单头文件库；列表页是普通 UI 页面
-    list(APPEND srcs "apps/gb/app_gb.c")
-    list(APPEND private_include "apps/gb" "apps/gb/third_party")
     list(APPEND embed_files
          "apps/tamago/frames/frames_idle.bin"
          "apps/tamago/frames/frames_happy.bin"
@@ -63,6 +60,14 @@ endif()
 
 if(CONFIG_ARK_SCREENSHOT)
     list(APPEND srcs "core/app_screenshot.c")
+endif()
+
+# Game Boy 模拟器：peanut-GB 单头文件库，列表页是普通 UI 页面。
+# 与 NFC 无关（两变体都有 PSRAM 可跑），由 ARK_HAS_GB 单独开关；
+# 文件名用哪套字库见 app_gb.c 的 gb_pg_font_name()。
+if(CONFIG_ARK_HAS_GB)
+    list(APPEND srcs "apps/gb/app_gb.c")
+    list(APPEND private_include "apps/gb" "apps/gb/third_party")
 endif()
 
 idf_component_register(SRCS ${srcs}

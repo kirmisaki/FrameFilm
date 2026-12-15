@@ -5,7 +5,7 @@
  * Copyright (c) 2026 kiritro
  *
  * FileName : /film_app/apps/gb/app_gb.c
- * Description: Game Boy 模拟器 app（UI 层 + 直绘切换，仅 Ark n16r8）
+ * Description: Game Boy 模拟器 app（UI 层 + 直绘切换，Ark 双变体，CONFIG_ARK_HAS_GB）
  *
  *   页面：ROM 选择页是普通 LVGL 页面，与主菜单共用外壳（状态栏 / 底部提示行）、
  *         字体与版式语汇（表头 + 弹性横线 + 序号、选中行实心反白、描边面板）。
@@ -34,6 +34,7 @@
 #pragma GCC diagnostic ignored "-Wunused-but-set-variable"
 
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 #include <strings.h>
 #include <dirent.h>
@@ -43,6 +44,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "sys_cfg.h"        /* SYS_NFC_ENABLE：决定文件名用哪套字库 */
 #include "sys_log.h"
 #include "hal_epd.h"
 #include "hal_input.h"      /* HAL_INPUT_HAS_BACK_KEY：决定操作说明写"返回键"还是"双击" */
@@ -76,7 +78,10 @@
 #define GB_DIR              "/sdcard/gb"
 #define GB_MAX_ROMS         (48)
 #define GB_ROM_NAME_MAX     (64)   /* 单条文件名上限，同时决定 m_roms 的静态占用（48×64B） */
-#define GB_ROM_BYTES_MAX    (4 * 1024 * 1024)   /* 单 ROM 上限，整份进 PSRAM */
+/* 单 ROM 上限由 PSRAM 容量决定，不是 flash：整份 ROM 进 PSRAM，再叠约 97KB
+ * 模拟器缓冲。n16r8（8MB Octal）给 4MB，n4r2（2MB Quad）给 1.5MB，
+ * 否则大 ROM 会先过大小检查、再在 malloc 上失败（错误信息也不如"ROM 太大"清楚）。 */
+#define GB_ROM_BYTES_MAX    ((size_t)CONFIG_ARK_GB_ROM_MAX_KB * 1024u)
 
 #define GB_LCD_W            (160)
 #define GB_LCD_H            (144)
@@ -204,6 +209,7 @@ static char     m_roms[GB_MAX_ROMS][GB_ROM_NAME_MAX];
 static uint16_t m_rom_count = 0;
 
 static const char *m_err = NULL;   /* 最近一次启动失败的原因（已按语言选好的静态串） */
+static char        m_err_msg[40];  /* 带数字的失败原因（ROM 上限），m_err 指向它 */
 
 static uint16_t m_sel = 0;         /* app 任务侧的选中索引（页面选谁就是谁，用于落盘） */
 static uint8_t  m_session = 0;
@@ -436,11 +442,24 @@ static bool gb_load_rom(uint16_t idx)
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if(sz <= 0 || sz > GB_ROM_BYTES_MAX)
+    /* sz 为 long，先挡掉负值（ftell 失败）再做无符号比较，免得负值被折成
+     * 特大数误报成"超限"。上限按变体由 CONFIG_ARK_GB_ROM_MAX_KB 给出
+     * （n4r2 1536KB / n16r8 4096KB），提示里带实际数值。 */
+    if(sz <= 0 || (uint64_t)sz > (uint64_t)GB_ROM_BYTES_MAX)
     {
-        sys_logw(GB_TAG, "rom size invalid: %ld", sz);
-        m_err = (sz > GB_ROM_BYTES_MAX) ? app_text("ROM 超过 4MB", "ROM OVER 4MB")
-                                        : app_text("文件是空的", "EMPTY ROM");
+        sys_logw(GB_TAG, "rom size invalid: %ld (max %uKB)", sz,
+                 (unsigned)CONFIG_ARK_GB_ROM_MAX_KB);
+        if(sz <= 0)
+        {
+            m_err = app_text("文件是空的", "EMPTY ROM");
+        }
+        else
+        {
+            snprintf(m_err_msg, sizeof(m_err_msg), "%s %uKB",
+                     app_text("ROM 超过", "ROM OVER"),
+                     (unsigned)CONFIG_ARK_GB_ROM_MAX_KB);
+            m_err = m_err_msg;
+        }
         fclose(f);
         return false;
     }
@@ -971,13 +990,22 @@ static lv_obj_t *gb_pg_rule(lv_obj_t *parent, int x, int y, int w)
  * @brief ROM 文件名用哪套字库
  *
  * 文件名是用户自己起的，可能含中文（"魂斗罗.gb"）。正文 14/18px 子集只收录
- * 固件源码里出现过的字，盖不住任意汉字，故这里用卡包那张"用户文本"字库
- * （18px + GB2312 一级汉字，3755 字）。它与 GB app 同属 n16r8 条件编译，
- * 只有 n16r8 才链接这个符号。
+ * 固件源码里出现过的字，盖不住任意汉字，故 n16r8 用卡包那张"用户文本"字库
+ * （18px + GB2312 一级汉字，3755 字，约 190KB）。
+ *
+ * n4r2 用不了它：1920K 的 app 分区放不下第二份中文字库（实测带上就超限 19.7KB）。
+ * 那边退回 lv_font_unscii_16（纯 ASCII 16px，与列表页序号同一套，零额外占用），
+ * 代价是中文 ROM 名显示为空白 —— 游戏照常能跑，GB ROM 的 8.3 短名和 homebrew
+ * 基本都是 ASCII。GB 自己的界面文案仍是中文，那些字进了 n4r2 的正文子集
+ * （gen_fonts.py 不再把 gb 排除在 n4r2 之外）。
  */
 static const lv_font_t *gb_pg_font_name(void)
 {
+#if (SYS_NFC_ENABLE == 1)
     return &ui_font_wallet_name;
+#else
+    return &lv_font_unscii_16;
+#endif
 }
 
 /* 选中索引换了：整页与之相关的控件一起更新（不重建控件，LVGL 只重绘脏区） */

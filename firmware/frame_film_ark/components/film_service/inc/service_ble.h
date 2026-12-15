@@ -198,9 +198,10 @@ extern "C"{
 
 /* 游戏手柄输入（仅 Ark，配合模拟器 app）：DATA = 2 字节大端按键位图，1=按下。
    bit0 A / bit1 B / bit2 Select / bit3 Start / bit4 Right / bit5 Left /
-   bit6 Up / bit7 Down / bit8 R / bit9 L。设备不回包（高频实时输入，允许丢包）。
-   模拟器 app 尚未实现，固件暂不处理该号；ForFilm「设置 → 蓝牙遥控 → 游戏手柄」
-   已按此协议下发，通道号放在 0x70~0x74 喔Ink 之后顺延。 */
+   bit6 Up / bit7 Down / bit8 R / bit9 L / bit10 EXIT（停模拟器回列表）。
+   设备不回包（高频实时输入，允许丢包）。
+   消费方是 film_app 的 GB 模拟器，由 CONFIG_ARK_HAS_GB 控制、两变体都编，
+   app 自己的任务轮询 service_gamepad_get()；ForFilm「设置 → 蓝牙遥控 → 游戏手柄」发送。 */
 #define BLE_FILM_TRANS_CH_GAMEPAD_INPUT                   (0x75)
 
 /* 蓝牙设备名 = 编译期前缀 "FRAMEFILMARK-" (13B) + 可配置后缀 (1..16B)，完整名上限 29B

@@ -60,23 +60,25 @@ typedef enum {
     APP_ID_WALLET,         // 卡包（NFC，仅 n16r8；UI 层显示）
     APP_ID_TAMAGO,         // 拓麻歌子（养育玩法，仅 n16r8；UI 层显示）
     APP_ID_WOINK,          // 喔Ink（用 NFC 给华为无源四色墨水屏刷图，仅 n16r8；UI 层显示）
-    APP_ID_GB,             // Game Boy 模拟器（仅 n16r8；UI 层列表页，游戏期间自行切成直绘）
+    APP_ID_GB,             // Game Boy 模拟器（两变体均可；UI 层列表页，游戏期间自行切成直绘）
     APP_ID_MAX,
 } app_id_t;
 
 /**
  * @brief 主菜单轮播的条目数
  *
- * 轮播 = 内容 app 卡片（图片 / 通行证 / [卡包] / [喔Ink] / 模板 / 时钟 / 动图 / [宠物]）+ 系统设置；
- * APP_ID_MENU 自身不是可选项（它就是菜单）。
+ * 轮播 = 内容 app 卡片（图片 / 通行证 / [卡包] / [喔Ink] / 模板 / 时钟 / 动图 / [宠物] / [游戏]）
+ *        + 系统设置；APP_ID_MENU 自身不是可选项（它就是菜单）。
  * 显示顺序由 app_manager 的 m_menu_entries 定义，UI 页面侧的视觉表需与其一致。
- * 卡包 / 喔Ink / 宠物只在 n16r8（SYS_NFC_ENABLE）出现。
+ * 卡包 / 喔Ink / 宠物只在 n16r8（SYS_NFC_ENABLE）出现；游戏由 ARK_HAS_GB
+ * 单独控制，不再跟着 NFC 走（n4r2 也编）。
  */
-#if (SYS_NFC_ENABLE == 1)
-#define APP_MENU_ENTRY_NUM      (10)
-#else
-#define APP_MENU_ENTRY_NUM      (6)
-#endif
+#define APP_MENU_ENTRY_BASE     (6)   /* 图片/通行证/模板/时钟/动图/设置 */
+#define APP_MENU_ENTRY_NFC      (3)   /* 卡包/喔Ink/宠物 */
+#define APP_MENU_ENTRY_GB       (1)   /* 游戏 */
+#define APP_MENU_ENTRY_NUM      (APP_MENU_ENTRY_BASE + \
+                                 (SYS_NFC_ENABLE ? APP_MENU_ENTRY_NFC : 0) + \
+                                 (SYS_GB_ENABLE  ? APP_MENU_ENTRY_GB  : 0))
 
 /**
  * @brief 显示层归属

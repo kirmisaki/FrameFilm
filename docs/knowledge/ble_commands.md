@@ -169,7 +169,7 @@ TLV = `[TAG(1B)][LEN(1B)][VALUE(LEN B)]...`；查询通道 = 设置通道 + 1；
 
 ## 游戏手柄输入 (0x75) v1.26
 
-> **适用固件**：仅 `frame_film_ark`（消费方为 n16r8 的 Game Boy 模拟器 app（`0x45` 号段之外的 `APP_ID_GB`），ForFilm「设置 → 蓝牙遥控 → 游戏手柄」发送）。
+> **适用固件**：仅 `frame_film_ark`（消费方为 Game Boy 模拟器 app，即 `0x45` 号段之外的 `APP_ID_GB`；由 `CONFIG_ARK_HAS_GB` 控制，**n16r8 与 n4r2 都编**。ForFilm「设置 → 蓝牙遥控 → 游戏手柄」发送）。
 
 | CH | 名称 | 方向 | 数据 | 说明 |
 |----|------|------|------|------|

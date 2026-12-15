@@ -18,6 +18,36 @@ menu "Ark hardware"
             n4r2 (4MB flash) turns this off to save flash and to keep the
             UP key single-click latency at 50ms.
 
+    config ARK_HAS_GB
+        bool "Game Boy emulator app"
+        default n
+        help
+            Build the Game Boy app (peanut-GB single-header core) and
+            register it in the main menu. Needs PSRAM: the ROM is loaded
+            whole into PSRAM and the emulator keeps one 43KB mono frame
+            plus a 23KB 160x144 frame buffer there.
+
+            ROM names go through ui_font_wallet_name when ARK_HAS_NFC is
+            on (that font carries GB2312 level-1 hanzi, ~190KB). n4r2's
+            1920K app partition cannot hold a second copy, so without NFC
+            the list page falls back to lv_font_unscii_16 and non-ASCII
+            ROM names render blank. Its GB UI wording still shows, because
+            gen_fonts.py collects the gb app's strings into the n4r2 body
+            subset.
+
+    config ARK_GB_ROM_MAX_KB
+        int "Max GB ROM size accepted (KB)"
+        depends on ARK_HAS_GB
+        range 256 8192
+        default 4096 if ARK_HAS_NFC
+        default 1536
+        help
+            Upper bound on a single .gb file; a bigger file is rejected
+            before it is read. Limited by PSRAM, not by flash: the ROM is
+            loaded whole into PSRAM on top of ~97KB of emulator buffers.
+            n16r8 (8MB Octal) takes 4MB; n4r2 (2MB Quad) takes 1.5MB so
+            the emulator still gets its buffers.
+
     config ARK_INPUT_BACK_KEY
         bool "Fourth key: BACK on GPIO18 (n16r8)"
         default n

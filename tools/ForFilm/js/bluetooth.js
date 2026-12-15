@@ -3751,7 +3751,7 @@ function selectDisplayFile() {
     }).catch(function (error) { showMessage(error.message, 'error'); });
 }
 
-/* ===== GB 游戏 ROM 上传（写入设备 /sdcard/gb，仅通行证版 Ark n16r8）=====
+/* ===== GB 游戏 ROM 上传（写入设备 /sdcard/gb，通行证版 Ark，n4r2 / n16r8 均支持）=====
  * 复用通用文件传输（0x03/0x00/0x01/0x02/0x04）；文件名带路径 "gb/xxx.gb"，
  * 固件侧 service_file_save_start_to 会逐级建目录并以显式路径落盘，
  * 不参与图片/动图列表刷新。 */
@@ -3779,7 +3779,7 @@ async function gbUploadOne(file, index, total) {
     var buf = await file.arrayBuffer();
     var data = new Uint8Array(buf);
     if (data.length === 0) throw new Error(base + ' 是空文件');
-    if (data.length > 4 * 1024 * 1024) throw new Error(base + ' 超过 4MB 上限');
+    if (data.length > 4 * 1024 * 1024) throw new Error(base + ' 超过 4MB 上限（n4r2 仅支持 1.5MB 以内）');
     var target = 'gb/' + base;
     var tag = total > 1 ? ('(' + (index + 1) + '/' + total + ') ') : '';
     await transferFilmFile(target, data, function (sent, all) {

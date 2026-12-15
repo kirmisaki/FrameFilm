@@ -118,7 +118,7 @@ static ui_asset_slot_t m_icons[UI_ICON_NUM] = {
 #endif
     },
     { .code = "gb",        .w = UI_ICON_W, .h = UI_ICON_H,
-#if CONFIG_ARK_HAS_NFC
+#if CONFIG_ARK_HAS_GB
       .def = ui_def_icon_gb
 #endif
     },

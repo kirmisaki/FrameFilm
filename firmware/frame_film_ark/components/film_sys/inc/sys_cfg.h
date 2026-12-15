@@ -29,6 +29,14 @@ extern "C" {
 #define SYS_NFC_ENABLE                 0
 #endif
 
+// Game Boy 模拟器：两个变体都能编（都带 PSRAM），由 CONFIG_ARK_HAS_GB 控制。
+// 与 NFC 解耦：n16r8 关掉 GB 仍保留卡包，n4r2 开 GB 也不需要 NFC。
+#if CONFIG_ARK_HAS_GB
+#define SYS_GB_ENABLE                  1
+#else
+#define SYS_GB_ENABLE                  0
+#endif
+
 
 // App 切换交互模式三选一
 #define SYS_APP_SWITCH_NONE            0   // 关闭按键切换（BLE 远程切换仍有效，纯相框）
