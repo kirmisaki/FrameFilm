@@ -157,11 +157,13 @@
 #define GB_FRAME_US         (16743)
 #define GB_CATCHUP_MAX_FR   (20u)     /* 落后超过这么多帧就把欠账丢掉，避免长时间阻塞后暴追 */
 
-/* 两次上屏的最小间隔。mono 刷屏本身是同步阻塞的（disp ≈ 197ms），天然就把
- * 上屏频率限制在 ~5Hz；此前这里又设 180ms，且 m_last_disp_us 在刷屏结束后才
- * 更新，结果实际周期变成 197+180≈377ms（只有 2.6Hz）。设为 0 后刷完直接补帧
- * 并上下一帧，接近面板上限。 */
-#define GB_DISPLAY_MIN_US   (0)
+/* 两次上屏的最小间隔（从发起一帧算起）。
+ * mono 刷新走异步接口：hal_epd_display_mono_start 推完 SPI（约 36ms）发完 REF
+ * 就返回，面板后续约 150ms 的 BUSY 等待与模拟重叠，下次提交前
+ * hal_epd_display_mono_wait 补等收尾。面板一帧周期约 197ms，这里取 190ms：
+ * 到点时 BUSY 通常已释放（立即返回），偶有未结束也只补等剩下几 ms，
+ * 上屏频率贴近面板上限（约 5Hz），而游戏时间不再被刷屏挤掉（接近满速）。 */
+#define GB_DISPLAY_MIN_US   (190000)
 #define GB_SIM_STACK        (8192)
 #define GB_SIM_PRIO         (5)
 
@@ -751,7 +753,8 @@ static void gb_stop_game(void)
  *
  * 早先用 app_manager 的 100ms tick 驱动，每轮都白等一个 tick，再加刷屏阻塞，
  * 画面只有 3Hz 出头，按键也要等下一轮才生效。改成自带节拍后：
- *   - 刷屏一结束立刻继续跑，画面能到 4Hz 以上；
+ *   - 刷屏走异步 mono 接口（start/wait）：发完 REF 就返回，面板 BUSY 期间继续
+ *     跑模拟，下次提交前再补等；画面贴近面板上限（约 5Hz），游戏接近满速；
  *   - 每帧读一次手柄，按键采样间隔降到 16.74ms；
  *   - 只有要上屏的那一帧才做逐行绘制（其余帧 lcd_draw_line = NULL，
  *     __gb_draw_line 直接 return，省掉背景/精灵合成）。
@@ -864,13 +867,19 @@ static void gb_sim_task(void *arg)
             const int64_t b0 = esp_timer_get_time();
             gb_build_mono();
             const int64_t b1 = esp_timer_get_time();
-            app_render_display_mono(m_mono);
+
+            /* 异步 mono：先补等上一帧的 BUSY 释放（正常已刷完，立即返回），
+               再提交本帧。start 推完差分数据并发 REF 就返回，不等面板 BUSY，
+               这段时间回到循环里继续跑模拟，把约 150ms 的忙等叠进模拟。 */
+            const int64_t w0 = esp_timer_get_time();
+            hal_epd_display_mono_wait();
+            hal_epd_display_mono_start(m_mono);
             const int64_t b2 = esp_timer_get_time();
 
             m_stat_rounds++;
             m_stat_blit_us += (uint64_t)(b1 - b0);
-            m_stat_disp_us += (uint64_t)(b2 - b1);
-            m_last_disp_us  = esp_timer_get_time();
+            m_stat_disp_us += (uint64_t)(b2 - w0);
+            m_last_disp_us  = b0;   /* 刷新周期从发起本帧算起，而非全部刷完之后 */
         }
 
         /* 每 3s 打一条：屏刷新率、游戏速度百分比、各阶段单片耗时（全整数运算） */

@@ -626,6 +626,11 @@ static bool m_mono_inited = false;      // 黑白快刷会话是否已初始化�
 static uint8_t *m_mono_prev = NULL;
 static bool m_panel_powered = false;         // 面板 DC/DC 是否上电（PON 后、POF 前）；硬复位/深睡会清掉
 static bool m_mono_session = false;          // 黑白快刷会话：打开时帧间保持上电（见 hal_epd_mono_session_begin）
+/* 异步 mono 刷新（hal_epd_display_mono_start/wait）：REF 已发出、面板 BUSY 尚未释放。
+ * 等待被推迟到调用方下次访问面板之前（epd_lock 统一补等），期间 GB 模拟任务
+ * 可以继续跑模拟，把约 150ms 的面板 BUSY 时间叠进模拟里。 */
+static bool m_mono_ref_pending = false;
+static TickType_t m_mono_ref_tick = 0;       // 发出 REF 的时刻（等 BUSY 释放的超时基准）
 
 /* EPD 会话锁（递归）：驱动内部的 SPI / GPIO / BUSY 状态都不是线程安全的。
  * 历史上这里靠"UI 层与直绘层互斥"的调度约定保证单写者，但图片刷新在途时切页
@@ -1175,6 +1180,7 @@ static void epd_display_solid(unsigned char color_byte);
 static void epd_spectra_wave(const uint8_t *lut);
 static void epd_spectra_init(void);
 static void epd_spectra_power_off(void);
+static void epd_spectra_power_on(void);
 static void epd_spectra_refresh(bool power_on, bool power_off);
 static void epd_spectra_wait_cycle(uint32_t assert_timeout_ms, uint32_t release_timeout_ms);
 static void epd_spectra_fill(uint8_t fill_byte);
@@ -1186,10 +1192,64 @@ static uint8_t epd_spectra_reverse_bits(uint8_t x);
 static void epd_spectra_prepare(void);
 static void epd_spectra_mono_write(const uint8_t *mono_bitmap);
 static void epd_spectra_mono_display(const uint8_t *mono_bitmap, bool is_clear);
+static void epd_spectra_mono_submit(const uint8_t *mono_bitmap);
+static void epd_mono_ref_sync(void);
+
+/* 异步 mono REF 发出后若调用方迟迟不回来等：超过这个时间仍没观测到 BUSY 忙碌，
+ * 说明刷新早已完成（等被延后到模拟之后），可直接返回，不必等到超时。 */
+#define MONO_REF_ASSERT_GRACE_MS   (50)
 
 /*********************************************************************
  * EPD SESSION LOCK
  */
+
+/**
+ * @brief 补等上一次异步 mono 刷新的面板 BUSY 释放（调用方须已持 epd_lock）
+ *
+ * 正常路径（GB 每帧提交前调用）：调用时 BUSY 已经释放或接近释放，耗时约 0
+ * 到几十毫秒；退出会话/切到其它绘制入口时由 epd_lock 兜底，保证后续
+ * SPI 操作（POF/复位/重刷）不会在面板仍忙时发出。
+ */
+static void epd_mono_ref_sync(void)
+{
+    if(!m_mono_ref_pending)
+    {
+        return;
+    }
+    m_mono_ref_pending = false;
+
+    if(!m_ignore_busy)
+    {
+        const int busy_level = m_busy_active_low ? 0 : 1;
+        bool seen_busy = false;
+
+        for(;;)
+        {
+            const TickType_t elapsed_ms =
+                (TickType_t)((xTaskGetTickCount() - m_mono_ref_tick) * portTICK_PERIOD_MS);
+
+            if(gpio_get_level(EPD_BUSY_PIN) == busy_level)
+            {
+                seen_busy = true;
+            }
+            else if(seen_busy || elapsed_ms >= MONO_REF_ASSERT_GRACE_MS)
+            {
+                break;      /* 观测到忙→闲（或延时太久已刷完） */
+            }
+
+            if(elapsed_ms > BUSY_TIMEOUT_REFRESH_MS)
+            {
+                sys_logw(EPD_TAG, "mono refresh busy timeout");
+                EPD_PROFILE_TIMEOUT();
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(1));
+        }
+    }
+
+    /* 与原同步路径一致：REF 释放后留 10ms 让控制器收尾，再做下一次写/POF */
+    vTaskDelay(10 / portTICK_PERIOD_MS);
+}
 
 static void epd_lock(void)
 {
@@ -1197,6 +1257,8 @@ static void epd_lock(void)
     {
         (void)xSemaphoreTakeRecursive(m_epd_mutex, portMAX_DELAY);
     }
+    /* 面板上还有未收尾的异步 mono 刷新时，任何后续访问先等它结束 */
+    epd_mono_ref_sync();
 }
 
 static void epd_unlock(void)
@@ -1567,17 +1629,27 @@ static void epd_spectra_power_off(void)
     EPD_PROFILE_STAGE_END(POF);
 }
 
-static void epd_spectra_refresh(bool power_on, bool power_off)
+static void epd_spectra_power_on(void)
 {
     /* PON 幂等：会话内已上电就不再付一次 PON 的 BUSY 等待（实测约 100ms/次） */
-    if (power_on && !m_panel_powered)
+    if(m_panel_powered)
     {
-        EPD_PROFILE_STAGE_BEGIN(PON);
-        EPD_W21_WriteCMD(PON);   // 0x04
-        epd_spectra_wait_cycle(1000, BUSY_TIMEOUT_POWER_MS);
-        vTaskDelay(10 / portTICK_PERIOD_MS);
-        m_panel_powered = true;
-        EPD_PROFILE_STAGE_END(PON);
+        return;
+    }
+
+    EPD_PROFILE_STAGE_BEGIN(PON);
+    EPD_W21_WriteCMD(PON);   // 0x04
+    epd_spectra_wait_cycle(1000, BUSY_TIMEOUT_POWER_MS);
+    vTaskDelay(10 / portTICK_PERIOD_MS);
+    m_panel_powered = true;
+    EPD_PROFILE_STAGE_END(PON);
+}
+
+static void epd_spectra_refresh(bool power_on, bool power_off)
+{
+    if(power_on)
+    {
+        epd_spectra_power_on();
     }
 
     EPD_PROFILE_STAGE_BEGIN(REF);
@@ -2186,6 +2258,37 @@ static void epd_spectra_mono_display(const uint8_t *mono_bitmap, bool is_clear)
     m_spectra_state = 2;
 }
 
+/**
+ * @brief 异步 mono 刷新的前半程：写波形与差分帧，发 REF 后立即返回（不等 BUSY）
+ *
+ * 只用于连续逐帧的异步会话（hal_epd_display_mono_start）：PON 仍需同步等完
+ * （REF 依赖上电），但 REF 的 BUSY 释放推迟到 epd_mono_ref_sync()。
+ * 调用方须已持 epd_lock；m_spectra_state 与 m_mono_session 语义与同步路径一致。
+ */
+static void epd_spectra_mono_submit(const uint8_t *mono_bitmap)
+{
+    if (m_spectra_state != 1 && m_spectra_state != 2)
+    {
+        epd_spectra_prepare();
+    }
+
+    epd_spectra_wave(mono_fast);
+    epd_spectra_mono_write(mono_bitmap);
+    epd_spectra_power_on();
+
+    EPD_PROFILE_STAGE_BEGIN(REF);
+    EPD_PROFILE_REF_COUNT();
+    EPD_BUSY_TRACE(5);
+    EPD_W21_WriteCMD(REF);   // 0x12
+    EPD_W21_WriteDATA(0x00);
+    EPD_BUSY_TRACE(6);
+    EPD_PROFILE_STAGE_END(REF);
+
+    m_spectra_state = 2;
+    m_mono_ref_tick = xTaskGetTickCount();
+    m_mono_ref_pending = true;
+}
+
 /*********************************************************************
  * 48 色 SPECTRA 接口（新增，不影响原 6 色接口）
  *********************************************************************/
@@ -2327,6 +2430,33 @@ void hal_epd_display_mono(const unsigned char *mono_bitmap)
     epd_unlock();
     EPD_PROFILE_END();
     sys_logd(EPD_TAG, "Display mono (B/W fast refresh) completed");
+}
+
+void hal_epd_display_mono_start(const unsigned char *mono_bitmap)
+{
+    if (mono_bitmap == NULL)
+    {
+        sys_loge(EPD_TAG, "mono_bitmap is NULL");
+        return;
+    }
+
+    epd_lock();
+    if (!m_mono_inited)
+    {
+        epd_spectra_init();
+        m_mono_inited = true;
+    }
+
+    epd_spectra_mono_submit(mono_bitmap);
+    epd_unlock();
+    sys_logd(EPD_TAG, "Mono refresh submitted (async)");
+}
+
+void hal_epd_display_mono_wait(void)
+{
+    /* epd_lock 内部会补等异步 REF 的 BUSY 释放并做 10ms 收尾延时 */
+    epd_lock();
+    epd_unlock();
 }
 
 uint32_t hal_epd_get_capabilities(void)

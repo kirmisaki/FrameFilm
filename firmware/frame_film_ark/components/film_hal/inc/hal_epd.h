@@ -259,8 +259,37 @@ void hal_epd_mono_session_begin(void);
  * @brief 结束黑白快刷会话（并断电）
  *
  * 把会话期间省下的 POF 补上；已在断电态时是空操作，可重复调用。
+ * 若还有异步 mono 刷新在途（hal_epd_display_mono_start 未 wait），内部会先等它结束。
  */
 void hal_epd_mono_session_end(void);
+
+/**
+ * @brief 异步 mono 刷新（不阻塞等面板 BUSY）：专为连续逐帧场景（GB 模拟器）设计
+ *
+ * 与 hal_epd_display_mono 发出的波形/数据完全相同，区别只在 REF 发出后立即返回，
+ * 把约 150ms 的 BUSY 等待留给调用方自己安排——GB 模拟任务在这段时间里继续跑
+ * 模拟，到下次提交前再调 hal_epd_display_mono_wait() 收尾，从而让显示刷新与
+ * 模拟重叠、把面板上限（约 5Hz）跑满。
+ *
+ * 使用约定：
+ *  - 与 hal_epd_mono_session_begin()/end() 配套（会话内帧间保持上电）；
+ *  - 同一时刻只允许一帧在途：下次 start 会先自动等上一帧结束，无需手动 wait；
+ *  - hal_epd_display_mono_wait() 可在任意时刻调用（无在途帧时立即返回）；
+ *  - 任何其它面板操作（同步 mono/彩色刷新、会话结束断电、复位、睡眠）都会
+ *    先自动等完在途帧，调用方不必额外处理；
+ *  - 调用 start 后、wait 之前不要修改 mono_bitmap 指向的位图缓冲（驱动已把
+ *    数据推给控制器，实际上返回时即不再引用，但保守起见按此约定使用更安全）。
+ *
+ * @param mono_bitmap 1bpp 位图缓冲（720*480/8 字节）
+ */
+void hal_epd_display_mono_start(const unsigned char *mono_bitmap);
+
+/**
+ * @brief 等上一次异步 mono 刷新（hal_epd_display_mono_start）彻底结束
+ *
+ * 阻塞到面板 BUSY 释放并完成收尾延时；没有在途帧时立即返回。
+ */
+void hal_epd_display_mono_wait(void);
 
 /**
  * @brief 电子纸进入睡眠模式
