@@ -90,6 +90,14 @@ extern void service_monitor_set_sleep_prepare_cb(service_monitor_sleep_prepare_c
 extern void service_monitor_set_auto_sleep_timeout(uint32_t sec);
 
 /**
+ * @brief 暂时禁止自动休眠（游戏等持续交互场景）
+ *
+ * 置 true 后自动休眠计时暂停并保持清零；手动休眠与低电保护不受影响。
+ * 调用方离开该场景时必须及时置 false，否则设备不会自动入睡。
+ */
+extern void service_monitor_set_auto_sleep_inhibit(bool inhibit);
+
+/**
  * @brief 设置 LED 呼吸亮度（1~100，百分比）
  *
  * 相对现有呼吸上限缩放（100 = 保持原有亮度），0 会被钳到 1。

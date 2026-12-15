@@ -133,6 +133,7 @@ static monitor_state_t m_monitor_state;
 /* LED 亮度百分比（1~100）：由设置页 / BLE 设置通道写入 */
 static uint8_t m_led_brightness = 10;
 static atomic_bool m_sleep_pending = false;
+static atomic_bool m_auto_sleep_inhibit = false;   // true：暂停自动休眠计时（游戏运行中）
 static service_monitor_sleep_prepare_cb_t m_sleep_prepare_cb = NULL;
 
 /*********************************************************************
@@ -232,6 +233,12 @@ void service_monitor_set_auto_sleep_timeout(uint32_t sec)
     m_monitor_state.wakeup_ticks = sec * 1000u / MONITOR_SLEEP_CHECK_INTERVAL_MS;
     m_monitor_state.sleep_counter = 0;   // 重新计时，改完立即按新值生效
     sys_logi(MONITOR_TAG, "auto sleep timeout: %u s", (unsigned)sec);
+}
+
+void service_monitor_set_auto_sleep_inhibit(bool inhibit)
+{
+    atomic_store(&m_auto_sleep_inhibit, inhibit);
+    sys_logi(MONITOR_TAG, "auto sleep %s", inhibit ? "inhibited" : "enabled");
 }
 
 void service_monitor_set_led_brightness(uint8_t percent)
@@ -480,7 +487,7 @@ static void monitor_auto_sleep_manage_event(void)
         if(!service_wifi_direct_busy()) monitor_enter_low_power();
         return;
     }
-    if(service_wifi_direct_busy())
+    if(service_wifi_direct_busy() || atomic_load(&m_auto_sleep_inhibit))
     {
         m_monitor_state.sleep_counter = 0;
         return;

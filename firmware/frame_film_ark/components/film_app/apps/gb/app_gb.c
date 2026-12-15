@@ -49,6 +49,7 @@
 #include "hal_epd.h"
 #include "hal_input.h"      /* HAL_INPUT_HAS_BACK_KEY：决定操作说明写"返回键"还是"双击" */
 #include "service_gamepad.h"
+#include "service_monitor.h"    /* 游戏运行中禁止自动休眠 */
 
 #include "app_render.h"
 #include "app_interface.h"
@@ -611,23 +612,33 @@ static bool gb_start_game(uint16_t idx)
 {
     if(m_playing) return true;   /* 已经在跑（连按两下确认）：不重复接管面板 */
 
+    /* 游戏运行期间屏蔽自动休眠：手柄输入走 BLE 0x75，不会重置 monitor 的空闲计时，
+       否则玩到一半会被自动休眠打断（手动长按依旧可以睡，睡后回休眠卡）。 */
+    service_monitor_set_auto_sleep_inhibit(true);
+
     m_err = NULL;
     if(!gb_alloc_buffers())
     {
+        service_monitor_set_auto_sleep_inhibit(false);
         m_err = app_text("内存不足", "OUT OF MEMORY");
         return false;
     }
 
     gb_free_rom();
-    if(!gb_load_rom(idx)) return false;   /* gb_load_rom 已写好 m_err */
+    if(!gb_load_rom(idx))
+    {
+        service_monitor_set_auto_sleep_inhibit(false);
+        return false;   /* gb_load_rom 已写好 m_err */
+    }
 
     /* CGB-only 卡带（0x143 == 0xC0）在 DMG 内核上跑不了：peanut-GB 不模拟 CGB，
        进去只会花屏/黑屏。这里提前拒掉并说明原因，省得用户对着乱码猜。 */
     if(m_rom_size > 0x143 && m_rom[0x143] == 0xC0)
     {
         sys_logw(GB_TAG, "CGB-only rom unsupported: %s", m_roms[idx]);
-        m_err = app_text("这个 ROM 只支持 GBC", "CGB ONLY ROM");
         gb_free_rom();
+        service_monitor_set_auto_sleep_inhibit(false);
+        m_err = app_text("这个 ROM 只支持 GBC", "CGB ONLY ROM");
         return false;
     }
 
@@ -639,6 +650,7 @@ static bool gb_start_game(uint16_t idx)
     if(rc != GB_INIT_NO_ERROR)
     {
         sys_logw(GB_TAG, "gb_init failed rc=%d rom=%s", (int)rc, m_roms[idx]);
+        service_monitor_set_auto_sleep_inhibit(false);
         m_err = (rc == GB_INIT_CARTRIDGE_UNSUPPORTED)
                     ? app_text("不支持这种卡带", "UNSUPPORTED CARTRIDGE")
                     : app_text("ROM 校验失败", "BAD ROM CHECKSUM");
@@ -703,6 +715,7 @@ static bool gb_start_game(uint16_t idx)
         m_session = 0;
         gb_free_rom();
         ui_core_resume();
+        service_monitor_set_auto_sleep_inhibit(false);
         return false;
     }
 
@@ -747,6 +760,7 @@ static void gb_stop_game(void)
     }
     gb_free_rom();
     m_playing = 0;
+    service_monitor_set_auto_sleep_inhibit(false);
 }
 
 /**
@@ -928,6 +942,7 @@ static void gb_sim_task(void *arg)
         }
         gb_free_rom();
         m_playing = 0;
+        service_monitor_set_auto_sleep_inhibit(false);
 
         if(m_err != NULL)
         {
@@ -1851,7 +1866,8 @@ const app_entry_t g_app_gb_entry = {
     .enter_block_reason = app_gb_enter_block_reason,
     .layer = APP_LAYER_UI,
     .ui_ops = &g_gb_ui_ops,
-    .sleep_face = APP_SLEEP_FACE_KEEP,
+    /* 睡后画休眠卡：GB 页面不是常驻展示内容，不保留列表/游戏帧 */
+    .sleep_face = APP_SLEEP_FACE_CARD,
     .state = &m_state,
     .state_size = (uint16_t)sizeof(m_state),
     .state_ver = 1,
