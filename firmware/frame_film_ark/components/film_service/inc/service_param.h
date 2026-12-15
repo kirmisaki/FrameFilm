@@ -44,7 +44,11 @@ extern "C" {
 #define SERVICE_PARAM_APP_ID_NFC_CFG                               (8)
 /* app id 9 = 喔Ink（NFC 刷墨水屏，见 app_woink.c）。它不持久化自身状态，
    这里只为让"上次运行的 app"能记录到它（`service_param_app_current_set`）。 */
-#define SERVICE_PARAM_APP_NUM                                      (10)
+/* app id 10 = Game Boy 模拟器（见 app_gb.c）：保存选中的 ROM 下标与渲染模式。 */
+#define SERVICE_PARAM_APP_ID_GB                                    (10)
+/* app 状态/当前 app 允许的最大 id 数：新 app 追加后必须同步 +1，
+   否则 id >= 本值的 app 读写都会被静默拒绝（表现为设置改完又变回默认）。 */
+#define SERVICE_PARAM_APP_NUM                                      (11)
 
 /* 单个 app 状态 blob 中 app 数据的最大字节数（不含 6 字节头）。
  * 各 app 的状态结构体大小不得超过该值，app 侧以 _Static_assert 自行校验。 */

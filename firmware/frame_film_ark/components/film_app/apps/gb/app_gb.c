@@ -52,6 +52,7 @@
 
 #include "app_render.h"
 #include "app_interface.h"
+#include "app_gb.h"         /* 渲染模式 / 参数 TAG（设置页共用同一份契约） */
 #include "app_manager.h"    /* app_manager_post_ui_msg：页面上行到 app 任务 */
 #include "app_shell.h"
 #include "app_language.h"
@@ -156,9 +157,11 @@
 #define GB_FRAME_US         (16743)
 #define GB_CATCHUP_MAX_FR   (20u)     /* 落后超过这么多帧就把欠账丢掉，避免长时间阻塞后暴追 */
 
-/* 两次上屏的最小间隔：面板 mono 一帧本身约 197ms（35ms SPI + 160ms BUSY），
- * 设 180ms 让任务一刷完就立刻接着跑下一帧，而不是干等 tick。 */
-#define GB_DISPLAY_MIN_US   (180000)
+/* 两次上屏的最小间隔。mono 刷屏本身是同步阻塞的（disp ≈ 197ms），天然就把
+ * 上屏频率限制在 ~5Hz；此前这里又设 180ms，且 m_last_disp_us 在刷屏结束后才
+ * 更新，结果实际周期变成 197+180≈377ms（只有 2.6Hz）。设为 0 后刷完直接补帧
+ * 并上下一帧，接近面板上限。 */
+#define GB_DISPLAY_MIN_US   (0)
 #define GB_SIM_STACK        (8192)
 #define GB_SIM_PRIO         (5)
 
@@ -173,7 +176,8 @@
  */
 typedef struct {
     uint8_t sel;        /* 上次选中的 ROM 索引 */
-    uint8_t reserved;
+    uint8_t render_mode;/* 渲染模式 APP_GB_RENDER_*（原 reserved 字节：旧固件恒 0=二值化，
+                           复用后旧存档无需失效，选中的 ROM 下标也不会丢） */
 } gb_state_t;
 
 /* 下行列表快照（APP_UI_MSG_GB_LIST 的负载）。同一个 MCU 内两次拷贝，
@@ -199,6 +203,7 @@ static struct gb_s m_gb;               /* 内部 RAM：高频访问 */
 static uint8_t *m_lcd = NULL;          /* PSRAM：160×144，值 0..3 */
 static uint8_t *m_mono = NULL;         /* PSRAM：720×480 1bpp 送屏 */
 static uint8_t *m_cram = NULL;         /* PSRAM：卡带 RAM */
+static int16_t *m_derr = NULL;         /* 内部 RAM（不够退回 PSRAM）：Atkinson 3 行误差缓冲 */
 
 static uint8_t *m_rom = NULL;          /* PSRAM：当前 ROM */
 static uint32_t m_rom_size = 0;
@@ -266,8 +271,8 @@ static uint8_t  m_pg_nav_repeating = 0;
 static uint8_t  m_pg_was_playing = 0;      /* 上一拍是否在游戏里（用于识别回到列表的那一刻） */
 static int64_t  m_pg_pad_arm_us = 0;       /* 早于这个时刻的手柄事件一律丢弃（冷却期） */
 
-static const gb_state_t GB_STATE_DEFAULT = {0, 0};
-static gb_state_t m_state = {0, 0};
+static const gb_state_t GB_STATE_DEFAULT = {0, APP_GB_RENDER_BINARY};
+static gb_state_t m_state = {0, APP_GB_RENDER_BINARY};
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -278,7 +283,6 @@ static bool app_gb_on_double(void);
 
 static bool gb_alloc_buffers(void);
 static void gb_free_buffers(void);
-static void gb_expand_init(void);
 static void gb_scan_roms(void);
 static bool gb_load_rom(uint16_t idx);
 static void gb_free_rom(void);
@@ -286,6 +290,12 @@ static bool gb_start_game(uint16_t idx);
 static void gb_stop_game(void);
 static void gb_sim_task(void *arg);
 static void gb_build_mono(void);
+static void gb_build_mono_binary(void);
+static void gb_build_mono_coarse(void);
+static void gb_build_mono_fine(void);
+static void gb_expand_init(void);
+static void gb_param_set(const uint8_t *tlv, uint8_t len);
+static uint8_t gb_param_get(uint8_t *out, uint8_t max);
 static uint8_t gb_read_joypad(void);
 static void gb_report_error(void);
 
@@ -294,14 +304,25 @@ static void gb_report_error(void);
  */
 static bool gb_alloc_buffers(void)
 {
+    const size_t derr_bytes = (size_t)GB_FRAME_W * 3 * sizeof(int16_t);
     if(m_mono == NULL) m_mono = heap_caps_malloc(GB_MONO_BYTES, MALLOC_CAP_SPIRAM);
     if(m_lcd  == NULL) m_lcd  = heap_caps_malloc(GB_LCD_BYTES,  MALLOC_CAP_SPIRAM);
     if(m_cram == NULL) m_cram = heap_caps_calloc(1, GB_CART_RAM_SIZE, MALLOC_CAP_SPIRAM);
-
-    if(m_mono == NULL || m_lcd == NULL || m_cram == NULL)
+    if(m_derr == NULL)
     {
-        sys_loge(GB_TAG, "psram alloc failed (mono=%p lcd=%p cram=%p)",
-                 m_mono, m_lcd, m_cram);
+        /* 误差行逐像素读写，放内部 RAM 远快于 PSRAM；内部 RAM 不够再退回 PSRAM */
+        m_derr = heap_caps_malloc(derr_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        const bool in_psram = (m_derr == NULL);
+        if(in_psram) m_derr = heap_caps_malloc(derr_bytes, MALLOC_CAP_SPIRAM);
+        if(m_derr != NULL)
+            sys_logi(GB_TAG, "err rows %uB in %s", (unsigned)derr_bytes,
+                     in_psram ? "psram" : "internal");
+    }
+
+    if(m_mono == NULL || m_lcd == NULL || m_cram == NULL || m_derr == NULL)
+    {
+        sys_loge(GB_TAG, "psram alloc failed (mono=%p lcd=%p cram=%p derr=%p)",
+                 m_mono, m_lcd, m_cram, m_derr);
         gb_free_buffers();
         return false;
     }
@@ -313,10 +334,11 @@ static void gb_free_buffers(void)
     if(m_mono) { heap_caps_free(m_mono); m_mono = NULL; }
     if(m_lcd)  { heap_caps_free(m_lcd);  m_lcd  = NULL; }
     if(m_cram) { heap_caps_free(m_cram); m_cram = NULL; }
+    if(m_derr) { heap_caps_free(m_derr); m_derr = NULL; }
 }
 
 /* 横向 3 倍放大查表：输入 8 个 GB 像素的位图（bit7 最左），输出 24 bit = 3 字节。
- * 用查表替掉"每像素 3 次读改写"，整帧从约 20 万次位操作降到 2880 次 memcpy。 */
+ * 二值化与「先抖动后放大」两档都用它把 160 像素宽的行摊成 480 像素。 */
 static uint8_t m_expand[256][3];
 
 static void gb_expand_init(void)
@@ -641,7 +663,7 @@ static bool gb_start_game(uint16_t idx)
         m_session = 1;
     }
 
-    /* 首帧：建表 + 跑一帧 + 上屏，让进游戏立刻看到画面 */
+    /* 首帧：建 3× 放大表 + 跑一帧 + 上屏，让进游戏立刻看到画面 */
     gb_expand_init();
     memset(m_mono, 0x00, GB_MONO_BYTES);   /* 擦掉列表页残留：gb_build_mono 只写中间 480×432 */
     m_joyp_prev = 0x00;                    /* 新游戏：不吃上一局遗留的"按下沿" */
@@ -914,44 +936,239 @@ static void gb_sim_task(void *arg)
 }
 
 /**
- * @brief 把 m_lcd（160×144, 值 0..3）放大 3 倍并二值化成 1bpp 的 m_mono
+ * @brief 按当前渲染模式把 m_lcd（160×144, 值 0..3）转成 480×432 的 1bpp 位图
  *
- * 不刷屏，只构造位图。整行 60 字节由查表一次写满，所以不需要清屏；
- * 两侧留白（GB_OX）在分配时已是 0，之后不再改动。
+ * 模式由设置页「GB 渲染」写入 m_state.render_mode（落盘，NVS）：
+ *   0 二值化：四舍五入到纯黑白（shade>=2 黑），再 3× 块状放大；
+ *   1 粗网点：160×144 上做 Atkinson 扩散再 3× 块状放大；
+ *   2 细网点：先 3× 放大到 480×432 再逐面板像素做 Atkinson 扩散（最细腻也最费）。
+ * 三种模式都只写中间 480×432；两侧留白（GB_OX）在分配时已是 0，之后不再改动。
  */
 static void gb_build_mono(void)
 {
     if(m_lcd == NULL || m_mono == NULL) return;
 
+    switch(m_state.render_mode)
+    {
+    case APP_GB_RENDER_COARSE:
+        if(m_derr != NULL) gb_build_mono_coarse();
+        else gb_build_mono_binary();
+        break;
+    case APP_GB_RENDER_FINE:
+        if(m_derr != NULL) gb_build_mono_fine();
+        else gb_build_mono_binary();
+        break;
+    case APP_GB_RENDER_BINARY:
+    default:
+        gb_build_mono_binary();
+        break;
+    }
+}
+
+/**
+ * @brief 模式 0「二值化」：160×144 阈值二值化 → 3× 块状放大
+ *
+ * shade 0/1 白、2/3 黑（即灰阶 170 及以上判白，与旧版阈值 128 等价）。
+ * 整行 60 字节由查表一次写满，再纵向复制 3 份；不需要清行。
+ */
+static void gb_build_mono_binary(void)
+{
     const int row_bytes = EPD_WIDTH / 8;     /* 90 */
     const int x0_byte   = GB_OX / 8;         /* 15：120 像素正好字节对齐 */
-    const int out_bytes = GB_FRAME_W / 8;    /* 60 */
+    uint8_t line[GB_FRAME_W / 8];
 
     for(int sy = 0; sy < GB_LCD_H; sy++)
     {
         const uint8_t *src = m_lcd + (size_t)sy * GB_LCD_W;
 
         /* 20 组 × 8 像素 → 60 字节 */
-        uint8_t line[GB_FRAME_W / 8];
         for(int g = 0; g < GB_LCD_W / 8; g++)
         {
             uint8_t bits = 0;
             const uint8_t *p = src + g * 8;
+
             for(int b = 0; b < 8; b++)
             {
-                if((p[b] & 0x03) >= 2) bits |= (uint8_t)(0x80u >> b);   /* 0/1 白，2/3 黑 */
+                if((p[b] & 0x03u) >= 2) bits |= (uint8_t)(0x80u >> b);
             }
             line[g * 3 + 0] = m_expand[bits][0];
             line[g * 3 + 1] = m_expand[bits][1];
             line[g * 3 + 2] = m_expand[bits][2];
         }
 
-        /* 同一行横向放大结果垂直复制 3 份 */
+        /* 同一行横向放大结果纵向复制 3 份 */
+        for(int s = 0; s < GB_SCALE; s++)
+        {
+            uint8_t *row = &m_mono[(size_t)(GB_OY + sy * GB_SCALE + s) * row_bytes + x0_byte];
+            memcpy(row, line, sizeof(line));
+        }
+    }
+}
+
+/**
+ * @brief 模式 1「粗网点」：160×144 上做 Atkinson 误差扩散，再 3× 块状放大
+ *
+ * 4 级灰度映射与按位扩散和「细网点」完全一致，只是先在 GB 原生分辨率上完成
+ * 二值化，得到的每个 1bpp 点再摊成 3×3 块。开销约为细网点的 1/9。
+ * 误差行缓冲复用 m_derr（前 3×160 个 int16），滚动方式同细网点。
+ */
+static void gb_build_mono_coarse(void)
+{
+    const int row_bytes = EPD_WIDTH / 8;     /* 90 */
+    const int x0_byte   = GB_OX / 8;         /* 15 */
+    const int W = GB_LCD_W;                  /* 160 */
+    const int out_bytes = GB_FRAME_W / 8;    /* 60 */
+
+    int16_t *err_cur  = m_derr;
+    int16_t *err_nxt  = m_derr + W;
+    int16_t *err_nxt2 = m_derr + W * 2;
+    memset(m_derr, 0, (size_t)W * 3 * sizeof(int16_t));
+
+    for(int sy = 0; sy < GB_LCD_H; sy++)
+    {
+        const uint8_t *src = m_lcd + (size_t)sy * GB_LCD_W;
+        uint8_t bits[W / 8];                 /* 20 字节：抖动后的原生分辨率行 */
+        uint8_t line[GB_FRAME_W / 8];        /* 60 字节：3× 放大后的行 */
+        memset(bits, 0, sizeof(bits));
+
+        /* 接收侧：当前像素误差 = err_cur[x] + 同行 d(x-1)+d(x-2)；
+         * 下一行目标 j 收 d(j-1)+d(j)+d(j+1)，na/nb 滑窗累加后写回；下下行直写 d。 */
+        int d1 = 0, d2 = 0;
+        int na = 0, nb = 0;
+        int16_t *out = err_nxt;
+        int16_t *np2 = err_nxt2;
+        uint8_t *lp  = bits;
+        uint8_t  bit = 0x80u;
+
+        for(int x = 0; x < W; x++)
+        {
+            const int base = 255 - (int)(src[x] & 0x03u) * 85;
+            int v = base + err_cur[x] + d1 + d2;
+            if(v < 0) v = 0;
+            else if(v > 255) v = 255;
+
+            const bool black = (v < 128);
+            if(black) *lp |= bit;
+            bit >>= 1;
+            if(bit == 0) { bit = 0x80u; lp++; }
+
+            const int d = (v - (black ? 0 : 255)) / 8;
+            d2 = d1;
+            d1 = d;
+
+            const int fin = na + d;
+            if(x > 0) { *out = (int16_t)(*out + fin); out++; }
+            na = nb + d;
+            nb = d;
+            *np2++ = (int16_t)d;
+        }
+        err_nxt[W - 1] = (int16_t)(err_nxt[W - 1] + na);
+
+        /* 横向 3× 查表 → 60 字节，再纵向复制 3 份 */
+        for(int g = 0; g < W / 8; g++)
+        {
+            line[g * 3 + 0] = m_expand[bits[g]][0];
+            line[g * 3 + 1] = m_expand[bits[g]][1];
+            line[g * 3 + 2] = m_expand[bits[g]][2];
+        }
         for(int s = 0; s < GB_SCALE; s++)
         {
             uint8_t *row = &m_mono[(size_t)(GB_OY + sy * GB_SCALE + s) * row_bytes + x0_byte];
             memcpy(row, line, out_bytes);
         }
+
+        /* 滚动误差行：下一行 ← nxt，下下行 ← nxt2，旧当前行清空复用 */
+        int16_t *tmp = err_cur;
+        err_cur  = err_nxt;
+        err_nxt  = err_nxt2;
+        err_nxt2 = tmp;
+        memset(err_nxt2, 0, (size_t)W * sizeof(int16_t));
+    }
+}
+
+/**
+ * @brief 模式 2「细网点」：先 3 倍放大到 480×432，再在 480×432 上做 Atkinson 扩散
+ *
+ * 4 级灰度按 0=白(255) 1=浅灰(170) 2=深灰(85) 3=黑(0) 映射；
+ * 放大后逐像素扩散，网点细到 1 个面板像素，比粗网点更细腻、开销约 9 倍。
+ * Atkinson：6 个邻居各 +1/8 残差，共扩散 3/4、丢弃 1/4，保留高反差。
+ * 不刷屏，只构造位图。
+ *
+ * 性能：每像素只做 2 次顺序读 + 2 次顺序写（当前行误差、下一行累加值的
+ * 读改写、下下行直写）；同行残差用寄存器传递，下一行用滑动累加。
+ */
+static void gb_build_mono_fine(void)
+{
+    const int row_bytes = EPD_WIDTH / 8;     /* 90 */
+    const int x0_byte   = GB_OX / 8;         /* 15：120 像素正好字节对齐 */
+
+    /* 3 条误差行（各 480 个 int16）：
+     *   err_cur  = 上一行 3 邻居项 + 上上行隔行项（本行只读）
+     *   err_nxt  = 已有上一行的隔行项，本行在其上累加 3 邻居项（下一行的输入）
+     *   err_nxt2 = 本行给下下行的隔行项（整行直写） */
+    int16_t *err_cur  = m_derr;
+    int16_t *err_nxt  = m_derr + GB_FRAME_W;
+    int16_t *err_nxt2 = m_derr + GB_FRAME_W * 2;
+    memset(m_derr, 0, (size_t)GB_FRAME_W * 3 * sizeof(int16_t));
+
+    for(int oy = 0; oy < GB_FRAME_H; oy++)
+    {
+        const uint8_t *src = m_lcd + (size_t)(oy / GB_SCALE) * GB_LCD_W;
+        uint8_t line[GB_FRAME_W / 8];
+        memset(line, 0, sizeof(line));
+
+        /* Atkinson 核（源像素 x,y 各给 +d）：
+         *              (x+1,y) (x+2,y)
+         *    (x-1,y+1) (x,y+1) (x+1,y+1)
+         *              (x,y+2)
+         *
+         * 接收侧：当前像素 (x,y) 的误差 = err_cur[x] + 同行 d(x-1) + d(x-2)；
+         * 下一行目标 j 收 d(j-1)+d(j)+d(j+1)，用 na/nb 两个寄存器滑窗，
+         * 扫到源 x 时目标 x-1 的三个来源刚好齐了，读旧值加一次写回即可；
+         * 下下行目标 x 只收 d(x)，直接写。 */
+        int d1 = 0, d2 = 0;     /* 同行 d(x-1)、d(x-2) */
+        int na = 0, nb = 0;     /* 下一行滑窗：目标 x-1 / x 的累加值 */
+        int16_t *out = err_nxt;
+        int16_t *np2 = err_nxt2;
+        uint8_t *lp  = line;
+        uint8_t  bit = 0x80u;
+
+        int x = 0;
+        for(int sx = 0; sx < GB_LCD_W; sx++)
+        {
+            const int base = 255 - (int)(src[sx] & 0x03u) * 85;
+            for(int k = 0; k < GB_SCALE; k++, x++, np2++)
+            {
+                int v = base + err_cur[x] + d1 + d2;
+                if(v < 0) v = 0;
+                else if(v > 255) v = 255;
+
+                const bool black = (v < 128);
+                if(black) *lp |= bit;
+                bit >>= 1;
+                if(bit == 0) { bit = 0x80u; lp++; }
+
+                const int d = (v - (black ? 0 : 255)) / 8;
+                d2 = d1;
+                d1 = d;
+
+                const int fin = na + d;             /* 目标 x-1 的三邻居项收齐 */
+                if(x > 0) { *out = (int16_t)(*out + fin); out++; }
+                na = nb + d;
+                nb = d;
+                *np2 = (int16_t)d;
+            }
+        }
+        err_nxt[GB_FRAME_W - 1] = (int16_t)(err_nxt[GB_FRAME_W - 1] + na);  /* 目标 479 收尾 */
+
+        memcpy(&m_mono[(size_t)(GB_OY + oy) * row_bytes + x0_byte], line, sizeof(line));
+
+        /* 滚动误差行：下一行 ← nxt，下下行 ← nxt2，旧当前行清空复用 */
+        int16_t *tmp = err_cur;
+        err_cur  = err_nxt;
+        err_nxt  = err_nxt2;
+        err_nxt2 = tmp;
+        memset(err_nxt2, 0, (size_t)GB_FRAME_W * sizeof(int16_t));
     }
 }
 
@@ -1552,6 +1769,53 @@ static bool app_gb_on_double(void)
     return app_gb_on_back();       /* 没有 BACK 键的硬件上双击等价于返回 */
 }
 
+/**
+ * @brief 参数设置（设置页应用参数区 / 预留 BLE 通道）：TLV 列表
+ *
+ * 只改自己的持久化状态 m_state；载入/落盘由 app_manager 统一处理
+ * （app_manager_param_set）。当前设置页只在非游戏状态打开，改完下次进游戏生效。
+ */
+static void gb_param_set(const uint8_t *tlv, uint8_t len)
+{
+    uint8_t off = 0;
+    app_tlv_t item;
+
+    while(app_tlv_next(tlv, len, &off, &item))
+    {
+        if(item.tag == APP_GB_TAG_RENDER_MODE)
+        {
+            if(item.len != 1)
+            {
+                sys_logw(GB_TAG, "bad len %u for render_mode", item.len);
+                continue;
+            }
+            if(item.val[0] >= APP_GB_RENDER_NUM)
+            {
+                sys_logw(GB_TAG, "bad render_mode %u", item.val[0]);
+                continue;
+            }
+            m_state.render_mode = item.val[0];
+            sys_logi(GB_TAG, "param set: render_mode=%u", (unsigned)m_state.render_mode);
+        }
+        else
+        {
+            sys_logw(GB_TAG, "param set: skip unknown tag 0x%02X", item.tag);
+        }
+    }
+}
+
+/**
+ * @brief 参数查询：回 TLV 列表（3 字节：TAG + LEN + 模式值）
+ */
+static uint8_t gb_param_get(uint8_t *out, uint8_t max)
+{
+    if(max < 3)
+    {
+        return 0;
+    }
+    return app_tlv_put_u8(out, APP_GB_TAG_RENDER_MODE, m_state.render_mode);
+}
+
 /*********************************************************************
  * APP ENTRY
  */
@@ -1580,4 +1844,7 @@ const app_entry_t g_app_gb_entry = {
     .state_default = &GB_STATE_DEFAULT,
     .on_back = app_gb_on_back,
     .on_double = app_gb_on_double,
+    .param_ch = 0,                 /* GB 暂无 BLE 参数通道；设置页走 app_manager_param_* */
+    .on_param_set = gb_param_set,
+    .on_param_get = gb_param_get,
 };

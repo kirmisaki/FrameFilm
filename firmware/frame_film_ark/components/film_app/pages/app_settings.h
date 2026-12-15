@@ -23,15 +23,14 @@ extern "C" {
 #define SET_KIND_CYCLE      (3)   // 枚举：ENTER 在候选值间循环
 #define SET_KIND_LINK       (4)   // 入口行（行尾 ">"）：ENTER 打开弹窗
 
-/* 行数：设备信息 5 行（屏幕/存储/固件合并为「关于」） + NFC 开关（仅 NFC 机型）
-   + 截图开关（仅支持截图的机型） + 系统参数 7 行 + app 参数 4 行 */
-#if (SYS_NFC_ENABLE == 1) && CONFIG_ARK_SCREENSHOT
-#define SETTINGS_ROW_NUM    (19)
-#elif (SYS_NFC_ENABLE == 1) || CONFIG_ARK_SCREENSHOT
-#define SETTINGS_ROW_NUM    (18)
+/* 行数：设备信息 + NFC 开关（仅 NFC 机型） + 截图开关（仅支持截图的机型）
+   + 系统参数 + app 参数（4 行 + GB 渲染 1 行，GB 只在编入模拟器的机型上出现） */
+#if CONFIG_ARK_SCREENSHOT
+#define SETTINGS_HAS_SHOT   (1)
 #else
-#define SETTINGS_ROW_NUM    (17)
+#define SETTINGS_HAS_SHOT   (0)
 #endif
+#define SETTINGS_ROW_NUM    (17 + (SYS_NFC_ENABLE) + (SETTINGS_HAS_SHOT) + (SYS_GB_ENABLE))
 
 /*********************************************************************
 * TYPEDEFS
@@ -71,12 +70,15 @@ typedef struct {
     uint8_t language_sel;   // 0=简体中文 1=English
     uint8_t screenshot_on;  // 返回键双击截图开关 0/1（默认 0）
 
-    /* app 参数（IMG PLAY / IMG INTERVAL / ANIM LOOP / ANIM SPEED）
+    /* app 参数（IMG PLAY / IMG INTERVAL / ANIM LOOP / ANIM SPEED / GB RENDER）
        —— 归属 app 的参数，由 app_manager_param_get 读回、param_set 写回 */
     uint8_t img_play_sel;       // 图片播放模式候选下标
     uint8_t img_interval_sel;   // 图片自动切换间隔候选下标
     uint8_t anim_loop_sel;      // 动图播放模式候选下标
     uint8_t anim_speed_sel;     // 动图帧间隔（播放速度）候选下标
+#if SYS_GB_ENABLE
+    uint8_t gb_render_sel;      // GB 画面渲染模式候选下标（APP_GB_RENDER_*）
+#endif
 } settings_snapshot_t;
 
 /*********************************************************************

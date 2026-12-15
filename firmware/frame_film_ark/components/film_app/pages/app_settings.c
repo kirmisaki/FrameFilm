@@ -54,6 +54,9 @@
 #include "app_shell.h"
 #include "app_image.h"      /* 图片 app 参数 TAG / 取值范围（app 参数行用） */
 #include "app_animation.h"  /* 动图 app 参数 TAG / 取值范围 */
+#if SYS_GB_ENABLE
+#include "app_gb.h"         /* GB 渲染模式 TAG / 候选下标 */
+#endif
 #include "app_boot_cfg.h"   /* 开机行为参数（BOOT PAGE / START APP 两行） */
 #include "app_language.h"
 #if (SYS_NFC_ENABLE == 1)
@@ -67,10 +70,10 @@
  */
 #define APP_SET_TAG         "app_set"
 
-#if (SYS_NFC_ENABLE == 1) && CONFIG_ARK_SCREENSHOT
+#if SETTINGS_ROW_NUM > 19
 #define ROW_H               (27)     /* 20 行时压 1px，仍不顶到提示行 */
 #else
-#define ROW_H               (28)     // 行高（19 行，分节标题缩为 17px）
+#define ROW_H               (28)     // 行高（19 行及以下，分节标题缩为 17px）
 #endif
 #define Y_LIST              (66)     // 列表起点（表头 + 分节标题之下）
 
@@ -159,6 +162,17 @@ static const char *const ANIM_SPEED_OPTS[ANIM_SPEED_OPT_NUM] = {
 static const uint16_t ANIM_SPEED_OPTS_MS[ANIM_SPEED_OPT_NUM] = {
     100, 200, 500, 1000, 2000                   // 每帧毫秒（参数范围 100~2000）
 };
+#if SYS_GB_ENABLE
+/* ---- GB 渲染模式 ---- 下标 == APP_GB_RENDER_BINARY/COARSE/FINE
+ * 依次是：原生二值化放大 / 先抖动后放大（粗网点）/ 先放大后抖动（细网点） */
+#define GB_RENDER_OPT_NUM   (APP_GB_RENDER_NUM)
+static const char *const GB_RENDER_OPTS[GB_RENDER_OPT_NUM] = {
+    "二值化", "粗网点", "细网点"
+};
+static const char *const GB_RENDER_EN[GB_RENDER_OPT_NUM] = {
+    "BINARY", "COARSE", "FINE"
+};
+#endif
 
 /* 分节标题（行表里的 sec 即下标） */
 static const char *const SEC_TITLES[] = {
@@ -169,10 +183,11 @@ static const char *const SEC_TITLES[] = {
 _Static_assert(sizeof(settings_snapshot_t) <= UI_CMD_DATA_MAX,
                "settings_snapshot_t exceeds ui cmd payload");
 
-/* 列表总高：3 个分节标题（3 行标题 + 3 处 2px 间距） + 19 行（NFC 机型）。
+/* 列表总高：3 个分节标题（3 行标题 + 3 处 2px 间距） + 最多 20 行
+   （NFC + 截图 + GB 渲染全在的 n16r8）。
    正文可用高度 = 720 - 状态栏 30 - 提示行 28 - 上下留白 36 = 626；
-   列表从表头下方的 y=24 起，可用 602 —— 19 行共 589，余 13px 不会顶到提示行。
-   行高由 29 收到 28、分节间距由 4 收到 2，都是为 NFC 行腾出的空间；再压行内文字会挤。 */
+   列表从表头下方的 y=24 起，可用 602 —— 20 行共 597，余 5px 不会顶到提示行。
+   行高由 29 收到 27；非满配机型行数更少（18/19 行），用 28 的行高仍有富余。 */
 #define SET_LIST_H          (3 * (17 + 2) + SETTINGS_ROW_NUM * ROW_H)
 
 /*********************************************************************
@@ -191,6 +206,9 @@ enum {
     F_SLEEP, F_AUTOWAKE, F_WIFI_ON, F_BT_ON, F_NFC, F_WAKE_SEL, F_SLEEP_TIMEOUT,
     F_BOOT_PAGE, F_START_APP, F_LANGUAGE, F_SCREENSHOT,
     F_IMG_PLAY, F_IMG_INT, F_ANIM_LOOP, F_ANIM_SPEED,
+#if SYS_GB_ENABLE
+    F_GB_RENDER,
+#endif
 };
 
 /* 行表。**顺序即显示顺序，下标即上报的行号。** */
@@ -218,6 +236,9 @@ static const settings_row_t ROWS[SETTINGS_ROW_NUM] = {
     { 2, "图片间隔",     SET_KIND_CYCLE,  F_IMG_INT    },
     { 2, "动图播放",     SET_KIND_CYCLE,  F_ANIM_LOOP  },
     { 2, "动图速度",     SET_KIND_CYCLE,  F_ANIM_SPEED },
+#if SYS_GB_ENABLE
+    { 2, "GB 渲染",      SET_KIND_CYCLE,  F_GB_RENDER  },
+#endif
 };
 static const char *const ROW_KEYS_EN[SETTINGS_ROW_NUM] = {
     "BATTERY", "WIFI", "BLUETOOTH",
@@ -231,6 +252,9 @@ static const char *const ROW_KEYS_EN[SETTINGS_ROW_NUM] = {
 #endif
     "SLEEP MODE", "AUTO WAKE",
     "WAKE INTERVAL", "SLEEP TIMEOUT", "IMG PLAY", "IMG INTERVAL", "ANIM LOOP", "ANIM SPEED"
+#if SYS_GB_ENABLE
+    , "GB RENDER"
+#endif
 };
 static const char *const WAKE_EN[] = {"10 MIN", "30 MIN", "60 MIN", "2 H", "6 H", "12 H", "24 H", "48 H"};
 static const char *const START_EN[] = {"MENU", "LAST", "IMAGE", "TEMPLATE", "CLOCK", "ANIMATION", "SETTINGS", "PASS", "WALLET", "TAMAGO"};
@@ -366,6 +390,10 @@ static const char *row_text(uint8_t idx)
     case F_IMG_INT:    return app_text(IMG_INT_OPTS[m_snap.img_interval_sel % IMG_INT_OPT_NUM], IMG_INT_EN[m_snap.img_interval_sel % IMG_INT_OPT_NUM]);
     case F_ANIM_LOOP:  return app_text(ANIM_LOOP_OPTS[m_snap.anim_loop_sel % ANIM_LOOP_OPT_NUM], m_snap.anim_loop_sel ? "LIST" : "SINGLE");
     case F_ANIM_SPEED: return app_text(ANIM_SPEED_OPTS[m_snap.anim_speed_sel % ANIM_SPEED_OPT_NUM], SPEED_EN[m_snap.anim_speed_sel % ANIM_SPEED_OPT_NUM]);
+#if SYS_GB_ENABLE
+    case F_GB_RENDER:  return app_text(GB_RENDER_OPTS[m_snap.gb_render_sel % GB_RENDER_OPT_NUM],
+                                       GB_RENDER_EN[m_snap.gb_render_sel % GB_RENDER_OPT_NUM]);
+#endif
     default:           return "";
     }
 }
@@ -776,6 +804,11 @@ static void settings_app_params_pull(void)
     m_snap.anim_loop_sel = (tlv_get_u8(tlv, n, APP_ANIM_TAG_PLAY_MODE, APP_ANIM_PLAY_SINGLE) != 0) ? 1 : 0;
     m_snap.anim_speed_sel = idx_of_u16(ANIM_SPEED_OPTS_MS, ANIM_SPEED_OPT_NUM,
                                        tlv_get_u16(tlv, n, APP_ANIM_TAG_FRAME_MS, ANIM_SPEED_OPTS_MS[1]));
+#if SYS_GB_ENABLE
+    n = app_manager_param_get((uint8_t)APP_ID_GB, tlv, (uint8_t)sizeof(tlv));
+    m_snap.gb_render_sel = (uint8_t)(tlv_get_u8(tlv, n, APP_GB_TAG_RENDER_MODE,
+                                                APP_GB_RENDER_BINARY) % GB_RENDER_OPT_NUM);
+#endif
 }
 
 /**
@@ -1001,6 +1034,13 @@ static void settings_apply(uint8_t row, uint8_t value)
         if(value >= ANIM_SPEED_OPT_NUM) { return; }
         app_param_put_u16((uint8_t)APP_ID_ANIMATION, APP_ANIM_TAG_FRAME_MS, ANIM_SPEED_OPTS_MS[value]);
         break;
+
+#if SYS_GB_ENABLE
+    case F_GB_RENDER:
+        if(value >= GB_RENDER_OPT_NUM) { return; }
+        app_param_put_u8((uint8_t)APP_ID_GB, APP_GB_TAG_RENDER_MODE, value);
+        break;
+#endif
 
     default:
         return;   // 只读行不接受写入
@@ -1432,6 +1472,10 @@ static void set_toggle(void)
                         req[1] = m_snap.anim_loop_sel;     break;
     case F_ANIM_SPEED:  m_snap.anim_speed_sel   = (uint8_t)((m_snap.anim_speed_sel + 1) % ANIM_SPEED_OPT_NUM);
                         req[1] = m_snap.anim_speed_sel;    break;
+#if SYS_GB_ENABLE
+    case F_GB_RENDER:   m_snap.gb_render_sel    = (uint8_t)((m_snap.gb_render_sel + 1) % GB_RENDER_OPT_NUM);
+                        req[1] = m_snap.gb_render_sel;     break;
+#endif
     default:            return;
     }
 
