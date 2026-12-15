@@ -306,7 +306,8 @@ static void gb_report_error(void);
  */
 static bool gb_alloc_buffers(void)
 {
-    const size_t derr_bytes = (size_t)GB_FRAME_W * 3 * sizeof(int16_t);
+    /* 细网点：3 行 × (GB_FRAME_W + 1) 个 int16（每行前后各多 1 个槽位做哨兵） */
+    const size_t derr_bytes = (size_t)(GB_FRAME_W + 1) * 3 * sizeof(int16_t);
     if(m_mono == NULL) m_mono = heap_caps_malloc(GB_MONO_BYTES, MALLOC_CAP_SPIRAM);
     if(m_lcd  == NULL) m_lcd  = heap_caps_malloc(GB_LCD_BYTES,  MALLOC_CAP_SPIRAM);
     if(m_cram == NULL) m_cram = heap_caps_calloc(1, GB_CART_RAM_SIZE, MALLOC_CAP_SPIRAM);
@@ -1103,81 +1104,85 @@ static void gb_build_mono_coarse(void)
  * Atkinson：6 个邻居各 +1/8 残差，共扩散 3/4、丢弃 1/4，保留高反差。
  * 不刷屏，只构造位图。
  *
- * 性能：每像素只做 2 次顺序读 + 2 次顺序写（当前行误差、下一行累加值的
- * 读改写、下下行直写）；同行残差用寄存器传递，下一行用滑动累加。
+ * 性能：每像素 2 次顺序读 + 2 次顺序写，量化与位打包全部无分支；
+ * 外层按 144 个源像素行 × 3 次重复展开，一次处理 8 个源像素拼成 3 字节；
+ * 误差缓冲每行 481 个 int16 并带 1 元素偏移，去掉内层边界判断。
  */
 static void gb_build_mono_fine(void)
 {
     const int row_bytes = EPD_WIDTH / 8;     /* 90 */
     const int x0_byte   = GB_OX / 8;         /* 15：120 像素正好字节对齐 */
+    const int stride    = GB_FRAME_W + 1;    /* 481：两端各留 1 个哨兵槽 */
 
-    /* 3 条误差行（各 480 个 int16）：
+    /* 3 条误差行（各 481 个 int16）：
      *   err_cur  = 上一行 3 邻居项 + 上上行隔行项（本行只读）
      *   err_nxt  = 已有上一行的隔行项，本行在其上累加 3 邻居项（下一行的输入）
      *   err_nxt2 = 本行给下下行的隔行项（整行直写） */
-    int16_t *err_cur  = m_derr;
-    int16_t *err_nxt  = m_derr + GB_FRAME_W;
-    int16_t *err_nxt2 = m_derr + GB_FRAME_W * 2;
-    memset(m_derr, 0, (size_t)GB_FRAME_W * 3 * sizeof(int16_t));
+    int16_t *err_cur  = m_derr + 1;
+    int16_t *err_nxt  = m_derr + stride + 1;
+    int16_t *err_nxt2 = m_derr + stride * 2 + 1;
+    memset(m_derr, 0, (size_t)stride * 3 * sizeof(int16_t));
 
-    for(int oy = 0; oy < GB_FRAME_H; oy++)
+    uint8_t *dst = &m_mono[(size_t)GB_OY * row_bytes + x0_byte];
+    for(int sy = 0; sy < GB_LCD_H; sy++)
     {
-        const uint8_t *src = m_lcd + (size_t)(oy / GB_SCALE) * GB_LCD_W;
-        uint8_t line[GB_FRAME_W / 8];
-        memset(line, 0, sizeof(line));
-
-        /* Atkinson 核（源像素 x,y 各给 +d）：
-         *              (x+1,y) (x+2,y)
-         *    (x-1,y+1) (x,y+1) (x+1,y+1)
-         *              (x,y+2)
-         *
-         * 接收侧：当前像素 (x,y) 的误差 = err_cur[x] + 同行 d(x-1) + d(x-2)；
-         * 下一行目标 j 收 d(j-1)+d(j)+d(j+1)，用 na/nb 两个寄存器滑窗，
-         * 扫到源 x 时目标 x-1 的三个来源刚好齐了，读旧值加一次写回即可；
-         * 下下行目标 x 只收 d(x)，直接写。 */
-        int d1 = 0, d2 = 0;     /* 同行 d(x-1)、d(x-2) */
-        int na = 0, nb = 0;     /* 下一行滑窗：目标 x-1 / x 的累加值 */
-        int16_t *out = err_nxt;
-        int16_t *np2 = err_nxt2;
-        uint8_t *lp  = line;
-        uint8_t  bit = 0x80u;
-
-        int x = 0;
-        for(int sx = 0; sx < GB_LCD_W; sx++)
+        const uint8_t *src = m_lcd + (size_t)sy * GB_LCD_W;
+        for(int s = 0; s < GB_SCALE; s++)
         {
-            const int base = 255 - (int)(src[sx] & 0x03u) * 85;
-            for(int k = 0; k < GB_SCALE; k++, x++, np2++)
+            /* Atkinson 核（源像素 x,y 各给 +d）：
+             *              (x+1,y) (x+2,y)
+             *    (x-1,y+1) (x,y+1) (x+1,y+1)
+             *              (x,y+2)
+             *
+             * 接收侧：当前像素 (x,y) 的误差 = err_cur[x] + 同行 d(x-1) + d(x-2)；
+             * 下一行目标 j 收 d(j-1)+d(j)+d(j+1)，用 na/nb 两个寄存器滑窗，
+             * 扫到源 x 时目标 x-1 的三个来源刚好齐了，读旧值加一次写回即可；
+             * 下下行目标 x 只收 d(x)，直接写。
+             * 每 3 个输出像素对应 1 个源像素（base 只算一次），8 组拼 3 字节。 */
+            int d1 = 0, d2 = 0;     /* 同行 d(x-1)、d(x-2) */
+            int na = 0, nb = 0;     /* 下一行滑窗：目标 x-1 / x 的累加值 */
+            const int16_t *cp = err_cur;
+            int16_t *out = err_nxt - 1;
+            int16_t *np2 = err_nxt2;
+            uint8_t *lp = dst;
+
+            for(int g = 0; g < GB_LCD_W / 8; g++)
             {
-                int v = base + err_cur[x] + d1 + d2;
-                if(v < 0) v = 0;
-                else if(v > 255) v = 255;
-
-                const bool black = (v < 128);
-                if(black) *lp |= bit;
-                bit >>= 1;
-                if(bit == 0) { bit = 0x80u; lp++; }
-
-                const int d = (v - (black ? 0 : 255)) / 8;
-                d2 = d1;
-                d1 = d;
-
-                const int fin = na + d;             /* 目标 x-1 的三邻居项收齐 */
-                if(x > 0) { *out = (int16_t)(*out + fin); out++; }
-                na = nb + d;
-                nb = d;
-                *np2 = (int16_t)d;
+                const uint8_t *sp = src + g * 8;
+                uint32_t bits = 0;
+                for(int j = 0; j < 8; j++)
+                {
+                    const int base = 255 - (int)(sp[j] & 0x03u) * 85;
+                    uint32_t p3 = 0;
+#define GB_FINE_PIX() do { \
+                    int v = base + *cp++ + d1 + d2; \
+                    if(v < 0) v = 0; else if(v > 255) v = 255; \
+                    int neg = (v - 128) >> 31; \
+                    p3 = (p3 << 1) | (uint32_t)(neg & 1); \
+                    int d = (v - 248 + (248 & neg)) >> 3; \
+                    d2 = d1; d1 = d; \
+                    *out = (int16_t)(*out + na + d); out++; \
+                    na = nb + d; nb = d; \
+                    *np2++ = (int16_t)d; \
+} while(0)
+                    GB_FINE_PIX(); GB_FINE_PIX(); GB_FINE_PIX();
+#undef GB_FINE_PIX
+                    bits = (bits << 3) | p3;
+                }
+                lp[0] = (uint8_t)(bits >> 16);
+                lp[1] = (uint8_t)(bits >> 8);
+                lp[2] = (uint8_t)bits;
+                lp += 3;
             }
+            err_nxt[GB_FRAME_W - 1] = (int16_t)(err_nxt[GB_FRAME_W - 1] + na);  /* 目标 479 收尾 */
+            dst += row_bytes;
+
+            /* 滚动误差行：下一行 ← nxt，下下行 ← nxt2，旧当前行复用（整行重写） */
+            int16_t *tmp = err_cur;
+            err_cur  = err_nxt;
+            err_nxt  = err_nxt2;
+            err_nxt2 = tmp;
         }
-        err_nxt[GB_FRAME_W - 1] = (int16_t)(err_nxt[GB_FRAME_W - 1] + na);  /* 目标 479 收尾 */
-
-        memcpy(&m_mono[(size_t)(GB_OY + oy) * row_bytes + x0_byte], line, sizeof(line));
-
-        /* 滚动误差行：下一行 ← nxt，下下行 ← nxt2，旧当前行清空复用 */
-        int16_t *tmp = err_cur;
-        err_cur  = err_nxt;
-        err_nxt  = err_nxt2;
-        err_nxt2 = tmp;
-        memset(err_nxt2, 0, (size_t)GB_FRAME_W * sizeof(int16_t));
     }
 }
 
