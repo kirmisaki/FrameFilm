@@ -826,10 +826,18 @@ static void gb_sim_task(void *arg)
             break;
         }
 
-        /* 游戏停在 HALT 等按键（标题页常见）时画面不变，刷屏纯属白花 197ms ——
-         * 那 197ms 里按键采样也停了，按下去要等一轮才被读到。跳过即可，
-         * 面板本来就停着上一帧。解除 HALT 后自然恢复。 */
-        if(draw && !m_gb.gb_halt)
+        /* 判断"CPU 是否真的停在 HALT 等外部事件"（典型是标题页等按键中断）。
+         *
+         * 只看 gb_halt 是错的：绝大多数 ROM 的每帧主循环都以 EI; HALT 等 VBlank
+         * 收尾（snake 每帧都这样），帧边界上 gb_halt 恒为 1，那会把整局游戏的刷屏
+         * 全跳过——画面永远冻在进游戏时那一帧（按键其实生效了，只是看不到）。
+         * 只有 HALT 且没有任何"已使能的待处理中断"（IF & IE == 0）时，CPU 才确实
+         * 在等外部输入（手柄中断由 gb_read_joypad 的按下沿补），这时画面不会变，
+         * 跳过刷屏把 197ms 让给按键采样；一旦有中断（VBlank 等）待处理就照常刷。 */
+        const bool pad_wait = m_gb.gb_halt &&
+                              (m_gb.hram_io[IO_IF] & m_gb.hram_io[IO_IE]) == 0;
+
+        if(draw && !pad_wait)
         {
             const int64_t b0 = esp_timer_get_time();
             gb_build_mono();
