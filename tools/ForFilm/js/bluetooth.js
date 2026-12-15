@@ -3765,13 +3765,29 @@ function triggerGbUpload() {
     el.click();
 }
 
+/* 按 UTF-8 字节数截断且不切断多字节字符 */
+function gbTruncateUtf8(str, maxBytes) {
+    if (maxBytes <= 0) return '';
+    var bytes = new TextEncoder().encode(str);
+    if (bytes.length <= maxBytes) return str;
+    var end = maxBytes;
+    while (end > 0 && (bytes[end] & 0xC0) === 0x80) end--;
+    return new TextDecoder('utf-8').decode(bytes.slice(0, end));
+}
+
 function gbSanitizeName(name) {
     var base = String(name || '').replace(/^.*[\\\/]/, '');
-    /* ArkDevice.uploadFile 只接受 A-Za-z0-9 空格 _ . - 与 '/'，其它一律替换 */
-    base = base.replace(/[^A-Za-z0-9 ._-]/g, '_');
-    if (!/\.(gb|gbc)$/i.test(base)) base += '.gb';
-    if (base.length > 58) base = base.slice(0, 48) + base.slice(-10);
-    return base || 'game.gb';
+    /* 只替换 FAT 文件名非法字符与控制字符，中文等非 ASCII 原样保留
+       （固件 FATFS 以 UTF-8 存长文件名，设备列表直接显示中文） */
+    base = base.replace(/[\\\/:*?"<>|\x00-\x1f\x7f]/g, '_').trim().replace(/[. ]+$/g, '');
+    if (!base) return 'game.gb';
+    var m = base.match(/\.(gb|gbc)$/i);
+    var ext = m ? m[0] : '.gb';
+    var stem = m ? base.slice(0, -ext.length) : base;
+    if (!stem) stem = 'game';
+    /* 显式路径 "gb/<文件名>" 在 ArkDevice 侧限 63 UTF-8 字节，留给文件名 60 */
+    stem = gbTruncateUtf8(stem, 60 - new TextEncoder().encode(ext).length);
+    return (stem || 'game') + ext;
 }
 
 async function gbUploadOne(file, index, total) {

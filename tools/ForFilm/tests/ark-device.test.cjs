@@ -88,6 +88,17 @@ test('incomplete upload disconnects and rejects unsafe path', async () => {
     assert.equal(writes.some(frame => frame[1] === 0x04), false);
 });
 
+test('upload path sends UTF-8 names intact and rejects overlong or unsafe paths', async () => {
+    const { api, writes } = create();
+    await api.run('chinese name', ctx => ctx.uploadFile('gb/魂斗罗.gb', new Uint8Array(16)));
+    const nameFrame = writes.find(frame => frame[1] === 0x00);
+    const payload = nameFrame.slice(3, 3 + nameFrame[2]);
+    assert.deepEqual(Array.from(payload), Array.from(new TextEncoder().encode('gb/魂斗罗.gb\0')));
+    assert.equal(payload.at(-1), 0);
+    await assert.rejects(api.run('overlong', ctx => ctx.uploadFile('gb/' + '魂'.repeat(21) + '.gb', new Uint8Array(1))), /路径/);
+    await assert.rejects(api.run('control', ctx => ctx.uploadFile('gb/a\x01b.gb', new Uint8Array(1))), /路径/);
+});
+
 test('accepts Uint8Array produced by a same-origin editor realm', async () => {
     const { api, writes } = create();
     const foreignBytes = vm.runInNewContext('new Uint8Array([1, 2, 3])');

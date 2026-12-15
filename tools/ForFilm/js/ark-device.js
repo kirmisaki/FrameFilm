@@ -126,14 +126,24 @@
         for (var i = 0; i < ladder.length; i++) if (ladder[i] < chunk) return ladder[i];
         return 0;
     }
+    /* 路径按 UTF-8 下发（固件 FATFS API 为 UTF-8，中文长文件名可原样保留），
+       仍拒绝控制字符、路径分隔符以外的非法 FAT 字符与 . / .. 段。 */
+    function pathBytes(path) {
+        if (typeof path !== 'string' || !path || path.length > 63) return null;
+        if (/[\\\x00-\x1f\x7f]/.test(path)) return null;
+        if (path.split('/').some(function (part) {
+            return !part || part === '.' || part === '..' || !part.trim() || /[<>:"|?*]/.test(part);
+        })) return null;
+        var bytes = new TextEncoder().encode(path);
+        return bytes.length > 63 ? null : bytes;
+    }
     async function uploadFile(task, path, bytes, onProgress) {
         bytes = asBytes(bytes);
-        if (typeof path !== 'string' || !path || path.length > 63 || !bytes.length ||
-            !/^[A-Za-z0-9 _.-]+(?:\/[A-Za-z0-9 _.-]+)*$/.test(path) ||
-            path.split('/').some(function (part) { return part === '.' || part === '..' || !part.trim(); }))
+        var pathUtf8 = pathBytes(path);
+        if (!pathUtf8 || !bytes.length)
             throw new Error('文件路径或内容无效');
-        var name = new Uint8Array(path.length + 1);
-        for (var i = 0; i < path.length; i++) name[i] = path.charCodeAt(i);
+        var name = new Uint8Array(pathUtf8.length + 1);
+        name.set(pathUtf8);
         task.uploadOpen = true;
         await send(task, 0x03);
         await delay(50);
