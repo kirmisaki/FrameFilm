@@ -1,7 +1,7 @@
 /* Ark 文件管理：目录列表 / 按名删除 / 分块读取 / 动图按名播放
  *
  * 与固件 0x5B（只读目录）、0x60（按名删除）、0x61（分块读取）、0x4F（动图按名播放）
- * 配套。目录号：1=/sdcard/film 2=/sdcard/animation 3=/sdcard/screenshot。
+ * 配套。目录号：1=/sdcard/film 2=/sdcard/animation 3=/sdcard/screenshot 4=/sdcard/gb。
  */
 (function (root) {
     'use strict';
@@ -9,6 +9,7 @@
     var DIR_FILM = 1;
     var DIR_ANIM = 2;
     var DIR_SHOT = 3;
+    var DIR_GB = 4;
 
     var CH_ANIM_PARAM = 0x49;
     var CH_ANIM_PLAY = 0x4F;
@@ -428,6 +429,7 @@
         DIR_FILM: DIR_FILM,
         DIR_ANIM: DIR_ANIM,
         DIR_SHOT: DIR_SHOT,
+        DIR_GB: DIR_GB,
         connected: connected,
         hasFileMgmt: hasFileMgmt,
         hasScreenshot: hasScreenshot,

@@ -373,19 +373,19 @@ Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前�
 
 默认关闭：设备不安装日志钩子、不建任务、不分配缓冲，行为与未实现该功能时完全一致。打开后设备按当前日志级别（不改变全局级别）采集日志；关闭或 BLE 断开时自动卸载钩子。
 
-### 3.21 Ark 文件管理与截图（0x60 / 0x61 + 0x5B 目录 3）
+### 3.21 Ark 文件管理与截图（0x60 / 0x61 + 0x5B 目录 3/4）
 
-仅 `frame_film_ark` 实现（经典固件忽略）。用于网页管理 `/sdcard/animation` 与 `/sdcard/screenshot`，
+仅 `frame_film_ark` 实现（经典固件忽略）。用于网页管理 `/sdcard/animation`、`/sdcard/screenshot` 与 `/sdcard/gb`，
 不依赖设备当前 app 与活跃目录。完整字段与状态码见 [§4.22](#422-ark-文件管理与截图0x4f--0x60--0x61)。
 
 | 通道 | 名称 | 请求 DATA | 同通道响应 DATA |
 |---|---|---|---|
-| 0x5B | STORAGE_CATALOG | `dir(1) + index(u32 BE)`，dir 1/2/3 | `status(1) + total(u32 BE) + name(UTF-8,NUL)` |
+| 0x5B | STORAGE_CATALOG | `dir(1) + index(u32 BE)`，dir 1/2/3/4 | `status(1) + total(u32 BE) + name(UTF-8,NUL)` |
 | 0x60 | FILE_PATH_DELETE | `dir(1) + name(UTF-8,NUL)` | `status(1)` |
 | 0x61 | FILE_PATH_READ | `dir(1) + offset(u32 BE) + count(1) + name(UTF-8,NUL)` | `status(1) + offset(u32 BE) + total(u32 BE) + bytes(0..180)` |
 
-目录号：`1=/sdcard/film`、`2=/sdcard/animation`、`3=/sdcard/screenshot`。
-0x5B 目录 3 与 0x60/0x61 需要能力位 bit8；截图功能（返回键双击）需要 bit9。
+目录号：`1=/sdcard/film`、`2=/sdcard/animation`、`3=/sdcard/screenshot`、`4=/sdcard/gb`（GB 游戏 ROM）。
+0x5B 目录 3/4 与 0x60/0x61 需要能力位 bit8；截图功能（返回键双击）需要 bit9。
 截图文件为单帧 MonoFast `.film`（720×480、1bpp、1=黑），命名 `shot_*.film`。
 
 默认关闭：设备不安装日志钩子、不建任务、不分配缓冲，行为与未实现该功能时完全一致。打开后设备按当前日志级别（不改变全局级别）采集日志；关闭或 BLE 断开时自动卸载钩子。
@@ -1734,9 +1734,9 @@ HTTP 响应需为 200 且有非零 Content-Length；文件可为任意非空二�
 
 0x5B 请求 op=0（1B）查询统计；响应 26B：status(u8)、valid(u8)、totalBytes(u64 BE)、freeBytes(u64 BE)、filmCount(u32 BE)、animationCount(u32 BE)。status=0 表示已挂载，1=未挂载；valid bit0=容量有效、bit1=图片数有效、bit2=动画数有效。无效字段必须显示未读取，不可显示为0。容量为 FAT 文件系统总/剩余容量，不包含文件系统以外的保留空间。
 
-请求 op=1（图片）、2（动画）或 3（截图）+index(u32 BE)，响应 status(u8)+total(u32 BE)+name(UTF-8,NUL，仅成功时存在)。status=0=单条成功，1=SD未挂载，2=读取失败，3=参数无效，4=目录结束（index=total，包括空目录），5=文件名超过186 UTF-8字节（不截断）。每页一条，按目录扫描顺序；total变化则客户端丢弃未完成列表并提示刷新。读取到结束包后列表才完整。目录在读取间可以变化，因此结果是浏览快照，索引不是可直接用于0x05/0x07的播放文件ID。
+请求 op=1（图片）、2（动画）、3（截图）或 4（GB 游戏） + index(u32 BE)，响应 status(u8)+total(u32 BE)+name(UTF-8,NUL，仅成功时存在)。status=0=单条成功，1=SD未挂载，2=读取失败，3=参数无效，4=目录结束（index=total，包括空目录），5=文件名超过186 UTF-8字节（不截断）。每页一条，按目录扫描顺序；total变化则客户端丢弃未完成列表并提示刷新。读取到结束包后列表才完整。目录在读取间可以变化，因此结果是浏览快照，索引不是可直接用于0x05/0x07的播放文件ID。
 
-两个只读操作均独立扫描固定 `/sdcard/film`、`/sdcard/animation` 或 `/sdcard/screenshot`；只统计常规 `.film` 文件且大小至少32字节，与播放列表规则一致。不存在的目录视为空且不创建目录，不清理临时文件，不修改活跃目录、播放缓冲或文件列表，不发布文件事件，也不切 app 或刷新画面。读取失败可得到部分有效统计。
+各只读操作独立扫描固定 `/sdcard/film`、`/sdcard/animation`、`/sdcard/screenshot` 或 `/sdcard/gb`；目录 1~3 只统计常规 `.film` 文件且大小至少32字节，与播放列表规则一致；目录 4 只统计常规 `.gb` / `.gbc` 游戏文件（扩展名不区分大小写，大小大于 0）。不存在的目录视为空且不创建目录，不清理临时文件，不修改活跃目录、播放缓冲或文件列表，不发布文件事件，也不切 app 或刷新画面。读取失败可得到部分有效统计。
 
 客户端显式“显示图片”时，有0x59 bit3的固件使用0x4B按文件名原子打开，不把只读目录下标当播放ID，也不先切页恢复旧图。动画目录优先使用 0x4F 按文件名播放（见 §4.22），不必先切 app；旧固件没有 bit8 时才回落到“切到目标 app、读取活跃列表、按名称映射 ID”的流程。删除动图/截图时，有 bit8 的固件直接用 0x60 按目录+文件名删除（见 §4.22）；旧固件仅在对应 app 已活跃时可用：先回读 app、重读活跃列表、按文件名映射 ID，再发 0x05。禁止把浏览索引直接当作 ID，也禁止为了删除隐式切 app。删除确认后沿用既有删除、列表刷新与播放缓冲失效语义。
 
@@ -1893,7 +1893,7 @@ LIST 单条记录：`id, kind, uid_len, sak, atqa(2), uid(7), flags, name_len, n
 
 #### 4.22.2 FILE_PATH_DELETE (0x60)
 
-请求 DATA：`dir(1) + 文件名 UTF-8 + NUL`。目录号 1=film / 2=animation / 3=screenshot。
+请求 DATA：`dir(1) + 文件名 UTF-8 + NUL`。目录号 1=film / 2=animation / 3=screenshot / 4=gb（`/sdcard/gb` 游戏 ROM）。
 设备按 `/<目录>/<文件名>` 删除，不依赖当前 app 的活跃列表；若删除的正是当前工作目录，会同时作废播放缓冲并刷新列表（动图 app 收到列表事件后重启到有效文件）。
 
 响应 DATA（1B）：`0` 成功 / `1` 文件不存在 / `2` 读写失败 / `4` 参数错误。
@@ -2162,6 +2162,7 @@ int parse_response(uint8_t* in_buf, int in_len, uint8_t* out_ch, uint8_t* out_da
 |------|------|------|
 | 1.25 | 2026-12-12 | 新增 §3.23 / §4.24 喔Ink 墨水屏通道 0x70~0x74（仅 n16r8）：主机侧完成四色量化/2bpp 打包/LZO/D3 分包，设备只做 NFC 转发；Ark 主菜单新增「喔Ink」app |
 | 1.26 | 2026-12-14 | 新增 §3.24 / §4.25 游戏手柄输入通道 0x75（仅 Ark，模拟器 app 待实现）：DATA 为 2 字节大端按键位图（1=按下），设备不回包，按住期间客户端每 400ms 重发整帧；ForFilm 遥控新增全屏手柄 |
+| 1.28 | 2026-12-15 | 0x5B / 0x60 目录号扩展 4=`/sdcard/gb`（`.gb` / `.gbc` 游戏文件，仅常规非空文件）；ForFilm 新增全屏「游戏管理」界面（上传 / 删除游戏） |
 | 1.27 | 2026-12-14 | 0x75 新增 bit10 EXIT（手柄界面「退出游戏」按钮，设备按边沿停模拟器回列表）；未定义位收窄为 bit11~bit15；补充设备侧 L+R 同按退出、列表页 B 键返回的语义 |
 | 1.24 | 2026-12-04 | 新增 WiFi 扫描通道 0x2E（启动异步扫描）/ 0x2F（轮询结果，最多 5 个 AP）；经典固件与 Ark 均支持，Web 端配网支持扫描选择 SSID |
 | 1.23 | 2026-12-02 | 新增系统设置 TLV 通道 0x62/0x6F（自动休眠时长、LED 亮度、Ark 语言/开机画面/启动应用/截图/NFC/蓝牙/休眠等）；Ark 同步支持 LED 模式 0x2C/0x2D |

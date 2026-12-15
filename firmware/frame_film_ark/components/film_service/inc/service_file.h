@@ -26,6 +26,7 @@ extern "C" {
 #define FILM_DIR                    "/sdcard/film"
 #define ANIM_DIR                    "/sdcard/animation"
 #define SCREENSHOT_DIR              "/sdcard/screenshot"
+#define GB_DIR                      "/sdcard/gb"
 #define FILM_FILE_EXT               ".film"
 
 #define FILE_LOAD_STATE_NONE        (0)
@@ -106,7 +107,8 @@ typedef enum {
  */
 extern void service_file_init(void);
 
-/** Independent read-only scan: directory 1=film, 2=animation. */
+/** Independent read-only scan: directory 1=film, 2=animation, 3=screenshot (regular .film >=32B),
+ *  4=gb (/sdcard/gb 下的 .gb/.gbc 游戏文件，仅常规非空文件). */
 extern int service_file_catalog(uint8_t directory, uint32_t index, uint32_t *count, char *name, size_t name_size);
 
 /**

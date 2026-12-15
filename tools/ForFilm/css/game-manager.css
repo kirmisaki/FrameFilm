@@ -1,0 +1,315 @@
+/* 全屏游戏管理（蓝牙遥控 → 游戏管理）· 独立样式
+ *
+ * 遮挡层铺满视口：顶栏（标题 / 状态 / 刷新 / 退出）、上传入口与进度、
+ * 设备 /sdcard/gb 游戏列表（逐个删除）。配色全部走全局变量，
+ * 随 Ark 主题（方角 / 深色）自动切换，与 gamepad.css 同风格。
+ */
+
+.gm-screen {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 1300;
+    flex-direction: column;
+    gap: var(--sp-3);
+    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+             max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    color: var(--ink);
+    background: var(--cream);
+    overscroll-behavior: contain;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.gm-screen.show { display: flex; }
+
+body.gm-locked { overflow: hidden; }
+
+/* —— 顶栏 —— */
+.gm-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex: 0 0 auto;
+}
+
+.gm-bar__title {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 15px;
+    white-space: nowrap;
+}
+
+.gm-bar__status {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--ink-soft);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gm-bar__status.is-error { color: var(--error-ink); }
+
+.gm-bar__btn,
+.gm-bar__exit {
+    flex: 0 0 auto;
+    padding: 7px 14px;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--ink);
+    border: var(--line) solid var(--ink);
+    border-radius: var(--r-xs);
+    box-shadow: var(--sh-1);
+    cursor: pointer;
+}
+
+.gm-bar__btn { background: var(--paper); }
+.gm-bar__exit { padding: 7px 16px; background: var(--coral); }
+
+.gm-bar__btn:active,
+.gm-bar__exit:active {
+    transform: translate(2px, 2px);
+    box-shadow: none;
+}
+
+.gm-bar__btn:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
+/* —— 上传区 —— */
+.gm-upload {
+    flex: 0 0 auto;
+    padding: var(--sp-3);
+    background: var(--paper);
+    border: var(--line) solid var(--ink);
+    border-radius: var(--r-sm);
+    box-shadow: var(--sh-1);
+}
+
+.gm-upload__row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    flex-wrap: wrap;
+}
+
+.gm-upload__btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 18px;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 13.5px;
+    color: var(--ink);
+    background: var(--lemon);
+    border: var(--line) solid var(--ink);
+    border-radius: var(--r-xs);
+    box-shadow: var(--sh-1);
+    cursor: pointer;
+}
+
+.gm-upload__btn:active {
+    transform: translate(2px, 2px);
+    box-shadow: none;
+}
+
+.gm-upload__btn:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
+.gm-upload__btn .ic {
+    width: 16px;
+    height: 16px;
+    stroke: currentColor;
+}
+
+.gm-upload__hint {
+    flex: 1;
+    min-width: 160px;
+    font-size: 12px;
+    color: var(--ink-soft);
+}
+
+.gm-progress {
+    height: 8px;
+    margin-top: var(--sp-2);
+    overflow: hidden;
+    background: var(--cream-2);
+    border: var(--line) solid var(--ink);
+    border-radius: 999px;
+}
+
+.gm-progress__bar {
+    width: 0;
+    height: 100%;
+    background: var(--coral);
+    transition: width .12s linear;
+}
+
+/* —— 列表 —— */
+.gm-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 2px;
+}
+
+.gm-rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+}
+
+.gm-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: 10px 12px;
+    background: var(--paper);
+    border: var(--line) solid var(--ink);
+    border-radius: var(--r-xs);
+    box-shadow: var(--sh-1);
+}
+
+.gm-row__body {
+    flex: 1;
+    min-width: 0;
+}
+
+.gm-row__name {
+    font-size: 14px;
+    font-weight: 700;
+    word-break: break-all;
+}
+
+.gm-row__meta {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--ink-soft);
+    font-family: var(--font-mono);
+}
+
+.gm-row__del {
+    flex: 0 0 auto;
+    padding: 6px 12px;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 12.5px;
+    color: var(--ink);
+    background: var(--coral);
+    border: var(--line) solid var(--ink);
+    border-radius: var(--r-xs);
+    cursor: pointer;
+}
+
+.gm-row__del:active {
+    transform: translate(2px, 2px);
+    box-shadow: none;
+}
+
+.gm-row__del:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+}
+
+.gm-empty {
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--ink-soft);
+    font-size: 13px;
+    background: var(--paper);
+    border: var(--line) dashed var(--ink-soft);
+    border-radius: var(--r-sm);
+}
+
+.gm-empty__title {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--ink);
+}
+
+.gm-empty__hint {
+    margin-top: var(--sp-1);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.gm-hint {
+    flex: 0 0 auto;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--ink-soft);
+    text-align: center;
+}
+
+/* 矮屏收起底部说明，把空间留给列表 */
+@media (max-height: 520px) {
+    .gm-hint { display: none; }
+    .gm-screen { gap: var(--sp-2); }
+}
+
+/* —— Ark 主题：与站内其它按钮一致的平面方角风格 —— */
+body.theme-ark .gm-screen { background: var(--ark-bg); }
+
+body.theme-ark .gm-bar__status.is-error { color: var(--ark-red); }
+
+body.theme-ark :is(.gm-bar__btn, .gm-bar__exit, .gm-upload, .gm-upload__btn,
+                   .gm-row, .gm-row__del, .gm-empty, .gm-progress) {
+    border-radius: 0;
+    box-shadow: none;
+    font-family: var(--ark-body);
+}
+
+body.theme-ark :is(.gm-bar__btn, .gm-upload, .gm-row, .gm-empty) {
+    background: transparent;
+    border-color: var(--ark-line);
+}
+
+body.theme-ark .gm-bar__exit,
+body.theme-ark .gm-upload__btn,
+body.theme-ark .gm-row__del {
+    background: transparent;
+    border-color: var(--ark-line);
+    color: var(--ark-ink);
+}
+
+body.theme-ark .gm-upload__btn .ic { stroke: currentColor; }
+
+body.theme-ark :is(.gm-bar__btn, .gm-bar__exit, .gm-upload__btn, .gm-row__del):hover:not(:disabled) {
+    border-color: var(--ark-ink);
+    background: var(--ark-bg-3);
+    color: var(--ark-ink);
+}
+
+body.theme-ark :is(.gm-bar__btn, .gm-bar__exit, .gm-upload__btn, .gm-row__del):active:not(:disabled) {
+    background: var(--ark-bg-3);
+    border-color: var(--ark-accent);
+    color: var(--ark-ink);
+}
+
+body.theme-ark .gm-row__name,
+body.theme-ark .gm-empty__title { color: var(--ark-ink); }
+
+body.theme-ark :is(.gm-row__meta, .gm-upload__hint, .gm-hint, .gm-empty, .gm-bar__status) {
+    color: var(--ark-ink-2);
+}
+
+body.theme-ark .gm-progress {
+    background: var(--ark-bg-2);
+    border-color: var(--ark-line);
+}
+
+body.theme-ark .gm-progress__bar { background: var(--ark-accent); }

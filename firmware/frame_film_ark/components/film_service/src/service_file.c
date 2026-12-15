@@ -30,6 +30,7 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <errno.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -1642,6 +1643,7 @@ const char *service_file_dir_path(uint8_t directory)
     case 1: return FILM_DIR;
     case 2: return ANIM_DIR;
     case 3: return SCREENSHOT_DIR;
+    case 4: return GB_DIR;
     default: return NULL;
     }
 }
@@ -1699,18 +1701,26 @@ int service_file_catalog(uint8_t directory, uint32_t index, uint32_t *count,
     if(hal_sd_get_status() != SD_MOUNT) return 1;
     DIR *dir = opendir(path);
     if(!dir) return errno == ENOENT ? 0 : 2;
+    /* 目录 4 是 /sdcard/gb，游戏 ROM 为 .gb/.gbc，不要求 .film 头与 32B 下限 */
+    const bool gb_dir = directory == 4;
     struct dirent *entry;
     int result = 0;
     errno = 0;
     while((entry = readdir(dir)) != NULL)
     {
         char *ext = strrchr(entry->d_name, '.');
-        if(!ext || strcmp(ext, FILM_FILE_EXT)) continue;
+        if(!ext) continue;
+        if(gb_dir)
+        {
+            if(strcasecmp(ext, ".gb") != 0 && strcasecmp(ext, ".gbc") != 0) continue;
+        }
+        else if(strcmp(ext, FILM_FILE_EXT) != 0) continue;
         char full[512];
         struct stat st;
         if(snprintf(full, sizeof(full), "%s/%s", path, entry->d_name) >= sizeof(full) ||
            stat(full, &st) != 0) { result = 2; break; }
-        if(!S_ISREG(st.st_mode) || st.st_size < FILM_HEADER_SIZE) continue;
+        if(!S_ISREG(st.st_mode)) continue;
+        if(gb_dir ? (st.st_size <= 0) : (st.st_size < FILM_HEADER_SIZE)) continue;
         if(name && *count == index)
         {
             if(strlen(entry->d_name) >= name_size) { result = 5; break; }

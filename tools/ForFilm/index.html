@@ -7,6 +7,7 @@
     <link id="style-sheet" rel="stylesheet" href="css/style.css?v=fold-1">
     <link rel="stylesheet" href="css/keyboard.css">
     <link rel="stylesheet" href="css/gamepad.css?v=gamepad-4">
+    <link rel="stylesheet" href="css/game-manager.css?v=gm-1">
     <!-- ARK 通行证版皮肤：默认不生效，连上 FRAMEFILMARK 后由 js/ark-theme.js 激活 -->
     <link id="ark-theme-sheet" rel="stylesheet" href="css/ark-theme.css?v=theme-coverage-3">
     <link rel="stylesheet" href="css/ark-login.css?v=theme-coverage-2">
@@ -1315,7 +1316,7 @@
                     <span class="ic-wrap ic-wrap--coral"><svg class="ic" viewBox="0 0 24 24"><use href="#i-board"/></svg></span>
                     蓝牙遥控
                 </div>
-                <div class="switch-row__hint">用蓝牙模拟设备本机按键：上/下切换，确认进入，返回退回主菜单，休眠长按进入低功耗；「读卡」等同卡包内双击确认键（需 NFC 机型 + NFC 开启）；「游戏手柄」打开全屏手柄（设备端需支持 0x75 手柄输入）</div>
+                <div class="switch-row__hint">用蓝牙模拟设备本机按键：上/下切换，确认进入，返回退回主菜单，休眠长按进入低功耗；「读卡」等同卡包内双击确认键（需 NFC 机型 + NFC 开启）；「游戏手柄」打开全屏手柄（设备端需支持 0x75 手柄输入）；「游戏管理」上传或删除设备里的 GB 游戏</div>
                 <div class="modes">
                     <button class="mode-button" onclick="onRemoteKeyPress(BLE_KEY_UP)">
                         <svg class="ic" viewBox="0 0 24 24"><use href="#i-upload"/></svg>
@@ -1350,14 +1351,11 @@
                         <svg class="ic" viewBox="0 0 24 24"><use href="#i-gamepad"/></svg>
                         游戏手柄
                     </button>
-                    <button class="mode-button" type="button" onclick="triggerGbUpload()">
-                        <svg class="ic" viewBox="0 0 24 24"><use href="#i-upload"/></svg>
-                        上传游戏
+                    <button class="mode-button" type="button" onclick="openGameManager()">
+                        <svg class="ic" viewBox="0 0 24 24"><use href="#i-layers"/></svg>
+                        游戏管理
                     </button>
                 </div>
-                <input type="file" id="gbRomFileInput" accept=".gb,.gbc" multiple style="display:none"
-                       onchange="handleGbRomUpload(event)">
-                <div class="switch-row__hint">上传 .gb / .gbc 游戏文件到设备 /sdcard/gb，可在设备「游戏」里选择游玩（通行证版 Ark；单文件上限 n4r2 1.5MB / n16r8 4MB）</div>
             </div>
 
             <!-- 设备终端：蓝牙实时日志（0x5E/0x5F，经典固件与 Ark 均支持）+ Web Serial 串口日志，默认显示 -->
@@ -1833,13 +1831,36 @@
     <p class="gp-hint">按住方向键可滑动换向，A/B/L/R 支持多指同时按；断开或切走页面会自动松开全部按键。顶部「横屏 / 竖屏」切换布局：手机竖持时会整块转 90°，把手机横过来即可。「退出游戏」会让设备停掉模拟器、回到游戏列表页（游戏进度不保存）。</p>
 </div>
 
+<!-- 全屏游戏管理（上传 / 删除设备 /sdcard/gb 下的 .gb/.gbc）：与游戏手柄同风格独立界面 -->
+<div id="game-manager-screen" class="gm-screen" role="dialog" aria-modal="true" aria-label="游戏管理">
+    <div class="gm-bar">
+        <span class="gm-bar__title">游戏管理</span>
+        <span class="gm-bar__status" id="gm-status" role="status">/sdcard/gb</span>
+        <button type="button" class="gm-bar__btn" id="gm-refresh" onclick="refreshGameManager()">刷新</button>
+        <button type="button" class="gm-bar__exit" onclick="closeGameManager()">退出</button>
+    </div>
+    <div class="gm-upload">
+        <div class="gm-upload__row">
+            <button type="button" class="gm-upload__btn" id="gm-upload-btn" onclick="triggerGameUpload()">
+                <svg class="ic" viewBox="0 0 24 24"><use href="#i-upload"/></svg>
+                上传游戏
+            </button>
+            <span class="gm-upload__hint">选择 .gb / .gbc 文件，可多选，上传到设备 /sdcard/gb</span>
+        </div>
+        <div class="gm-progress" id="gm-progress" hidden><div class="gm-progress__bar" id="gm-progress-bar"></div></div>
+        <input type="file" id="gbRomFileInput" accept=".gb,.gbc" multiple style="display:none">
+    </div>
+    <div class="gm-list" id="gm-list" aria-live="polite"></div>
+    <p class="gm-hint">单文件上限 4MB（n4r2 仅支持 1.5MB 以内）；中文文件名原样保留，n16r8 可直接显示，n4r2 列表可能显示空白但游戏可正常运行。删除后设备「游戏」里将不再显示该游戏。</p>
+</div>
+
 <script src="js/utils.js?v=settings-tlv-1"></script>
 <script src="js/atkinson_enhanced_lut.js"></script>
 <script src="js/sz_enhanced.js"></script>
-<script src="js/bluetooth.js?rev=fast-upload-3"></script>
+<script src="js/bluetooth.js?rev=game-manager-1"></script>
 <script src="js/serial-log.js?rev=serial-log-2"></script>
 <script src="js/ark-device.js?rev=ark-chunk-fallback-1"></script>
-<script src="js/ark-files.js?rev=ark-files-5"></script>
+<script src="js/ark-files.js?rev=ark-files-6"></script>
 <script src="js/firmware-mirror.js"></script>
 <script src="js/ark-firmware.js?rev=online-firmware-1"></script>
 <script src="js/classic-firmware.js?rev=ci-channel-1"></script>
@@ -1850,6 +1871,7 @@
 <script src="js/usb.js"></script>
 <script src="js/keyboard.js"></script>
 <script src="js/gamepad.js?v=gamepad-5"></script>
+<script src="js/game-manager.js?v=gm-1"></script>
 <script src="js/source-fit.js"></script>
 <script src="js/ark-512-profile.js"></script>
 <script src="js/ark-512.js"></script>

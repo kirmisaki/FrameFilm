@@ -138,16 +138,17 @@ TLV = `[TAG(1B)][LEN(1B)][VALUE(LEN B)]...`；查询通道 = 设置通道 + 1；
 
 详情见 `blecmd_protocol.md` §3.10 / §4.10。
 
-## 文件管理与截图 (0x5B 目录3 / 0x60 / 0x61) v1.20
+## 文件管理与截图 (0x5B 目录3/4 / 0x60 / 0x61) v1.20
 
 > **适用固件**：仅 `frame_film_ark`；客户端按 0x59 bit8（文件管理）/ bit9（截图）判断。
 
 | CH | 名称 | 方向 | 数据 | 说明 |
 |----|------|------|------|------|
-| 0x5B | STORAGE_CATALOG | ↑ | dir(1)+index(u32 BE) | dir 1=film / 2=animation / 3=screenshot |
+| 0x5B | STORAGE_CATALOG | ↑ | dir(1)+index(u32 BE) | dir 1=film / 2=animation / 3=screenshot / 4=gb（.gb/.gbc） |
 | 0x60 | FILE_PATH_DELETE | ↓ + ↑ | dir(1)+文件名 UTF-8+NUL | 按名删除，回 1B status |
 | 0x61 | FILE_PATH_READ | ↓ + ↑ | dir(1)+offset(u32 BE)+count(1)+文件名 UTF-8+NUL | 分块读取，回 status+offset+total+bytes |
 
+- 目录 4（`/sdcard/gb`）列出 `.gb` / `.gbc` 游戏文件（扩展名不区分大小写、大小 >0），供 ForFilm「游戏管理」上传后刷新与删除
 - 返回键双击截图（仅 n16r8）：保存单帧 MonoFast `.film`（720×480，43200B）到 `/sdcard/screenshot`
 - 系统设置「截图」开关默认关闭；关闭时返回键不认双击，开启后才识别双击
 - 仅 UI 层页面可截图；图片/模板/动图为直绘层，不生成截图

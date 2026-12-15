@@ -1250,7 +1250,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                 }
                 length = 26;
             }
-            else if(cmd->len == 5 && (cmd->pdata[0] >= 1 && cmd->pdata[0] <= 3))
+            else if(cmd->len == 5 && (cmd->pdata[0] >= 1 && cmd->pdata[0] <= 4))
             {
                 uint32_t index = ((uint32_t)cmd->pdata[1]<<24) | ((uint32_t)cmd->pdata[2]<<16) |
                                  ((uint32_t)cmd->pdata[3]<<8) | cmd->pdata[4];
