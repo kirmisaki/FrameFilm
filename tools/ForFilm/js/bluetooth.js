@@ -875,6 +875,26 @@ async function supportsZlibFilm() {
 }
 
 /*
+ * 通用上传前压缩：任何文件类型（film/动图/GB ROM/资源）都适用。
+ * 设备宣告 0x59 bit17 才尝试；仅当压缩后严格变小才替换，否则原样返回。
+ */
+async function prepareCompressedUpload(fileData) {
+    try {
+        if (await supportsZlibFilm()) {
+            const compressed = await compressFilmDeflate(fileData);
+            if (compressed.length >= 32 && compressed.length < fileData.length) {
+                console.log(`zlib 压缩: ${fileData.length} -> ${compressed.length} 字节 ` +
+                            `(${Math.round(compressed.length * 100 / fileData.length)}%)`);
+                return { data: compressed, compressed: true };
+            }
+        }
+    } catch (e) {
+        console.warn('上传压缩失败，改用原始传输:', e);
+    }
+    return { data: fileData, compressed: false };
+}
+
+/*
  * 传输一份已构建好的 film，所有上传入口共用，保证速度一致：
  *  - Ark：走 ArkDevice 的批量写队列（无响应写 + 每 16 包一次 0x42 屏障）
  *  - 经典固件：同样的窗口化写（能无响应写就不逐包等 GATT 回执）
@@ -892,30 +912,13 @@ async function transferFilmFile(fileName, fileData, onProgress, runLabel) {
     }
 
     // 经典固件：若支持 zlib 压缩，先压缩再传输（压缩流由固件 STOP 时 inflate 还原）
-    let wireData = fileData;
-    let useCompression = false;
-    try {
-        useCompression = await supportsZlibFilm();
-    } catch (e) {
-        useCompression = false;
-    }
-    if (useCompression) {
-        try {
-            const compressed = await compressFilmDeflate(fileData);
-            // 仅当确有收益才用压缩（防止不可压缩内容反而变大）
-            if (compressed.length < fileData.length) {
-                wireData = compressed;
-                console.log(`film zlib 压缩: ${fileData.length} -> ${compressed.length} 字节 ` +
-                            `(${Math.round(compressed.length * 100 / fileData.length)}%)`);
-            }
-        } catch (e) {
-            console.warn('film 压缩失败，改用原始传输:', e);
-        }
-    }
+    const prepared = await prepareCompressedUpload(fileData);
+    const wireData = prepared.data;
+    const wireCompressed = prepared.compressed;
 
     await sendBleFileStart();
     await sendBleFileName(fileName);
-    await sendBleFileLen(wireData.length, wireData !== fileData);
+    await sendBleFileLen(wireData.length, wireCompressed);
 
     const chunkSize = BLE_CHUNK_SIZE;
     const useNr = !!(characteristic && characteristic.properties &&

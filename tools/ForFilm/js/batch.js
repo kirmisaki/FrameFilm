@@ -207,24 +207,28 @@ async function batchUploadFilm(fileData, fileName, indexLabel) {
     batchUpdateProgress(indexLabel + ' · 准备传输...', 0);
 
     assertFilmTransferIdle();
+    var prepared = await prepareCompressedUpload(fileData);
+    var wireData = prepared.data;
+    var wireCompressed = prepared.compressed;
+
     filmTransState = BLE_FILM_TRANS_STATE_STARTED;
     filmTransFileName = fileName;
-    filmTransFileSize = fileData.length;
+    filmTransFileSize = wireData.length;
     filmTransSentBytes = 0;
 
     try {
         await sendBleFileStart();
         await sendBleFileName(fileName);
-        await sendBleFileLen(fileData.length);
+        await sendBleFileLen(wireData.length, wireCompressed);
 
         var chunkSize = BLE_CHUNK_SIZE;
         var sentBytes = 0;
-        for (var i = 0; i < fileData.length; i += chunkSize) {
-            var chunk = fileData.slice(i, i + chunkSize);
+        for (var i = 0; i < wireData.length; i += chunkSize) {
+            var chunk = wireData.slice(i, i + chunkSize);
             await sendBleFileData(chunk);
             sentBytes += chunk.length;
             filmTransSentBytes = sentBytes;
-            batchUpdateProgress(indexLabel + ' · ' + fileName, Math.round((sentBytes / fileData.length) * 100));
+            batchUpdateProgress(indexLabel + ' · ' + fileName, Math.round((sentBytes / wireData.length) * 100));
         }
 
         // 静默结束：设备保存但不自动加载显示，避免传 N 张刷 N 次屏（与小程序批量一致）

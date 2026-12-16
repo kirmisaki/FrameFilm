@@ -6,6 +6,10 @@
     var active = null;
     var pending = null;
     var writeTail = Promise.resolve();
+    /* 本次连接缓存的 0x59 flags；-1 表示尚未查到（断连/重连即失效） */
+    var capsFlags = -1;
+    var ZLIB_UPLOAD_FLAG = 0x00020000;   // bit17：固件支持 zlib 压缩上传（FILE_LEN 5B 0x5A）
+    var WIRE_ZLIB_FLAG = 0x5A;
     function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
     function connected() { return !!transport && transport.connected(); }
@@ -27,10 +31,12 @@
     function bind(next) {
         failPending(new Error('BLE 连接已变更'));
         transport = next;
+        capsFlags = -1;
         emit();
     }
     function disconnected() {
         failPending(new Error('设备已断开'));
+        capsFlags = -1;
         if (active) active.controller.abort();
         emit();
     }
@@ -137,11 +143,49 @@
         var bytes = new TextEncoder().encode(path);
         return bytes.length > 63 ? null : bytes;
     }
+    /* 查询并缓存 0x59 能力位；失败按不支持处理（不缓存，下次重试） */
+    async function supportsZlibUpload(task) {
+        if (capsFlags >= 0) return (capsFlags & ZLIB_UPLOAD_FLAG) !== 0;
+        try {
+            var caps = await request(task, 0x59, new Uint8Array(), 2500);
+            if (!caps || caps.length !== 5 || caps[0] !== 1) return false;
+            capsFlags = (((caps[1] << 24) | (caps[2] << 16) | (caps[3] << 8) | caps[4]) >>> 0);
+            return (capsFlags & ZLIB_UPLOAD_FLAG) !== 0;
+        } catch (e) {
+            return false;
+        }
+    }
+    /* 统一压缩入口：所有经 uploadFile 传的文件（图片/动图/游戏/资源）共用；
+       仅当压缩后严格变小才替换，否则原样传输，兼容所有文件类型。 */
+    async function maybeCompress(task, bytes) {
+        if (bytes.length < 64 || !(await supportsZlibUpload(task))) return null;
+        if (typeof root.compressFilmDeflate !== 'function') return null;
+        try {
+            var compressed = await root.compressFilmDeflate(bytes);
+            if (compressed && compressed.length >= 32 && compressed.length < bytes.length) {
+                console.log('Ark 上传 zlib 压缩: ' + bytes.length + ' -> ' + compressed.length +
+                            ' 字节 (' + Math.round(compressed.length * 100 / bytes.length) + '%)');
+                return compressed;
+            }
+        } catch (e) {
+            console.warn('Ark 上传压缩失败，改用原始传输:', e);
+        }
+        return null;
+    }
+    function fileLenPayload(length, compressed) {
+        if (!compressed) return u32(length);
+        var out = new Uint8Array(5);
+        out.set(u32(length), 0);
+        out[4] = WIRE_ZLIB_FLAG;
+        return out;
+    }
     async function uploadFile(task, path, bytes, onProgress) {
         bytes = asBytes(bytes);
         var pathUtf8 = pathBytes(path);
         if (!pathUtf8 || !bytes.length)
             throw new Error('文件路径或内容无效');
+        var compressed = await maybeCompress(task, bytes);
+        if (compressed) bytes = compressed;
         var name = new Uint8Array(pathUtf8.length + 1);
         name.set(pathUtf8);
         task.uploadOpen = true;
@@ -149,7 +193,7 @@
         await delay(50);
         await send(task, 0x00, name);
         await delay(50);
-        await send(task, 0x01, u32(bytes.length));
+        await send(task, 0x01, fileLenPayload(bytes.length, !!compressed));
         await delay(50);
         var chunks = 0;
         /* 无响应写不需要逐包等回执，也就不必用 4ms 延时压速；屏障间隔同时收紧到 16 包，

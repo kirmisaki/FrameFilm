@@ -1697,26 +1697,30 @@ async function animUpload() {
     animBusy = true;
     animStop();
 
+    var prepared = await prepareCompressedUpload(fileData);
+    var wireData = prepared.data;
+    var wireCompressed = prepared.compressed;
+
     try {
         assertFilmTransferIdle();
         filmTransState = BLE_FILM_TRANS_STATE_STARTED;
         filmTransFileName = fileName;
-        filmTransFileSize = fileData.length;
+        filmTransFileSize = wireData.length;
         filmTransSentBytes = 0;
 
         await sendBleFileStart();
         await sendBleFileName(fileName);
-        await sendBleFileLen(fileData.length);
+        await sendBleFileLen(wireData.length, wireCompressed);
 
         var chunkSize = BLE_CHUNK_SIZE;
         var sent = 0;
-        for (var i = 0; i < fileData.length; i += chunkSize) {
-            var chunk = fileData.slice(i, i + chunkSize);
+        for (var i = 0; i < wireData.length; i += chunkSize) {
+            var chunk = wireData.slice(i, i + chunkSize);
             await sendBleFileData(chunk);
             sent += chunk.length;
             filmTransSentBytes = sent;
-            animUpdateTransfer('传输中 ' + formatFileSize(sent) + ' / ' + formatFileSize(fileData.length),
-                Math.round(sent / fileData.length * 100));
+            animUpdateTransfer('传输中 ' + formatFileSize(sent) + ' / ' + formatFileSize(wireData.length),
+                Math.round(sent / wireData.length * 100));
         }
 
         await sendBleFileStop(true);     // 静默保存，避免设备逐帧刷屏
