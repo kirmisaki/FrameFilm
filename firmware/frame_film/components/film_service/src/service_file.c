@@ -33,6 +33,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
+#include "zlib.h"
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -66,6 +68,10 @@
 #define FILM_PIXEL_DATA_SIZE        ((FILE_EPD_IMGAGE_WIDTH * FILE_EPD_IMGAGE_HEIGHT) / 2)
 #define FILE_EPD_IMGAGE_SIZE        (FILM_HEADER_SIZE + FILM_PIXEL_DATA_SIZE)
 
+/* zlib 压缩传输：压缩流落临时文件，STOP 时 inflate 还原。流式处理，缓冲仅 4KB。 */
+#define FILM_COMPRESSED_EXT         ".tmp"   // 压缩流临时文件后缀（附加在完整 xxx.film 名后）
+#define FILM_INFLATE_CHUNK          (4096)
+
 /*********************************************************************
 * TYPEDEFS
 */
@@ -82,6 +88,7 @@ typedef struct {
     uint32_t save_written;   // 已写入的字节数
     char save_filename[256]; // 当前保存的文件名
     uint8_t save_auto_load;  // 保存完成后是否自动加载显示（0：静默，1：自动加载）
+    uint8_t save_compressed; // 本次传输是否为 zlib 压缩流
 } file_service_state_t;
 
 /*********************************************************************
@@ -131,6 +138,134 @@ static void file_list_unlock(void)
     {
         xSemaphoreGive(m_file_list_mutex);
     }
+}
+
+/**
+ * @brief 把 zlib 压缩的临时文件流式 inflate 还原为标准 .film 文件
+ *
+ * 输入：<FILM_DIR>/<name>.film.tmp（zlib deflate 流，CompressionStream('deflate') 兼容）
+ * 输出：<FILM_DIR>/<name>.film（32B 头 + 像素体，大小固定 FILE_EPD_IMGAGE_SIZE）
+ * 校验：解压后字节数必须恰好等于 FILE_EPD_IMGAGE_SIZE，否则视为损坏并删除输出。
+ * 缓冲：输入/输出各 FILM_INFLATE_CHUNK 字节，与 film 大小无关。
+ *
+ * @return 0 成功；-1 失败（临时文件缺失/解压错误/大小不符）
+ */
+static int file_inflate_to_film(const char *pfilename)
+{
+    char tmp_path[512];
+    char out_path[512];
+    /* 客户端传来的文件名已带 .film 后缀（与原始非压缩路径同名），不能再补一次 */
+    snprintf(tmp_path, sizeof(tmp_path), "%s/%s%s", FILM_DIR, pfilename, FILM_COMPRESSED_EXT);
+    snprintf(out_path, sizeof(out_path), "%s/%s", FILM_DIR, pfilename);
+
+    FILE *fin = fopen(tmp_path, "rb");
+    if(!fin)
+    {
+        sys_loge(FILE_TAG, "Open compressed temp failed: %s", tmp_path);
+        return -1;
+    }
+    FILE *fout = fopen(out_path, "wb");
+    if(!fout)
+    {
+        sys_loge(FILE_TAG, "Open output film failed: %s", out_path);
+        fclose(fin);
+        return -1;
+    }
+
+    z_stream zs;
+    memset(&zs, 0, sizeof(zs));
+    if(inflateInit(&zs) != Z_OK)
+    {
+        sys_loge(FILE_TAG, "inflateInit failed");
+        fclose(fin);
+        fclose(fout);
+        remove(out_path);
+        return -1;
+    }
+
+    /* 注意：file_task 栈只有 4KB，这里必须用静态缓冲，不能放栈上（两个 4KB 会直接爆栈）。
+       本函数只在 file_task 单线程上下文调用，静态缓冲安全。 */
+    static uint8_t in_buf[FILM_INFLATE_CHUNK];
+    static uint8_t out_buf[FILM_INFLATE_CHUNK];
+    uint32_t total_out = 0;
+    int zret = Z_OK;
+    int failed = 0;
+
+    while(1)
+    {
+        size_t in_n = fread(in_buf, 1, sizeof(in_buf), fin);
+        if(in_n == 0)
+        {
+            break;
+        }
+        zs.next_in = in_buf;
+        zs.avail_in = (uInt)in_n;
+        while(zs.avail_in > 0)
+        {
+            size_t avail_in_before = zs.avail_in;
+            zs.next_out = out_buf;
+            zs.avail_out = sizeof(out_buf);
+            zret = inflate(&zs, Z_NO_FLUSH);
+            size_t produced = sizeof(out_buf) - zs.avail_out;
+            if(produced)
+            {
+                fwrite(out_buf, 1, produced, fout);
+                total_out += (uint32_t)produced;
+            }
+            if(zret == Z_STREAM_END)
+            {
+                break;
+            }
+            if(zret == Z_BUF_ERROR && zs.avail_in > 0)
+            {
+                /* 输入未耗尽但需要更多输出空间，继续 */
+                continue;
+            }
+            if(zret != Z_OK && zret != Z_BUF_ERROR)
+            {
+                sys_loge(FILE_TAG, "inflate error: %d", zret);
+                failed = 1;
+                break;
+            }
+            /* 防僵局：既没消费输入也没产出且未结束，视为损坏 */
+            if(produced == 0 && zs.avail_in == avail_in_before)
+            {
+                sys_loge(FILE_TAG, "inflate stalled, treating as corrupt");
+                failed = 1;
+                break;
+            }
+        }
+        if(failed || zret == Z_STREAM_END)
+        {
+            break;
+        }
+    }
+
+    /* 压缩流必须正常结束（Z_STREAM_END），且解压大小精确匹配 */
+    if(!failed && zret != Z_STREAM_END)
+    {
+        sys_loge(FILE_TAG, "inflate stream not finished: %d", zret);
+        failed = 1;
+    }
+    if(!failed && total_out != FILE_EPD_IMGAGE_SIZE)
+    {
+        sys_loge(FILE_TAG, "Inflated size mismatch: %u, expected %u", total_out, FILE_EPD_IMGAGE_SIZE);
+        failed = 1;
+    }
+
+    inflateEnd(&zs);
+    fclose(fin);
+    fclose(fout);
+    remove(tmp_path);
+
+    if(failed)
+    {
+        remove(out_path);
+        return -1;
+    }
+
+    sys_logi(FILE_TAG, "Inflated %s: %u bytes", out_path, total_out);
+    return 0;
 }
 
 /*********************************************************************
@@ -221,11 +356,23 @@ static void file_task_handle(void *pvParameters)
                 file_list_unlock();
                 break;
             case MSG_FILE_SAVE_START:
-                if(msg.file_size == FILE_EPD_IMGAGE_SIZE)
+            {
+                /* 原始传输：大小必须精确匹配；压缩传输：压缩后长度可变，放宽校验 */
+                int size_ok = msg.compressed
+                    ? (msg.file_size > 0 && msg.file_size <= (FILE_EPD_IMGAGE_SIZE * 2))
+                    : (msg.file_size == FILE_EPD_IMGAGE_SIZE);
+                if(size_ok)
                 {
                     snprintf(m_file_state.save_filename, sizeof(m_file_state.save_filename), "%s", msg.pdata);
                     char filepath[512];
-                    snprintf(filepath, sizeof(filepath), "%s/%s", FILM_DIR, m_file_state.save_filename);
+                    if(msg.compressed)
+                    {
+                        snprintf(filepath, sizeof(filepath), "%s/%s%s", FILM_DIR, m_file_state.save_filename, FILM_COMPRESSED_EXT);
+                    }
+                    else
+                    {
+                        snprintf(filepath, sizeof(filepath), "%s/%s", FILM_DIR, m_file_state.save_filename);
+                    }
 
                     m_file_state.save_file_handle = fopen(filepath, "wb");
                     if(m_file_state.save_file_handle == NULL)
@@ -236,18 +383,21 @@ static void file_task_handle(void *pvParameters)
                     {
                         m_file_state.save_file_size = msg.file_size;
                         m_file_state.save_written = 0;
-                        sys_logi(FILE_TAG, "Start save file: %s, size: %d", filepath, msg.file_size);
+                        m_file_state.save_compressed = msg.compressed ? 1 : 0;
+                        sys_logi(FILE_TAG, "Start save %s: %s, size: %d",
+                                 msg.compressed ? "compressed" : "raw", filepath, msg.file_size);
                     }
                 }
                 else
                 {
-                    sys_loge(FILE_TAG, "Invalid file size: %d, expected: %d", msg.file_size, FILE_EPD_IMGAGE_SIZE);
+                    sys_loge(FILE_TAG, "Invalid file size: %d, compressed: %d", msg.file_size, msg.compressed);
                 }
                 if(msg.pdata)
                 {
                     free(msg.pdata);
                 }
                 break;
+            }
             case MSG_FILE_SAVE_DATA:
                 if(m_file_state.save_file_handle && msg.pdata)
                 {
@@ -266,9 +416,34 @@ static void file_task_handle(void *pvParameters)
                     fclose(m_file_state.save_file_handle);
                     m_file_state.save_file_handle = NULL;
                     sys_logi(FILE_TAG, "Save file complete: %s, written: %d", m_file_state.save_filename, m_file_state.save_written);
-                    if(m_file_state.save_written != m_file_state.save_file_size)
+
+                    /* 压缩传输：先流式 inflate 还原为标准 .film，失败则不显示 */
+                    int inflate_ok = 1;
+                    if(m_file_state.save_compressed)
                     {
-                        sys_loge(FILE_TAG, "File size mismatch: written=%d, expected=%d", m_file_state.save_written, m_file_state.save_file_size);
+                        if(m_file_state.save_written != m_file_state.save_file_size)
+                        {
+                            sys_loge(FILE_TAG, "Compressed size mismatch: written=%d, expected=%d",
+                                     m_file_state.save_written, m_file_state.save_file_size);
+                            inflate_ok = 0;
+                            /* 清掉残留的损坏临时文件 */
+                            char tmp_path[512];
+                            snprintf(tmp_path, sizeof(tmp_path), "%s/%s%s", FILM_DIR, m_file_state.save_filename, FILM_COMPRESSED_EXT);
+                            remove(tmp_path);
+                        }
+                        else if(file_inflate_to_film(m_file_state.save_filename) != 0)
+                        {
+                            sys_loge(FILE_TAG, "Inflate film failed: %s", m_file_state.save_filename);
+                            inflate_ok = 0;
+                        }
+                    }
+
+                    if(m_file_state.save_written != m_file_state.save_file_size || !inflate_ok)
+                    {
+                        if(m_file_state.save_written != m_file_state.save_file_size)
+                        {
+                            sys_loge(FILE_TAG, "File size mismatch: written=%d, expected=%d", m_file_state.save_written, m_file_state.save_file_size);
+                        }
                     }
                     else
                     {
@@ -666,7 +841,7 @@ int service_file_save_data(const char *pfilename, uint32_t file_size, uint8_t *p
     return 0;
 }
 
-int service_file_save_start(const char *pfilename, uint32_t file_size)
+int service_file_save_start(const char *pfilename, uint32_t file_size, uint8_t compressed)
 {
     if(!m_file_state.sd_mounted)
     {
@@ -674,15 +849,19 @@ int service_file_save_start(const char *pfilename, uint32_t file_size)
         return -1;
     }
 
-    if(file_size != FILE_EPD_IMGAGE_SIZE)
+    int size_ok = compressed
+        ? (file_size > 0 && file_size <= (FILE_EPD_IMGAGE_SIZE * 2))
+        : (file_size == FILE_EPD_IMGAGE_SIZE);
+    if(!size_ok)
     {
-        sys_logw(FILE_TAG, "Invalid file size: %d, expected: %d", file_size, FILE_EPD_IMGAGE_SIZE);
+        sys_logw(FILE_TAG, "Invalid file size: %d, compressed: %d", file_size, compressed);
         return -1;
     }
 
     file_msg_t msg = {0};
     msg.ID = MSG_FILE_SAVE_START;
     msg.file_size = file_size;
+    msg.compressed = compressed ? 1 : 0;
     msg.pdata = (uint8_t*)pvPortMalloc(strlen(pfilename) + 1);
     if(msg.pdata)
     {

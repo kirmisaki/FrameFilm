@@ -50,6 +50,7 @@ typedef struct {
     uint32_t file_size;
     uint32_t data_len;
     uint8_t *pdata;
+    uint8_t compressed;  // 1=本次 DATA 是 zlib(deflate) 压缩流，STOP 时需 inflate 还原
 } file_msg_t;
 
 /*********************************************************************
@@ -104,11 +105,12 @@ extern int service_file_save_data(const char *pfilename, uint32_t file_size, uin
  *
  * 此函数用于开始BLE文件传输，初始化文件保存。
  *
- * @param pfilename 文件名
- * @param file_size 文件大小
+ * @param pfilename 文件名（不含扩展名，落盘自动补 .film）
+ * @param file_size 传输字节数（压缩时为压缩后长度）
+ * @param compressed 1=DATA 为 zlib 压缩流，STOP 时 inflate 还原；0=原始 film
  * @return int 0:成功, -1:失败
  */
-extern int service_file_save_start(const char *pfilename, uint32_t file_size);
+extern int service_file_save_start(const char *pfilename, uint32_t file_size, uint8_t compressed);
 
 /**
  * @brief 停止保存文件

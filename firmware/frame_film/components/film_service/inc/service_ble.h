@@ -22,6 +22,11 @@ extern "C"{
 #define BLE_CMD_HEAD                   (0x55)
 #define BLE_CMD_LEN_MIN                (4)
 
+/* 能力位：bit17 = 支持 zlib 压缩 film 传输（0x59 caps flags，大端） */
+#define BLE_CAPS_FLAG_ZLIB_FILM        (1u << 17)
+/* FILE_LEN(0x01) 扩展：len=5 且第5字节=0x5A 表示后续 DATA 为 zlib deflate 流 */
+#define FILM_COMPRESSED_FLAG           (0x5A)
+
 // 通道定义
 // FILM文件传输 传输逻辑 START->FILENAME->FILELEN->FILEDATA-> STOP->END
 #define BLE_FILM_TRANS_CH_FILE_NAME                    (0x00)

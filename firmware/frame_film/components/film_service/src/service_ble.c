@@ -200,6 +200,7 @@ static uint8_t m_film_trans_state = BLE_FILM_TRANS_IDLE;
 static uint8_t m_film_trans_filename[256];
 static uint32_t m_film_trans_file_size = 0;
 static uint32_t m_film_trans_received = 0;
+static uint8_t m_film_trans_compressed = 0;  // 1=本次传输为 zlib 压缩流
 static uint8_t m_ota_trans_state = BLE_OTA_TRANS_IDLE;
 static uint32_t m_ota_trans_file_size = 0;
 static uint32_t m_ota_trans_received = 0;
@@ -561,6 +562,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                 m_film_trans_received = 0;
                 memset(m_film_trans_filename, 0, sizeof(m_film_trans_filename));
                 m_film_trans_file_size = 0;
+                m_film_trans_compressed = 0;
                 sys_logi(BEL_SERVICE_TAG, "Film transfer started");
             }
             else
@@ -586,13 +588,18 @@ static void ble_cmd_process(ble_cmd_t *cmd)
         }
         case BLE_FILM_TRANS_CH_FILE_LEN :
         {
-            if(m_film_trans_state == BLE_FILM_TRANS_RECV_NAME && cmd->len == 4)
+            /* len=4：原始 film（向后兼容）；len=5 且 pdata[4]=0x5A：zlib 压缩流 */
+            if(m_film_trans_state == BLE_FILM_TRANS_RECV_NAME &&
+               (cmd->len == 4 || (cmd->len == 5 && cmd->pdata[4] == FILM_COMPRESSED_FLAG)))
             {
                 m_film_trans_file_size = (cmd->pdata[0] << 24) | (cmd->pdata[1] << 16) | (cmd->pdata[2] << 8) | cmd->pdata[3];
+                m_film_trans_compressed = (cmd->len == 5) ? 1 : 0;
                 m_film_trans_state = BLE_FILM_TRANS_RECV_LEN;
-                sys_logi(BEL_SERVICE_TAG, "Received file size: %d", m_film_trans_file_size);
+                sys_logi(BEL_SERVICE_TAG, "Received file size: %d, compressed: %d",
+                         m_film_trans_file_size, m_film_trans_compressed);
 
-                service_file_save_start((const char*)m_film_trans_filename, m_film_trans_file_size);
+                service_file_save_start((const char*)m_film_trans_filename, m_film_trans_file_size,
+                                        m_film_trans_compressed);
             }
             else
             {
@@ -1438,6 +1445,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                本固件暂不支持 8bpp / 目录 / 校验 OTA。 */
             uint8_t caps[5] = {1, 0, 0, 0x00, 0x42};
             caps[2] |= 0x01;   /* bit16：支持 LED 灯效 / 呼吸色 / 渐变主色 */
+            caps[2] |= 0x02;   /* bit17：支持 zlib 压缩 film 传输（FILE_LEN 5B flag） */
             service_ble_send_resp(cmd->ch, caps, sizeof(caps));
             break;
         }

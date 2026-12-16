@@ -51,15 +51,26 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 3.0.1
+  espressif/zlib:
+    component_hash: 93685dbbacd6fd620b2b7bcbfac628c4f1289e64f7a68fc7604e43dec517595e
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.4.0
   idf:
     source:
       type: idf
-    version: 5.5.2
+    version: 5.5.4
 direct_dependencies:
 - esp-idf-lib/encoder
 - espressif/button
 - espressif/led_strip
+- espressif/zlib
 - idf
-manifest_hash: 5862631a241e372f871ceca548d4884b967002bb3c427f0f30c229cb388db51c
+manifest_hash: 64ec16b33609f1a9497f15f140b954165fcdccba9a0f81e42568ba6d9bec70af
 target: esp32s3
 version: 2.0.0

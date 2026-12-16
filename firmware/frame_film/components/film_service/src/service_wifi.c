@@ -436,7 +436,7 @@ static esp_err_t wifi_http_event_handler(esp_http_client_event_t *evt)
         sys_logi(WIFI_SERVICE_TAG, "HTTP download finished, received: %d bytes", g_download_received);
         if(g_download_buffer && g_download_received > 0)
         {
-            if(service_file_save_start(g_download_filename, g_download_received) == 0)
+            if(service_file_save_start(g_download_filename, g_download_received, 0) == 0)
             {
                 service_file_save_data(g_download_filename, g_download_received,
                                        g_download_buffer, g_download_received);

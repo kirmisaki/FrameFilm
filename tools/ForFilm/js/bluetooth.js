@@ -291,6 +291,13 @@ const BLE_FILM_TRANS_CH_FILE_LIST = 0x06;
 const BLE_FILM_TRANS_CH_FILE_DISPLAY = 0x07;
 const BLE_FILM_TRANS_CH_FILE_DISPLAY_GET = 0x08;
 
+/* zlib 压缩 film 传输（经典固件 PoC）：
+   能力位 0x59 caps flags bit17；FILE_LEN 第 5 字节 0x5A 标记压缩流。 */
+const BLE_FILM_COMPRESSED_FLAG = 0x5A;
+const BLE_CAPS_FLAG_ZLIB_FILM = 0x00020000;  // bit17，大端 flags
+let gZlibFilmCapsChecked = false;
+let gZlibFilmSupported = false;
+
 const BLE_FILM_TRANS_CH_OTA_LEN = 0x10;
 const BLE_FILM_TRANS_CH_OTA_DATA = 0x11;
 const BLE_FILM_TRANS_CH_OTA_START = 0x12;
@@ -474,6 +481,8 @@ async function onDeviceConnected(deviceName) {
     if(window.Ark512) window.Ark512.resetCapabilities();
     window.NfcWallet?.setCapabilities(null);
     window.WoInk?.setCapabilities(null);
+    gZlibFilmCapsChecked = false;
+    gZlibFilmSupported = false;
     remoteWalletCapable = false;
     const initEpoch = connectionEpoch;
     // 根据设备名称检测设备类型（USB 无名称时，随后会由屏幕参数查询纠正）
@@ -655,6 +664,8 @@ function onDisconnected(event) {
     if(window.Ark512) window.Ark512.resetCapabilities();
     window.NfcWallet?.setCapabilities(null);
     window.WoInk?.setCapabilities(null);
+    gZlibFilmCapsChecked = false;
+    gZlibFilmSupported = false;
     remoteWalletCapable = false;
     clearConnectionTimers();
     stopDownloadPoll();
@@ -822,6 +833,47 @@ async function uploadFilmFileViaBle(fileName, fileData) {
     }
 }
 
+/**
+ * 用浏览器原生 CompressionStream('deflate') 压缩 film（输出标准 zlib 流，78 9c 头）。
+ * 固件端 inflateInit() 可直接解压。不支持时回退 pako（esptool-js.js 内联了 pako 2.1.0）。
+ * @returns {Promise<Uint8Array>} 压缩后的字节
+ */
+async function compressFilmDeflate(fileData) {
+    if (typeof CompressionStream === 'function') {
+        try {
+            const stream = new Blob([fileData]).stream().pipeThrough(new CompressionStream('deflate'));
+            return new Uint8Array(await new Response(stream).arrayBuffer());
+        } catch (e) {
+            console.warn('CompressionStream 压缩失败，回退 pako:', e);
+        }
+    }
+    if (typeof pako === 'object' && typeof pako.deflate === 'function') {
+        return pako.deflate(fileData);
+    }
+    throw new Error('当前环境不支持 zlib 压缩');
+}
+
+/**
+ * 查询经典固件是否支持 zlib 压缩 film（0x59 能力位 bit17）。
+ * 结果按连接缓存；查询失败按不支持处理（走原始传输，保持兼容）。
+ */
+async function supportsZlibFilm() {
+    if (gZlibFilmCapsChecked) return gZlibFilmSupported;
+    try {
+        const caps = await requestClassic(BLE_FILM_TRANS_CH_CAPABILITIES_GET, null, 2500);
+        if (!caps || caps.length !== 5 || caps[0] !== 1) {
+            gZlibFilmSupported = false;
+        } else {
+            const flags = (((caps[1] << 24) | (caps[2] << 16) | (caps[3] << 8) | caps[4]) >>> 0);
+            gZlibFilmSupported = (flags & BLE_CAPS_FLAG_ZLIB_FILM) !== 0;
+        }
+    } catch (e) {
+        gZlibFilmSupported = false;
+    }
+    gZlibFilmCapsChecked = true;
+    return gZlibFilmSupported;
+}
+
 /*
  * 传输一份已构建好的 film，所有上传入口共用，保证速度一致：
  *  - Ark：走 ArkDevice 的批量写队列（无响应写 + 每 16 包一次 0x42 屏障）
@@ -839,19 +891,41 @@ async function transferFilmFile(fileName, fileData, onProgress, runLabel) {
         return;
     }
 
+    // 经典固件：若支持 zlib 压缩，先压缩再传输（压缩流由固件 STOP 时 inflate 还原）
+    let wireData = fileData;
+    let useCompression = false;
+    try {
+        useCompression = await supportsZlibFilm();
+    } catch (e) {
+        useCompression = false;
+    }
+    if (useCompression) {
+        try {
+            const compressed = await compressFilmDeflate(fileData);
+            // 仅当确有收益才用压缩（防止不可压缩内容反而变大）
+            if (compressed.length < fileData.length) {
+                wireData = compressed;
+                console.log(`film zlib 压缩: ${fileData.length} -> ${compressed.length} 字节 ` +
+                            `(${Math.round(compressed.length * 100 / fileData.length)}%)`);
+            }
+        } catch (e) {
+            console.warn('film 压缩失败，改用原始传输:', e);
+        }
+    }
+
     await sendBleFileStart();
     await sendBleFileName(fileName);
-    await sendBleFileLen(fileData.length);
+    await sendBleFileLen(wireData.length, wireData !== fileData);
 
     const chunkSize = BLE_CHUNK_SIZE;
     const useNr = !!(characteristic && characteristic.properties &&
         characteristic.properties.writeWithoutResponse &&
         typeof characteristic.writeValueWithoutResponse === 'function');
     let sinceBarrier = 0;
-    for (let i = 0; i < fileData.length; i += chunkSize) {
-        const chunk = fileData.slice(i, i + chunkSize);
+    for (let i = 0; i < wireData.length; i += chunkSize) {
+        const chunk = wireData.slice(i, i + chunkSize);
         await sendBleFileData(chunk, useNr);
-        report(Math.min(i + chunk.length, fileData.length), fileData.length);
+        report(Math.min(i + chunk.length, wireData.length), wireData.length);
         if (useNr && ++sinceBarrier >= BLE_WRITE_NR_BURST) {
             sinceBarrier = 0;
             await requestTransferBarrier();
@@ -918,19 +992,24 @@ async function sendBleFileName(fileName) {
     await delay(BLE_CTRL_DELAY);
 }
 
-async function sendBleFileLen(fileSize) {
-    const packet = new Uint8Array(8);
+async function sendBleFileLen(fileSize, compressed) {
+    // len=4：原始 film（兼容老固件）；len=5 且第5字节=0x5A：zlib 压缩流
+    const isCompressed = !!compressed;
+    const packet = new Uint8Array(isCompressed ? 9 : 8);
     packet[0] = BLE_CMD_HEAD;
     packet[1] = BLE_FILM_TRANS_CH_FILE_LEN;
-    packet[2] = 4;
+    packet[2] = isCompressed ? 5 : 4;
     packet[3] = (fileSize >> 24) & 0xFF;
     packet[4] = (fileSize >> 16) & 0xFF;
     packet[5] = (fileSize >> 8) & 0xFF;
     packet[6] = fileSize & 0xFF;
-    packet[7] = calculateChecksum(packet, 7);
+    if (isCompressed) {
+        packet[7] = 0x5A;  // FILM_COMPRESSED_FLAG
+    }
+    packet[packet.length - 1] = calculateChecksum(packet, packet.length - 1);
 
     await characteristic.writeValue(packet);
-    console.log('发送 FILE_LEN:', fileSize);
+    console.log('发送 FILE_LEN:', fileSize, isCompressed ? '(zlib 压缩)' : '');
     await delay(BLE_CTRL_DELAY);
 }
 
@@ -1728,6 +1807,7 @@ function describeCapabilities(caps) {
     if (flags & (1 << 6)) names.push('硬件识别');
     if (flags & (1 << 13)) names.push('确认上传');
     if (flags & (1 << 16)) names.push('灯效设置');
+    if (flags & (1 << 17)) names.push('zlib 压缩传图');
     return names.length ? names.join(' / ') : '基础';
 }
 
