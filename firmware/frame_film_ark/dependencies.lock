@@ -51,10 +51,20 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 3.0.3
+  espressif/zlib:
+    component_hash: 93685dbbacd6fd620b2b7bcbfac628c4f1289e64f7a68fc7604e43dec517595e
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.4.0
   idf:
     source:
       type: idf
-    version: 5.5.2
+    version: 5.5.4
   lvgl/lvgl:
     component_hash: 7d82410747bbfb319531449749e940f440f8414f041f9eaba13f0d1dd7f58cdd
     dependencies:
@@ -80,8 +90,7 @@ dependencies:
       registry_url: https://components.espressif.com
       require: private
       rules:
-      - if: idf_version >=5.5 && $CONFIG{LV_USE_LZ4} == True && $CONFIG{LV_USE_LZ4_INTERNAL}
-          == False
+      - if: idf_version >=5.5 && $CONFIG{LV_USE_LZ4} == True && $CONFIG{LV_USE_LZ4_INTERNAL} == False
       version: ^1.10.0
     source:
       registry_url: https://components.espressif.com/
@@ -91,8 +100,9 @@ direct_dependencies:
 - esp-idf-lib/encoder
 - espressif/button
 - espressif/led_strip
+- espressif/zlib
 - idf
 - lvgl/lvgl
-manifest_hash: 1adf63c648e902513d1d003089203dd8de1fd18beee884214368d831c4658901
+manifest_hash: 63620eb74dabd923dbc23717fc65848dc329339ff06f7e1bbb24e0d9d03dde23
 target: esp32s3
 version: 2.0.0

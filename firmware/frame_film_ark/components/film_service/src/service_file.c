@@ -80,6 +80,10 @@
 // set_dir_sync 等待列表刷新的超时上限（SD 首次挂载/大目录扫描可能较慢）
 #define FILE_DIR_READY_TIMEOUT_MS   (2000)
 
+/* 压缩上传解压后的最大文件大小（防解压炸弹；远大于 4MB GB ROM 与常见多帧动画） */
+#define FILE_SAVE_MAX_DECODED_BYTES (16u * 1024u * 1024u)
+#define FILE_RAW_SUFFIX             ".ffupload.raw"
+
 /*********************************************************************
 * TYPEDEFS
 */
@@ -104,6 +108,7 @@ typedef struct {
     uint8_t save_owner;
     uint8_t save_failed;
     uint8_t save_skip_relocate; // 1：显式路径保存，完成后跳过 relocate/列表刷新/事件上浮
+    uint8_t save_encoding;      // file_wire_encoding_t：FILE_DATA 为原始字节还是 zlib 流
 } file_service_state_t;
 
 /*********************************************************************
@@ -200,6 +205,8 @@ static void file_publish_list_event(uint8_t save_pending);
 static int  file_mkdir_parents(const char *filepath);
 static void file_save_discard(void);
 static int file_save_commit(const char *target);
+static int file_save_decode(void);
+static bool file_save_raw_path(char *dst, size_t dst_size);
 static int file_recover_target(const char *target);
 static int file_has_suffix(const char *name, const char *suffix);
 static void file_clean_dir(const char *dir_path);
@@ -398,7 +405,8 @@ static void file_task_handle(void *pvParameters)
             case MSG_FILE_SAVE_START_TO:
                 m_save_result = -1;
                 if(m_file_state.save_owner != 0 || !m_file_state.sd_mounted ||
-                   msg.pdata == NULL || msg.file_size == 0)
+                   msg.pdata == NULL || msg.file_size == 0 ||
+                   (msg.encoding != FILE_WIRE_RAW && msg.encoding != FILE_WIRE_ZLIB))
                 {
                     goto save_start_done;
                 }
@@ -422,6 +430,10 @@ static void file_task_handle(void *pvParameters)
                             m_file_state.save_path) >= sizeof(m_file_state.save_part_path)) goto save_start_done;
                 if(file_recover_target(m_file_state.save_path) != 0) goto save_start_done;
                 remove(m_file_state.save_part_path);
+                {
+                    char raw_path[sizeof(m_file_state.save_part_path) + 8];
+                    if(file_save_raw_path(raw_path, sizeof(raw_path))) remove(raw_path);
+                }
                 m_file_state.save_file_handle = fopen(m_file_state.save_part_path, "wb");
                 if(m_file_state.save_file_handle)
                 {
@@ -436,6 +448,7 @@ static void file_task_handle(void *pvParameters)
                     m_file_state.save_header_len = 0;
                     m_file_state.save_failed = 0;
                     m_file_state.save_owner = msg.owner;
+                    m_file_state.save_encoding = msg.encoding;
                     m_save_result = 0;
                 }
 save_start_done:
@@ -453,7 +466,8 @@ save_start_done:
                    !m_file_state.save_failed && msg.pdata &&
                    msg.data_len <= m_file_state.save_file_size - m_file_state.save_written)
                 {
-                    if(m_file_state.save_header_len < FILM_HEADER_SIZE &&
+                    if(m_file_state.save_encoding == FILE_WIRE_RAW &&
+                       m_file_state.save_header_len < FILM_HEADER_SIZE &&
                        (!m_file_state.save_skip_relocate || file_has_suffix(m_file_state.save_path, ".film")))
                     {
                         size_t take = FILM_HEADER_SIZE - m_file_state.save_header_len;
@@ -506,6 +520,10 @@ save_start_done:
                                  m_file_state.save_part_path,
                                  (unsigned long)m_file_state.save_written,
                                  (unsigned long)m_file_state.save_file_size);
+                    }
+                    else if(file_save_decode() != 0)
+                    {
+                        sys_loge(FILE_TAG, "Save decode failed: %s", m_file_state.save_part_path);
                     }
                     else if(strcmp(target, PASS_PROFILE_FILE_PATH) == 0 &&
                             file_validate_pass_profile() != 0)
@@ -1075,7 +1093,12 @@ static void file_save_discard(void)
         m_file_state.save_file_handle = NULL;
     }
     if(m_file_state.save_owner && m_file_state.save_part_path[0]) remove(m_file_state.save_part_path);
+    {
+        char raw_path[sizeof(m_file_state.save_part_path) + 8];
+        if(file_save_raw_path(raw_path, sizeof(raw_path))) remove(raw_path);
+    }
     m_file_state.save_owner = 0;
+    m_file_state.save_encoding = FILE_WIRE_RAW;
     m_file_state.save_failed = 0;
     m_file_state.save_file_size = 0;
     m_file_state.save_written = 0;
@@ -1100,6 +1123,57 @@ static int file_recover_target(const char *target)
     int err = errno;
     sys_loge(FILE_TAG, "Restore rename failed: %s -> %s (errno=%d)", backup, target, err);
     return -1;
+}
+
+static bool file_save_raw_path(char *dst, size_t dst_size)
+{
+    if(m_file_state.save_path[0] == '\0') return false;
+    int n = snprintf(dst, dst_size, "%s%s", m_file_state.save_path, FILE_RAW_SUFFIX);
+    return n > 0 && (size_t)n < dst_size;
+}
+
+/* 压缩会话的解码阶段：把 .ffupload.part 里的 zlib 流流式 inflate 成真实文件，
+   替换 .part 并刷新 save_written 与 save_header，之后原有校验/路由/原子提交照旧。
+   非压缩会话直接返回 0。 */
+static int file_save_decode(void)
+{
+    if(m_file_state.save_encoding == FILE_WIRE_RAW) return 0;
+    if(m_file_state.save_encoding != FILE_WIRE_ZLIB) return -1;
+
+    char raw_path[sizeof(m_file_state.save_path) + 16];
+    if(!file_save_raw_path(raw_path, sizeof(raw_path)))
+    {
+        sys_loge(FILE_TAG, "Decode path too long: %s", m_file_state.save_path);
+        return -1;
+    }
+    uint32_t out_size = 0;
+    if(service_codec_inflate_file(m_file_state.save_part_path, raw_path,
+                                  FILE_SAVE_MAX_DECODED_BYTES, &out_size) != 0)
+    {
+        sys_loge(FILE_TAG, "Inflate failed: %s", m_file_state.save_part_path);
+        remove(raw_path);
+        return -1;
+    }
+    if(remove(m_file_state.save_part_path) != 0 ||
+       rename(raw_path, m_file_state.save_part_path) != 0)
+    {
+        int err = errno;
+        sys_loge(FILE_TAG, "Replace with decoded file failed (errno=%d): %s",
+                 err, m_file_state.save_part_path);
+        remove(raw_path);
+        return -1;
+    }
+
+    m_file_state.save_written = out_size;
+    m_file_state.save_header_len = 0;
+    FILE *fp = fopen(m_file_state.save_part_path, "rb");
+    if(fp != NULL)
+    {
+        m_file_state.save_header_len = fread(m_file_state.save_header, 1, FILM_HEADER_SIZE, fp);
+        fclose(fp);
+    }
+    sys_logi(FILE_TAG, "Decoded upload: %s, %u bytes", m_file_state.save_path, (unsigned)out_size);
+    return 0;
 }
 
 static int file_save_commit(const char *target)
@@ -1157,8 +1231,14 @@ static void file_clean_tree(const char *dir_path, unsigned depth)
         }
         if(!S_ISREG(st.st_mode)) continue;
         if(!file_has_suffix(entry->d_name, ".ffupload.part") &&
-           !file_has_suffix(entry->d_name, ".ffupload.bak")) continue;
+           !file_has_suffix(entry->d_name, ".ffupload.bak") &&
+           !file_has_suffix(entry->d_name, FILE_RAW_SUFFIX)) continue;
         if(m_file_state.save_owner && strcmp(path, m_file_state.save_part_path) == 0) continue;
+        if(file_has_suffix(path, FILE_RAW_SUFFIX))
+        {
+            remove(path);
+            continue;
+        }
         if(file_has_suffix(path, ".ffupload.bak"))
         {
             path[strlen(path) - strlen(".ffupload.bak")] = '\0';
@@ -1426,14 +1506,22 @@ int service_file_save_data_async(file_save_owner_t owner, uint8_t *pdata,
 
 int service_file_save_start(file_save_owner_t owner, const char *pfilename, uint32_t file_size)
 {
+    return service_file_save_start_ex(owner, pfilename, file_size, FILE_WIRE_RAW);
+}
+
+int service_file_save_start_ex(file_save_owner_t owner, const char *pfilename,
+                               uint32_t file_size, file_wire_encoding_t encoding)
+{
     if(!pfilename || !pfilename[0] || strcmp(pfilename, ".") == 0 ||
        strcmp(pfilename, "..") == 0 || strchr(pfilename, '/') || strchr(pfilename, '\\') ||
        strlen(pfilename) >= sizeof(m_file_state.save_filename) || file_size < FILM_HEADER_SIZE) return -1;
+    if(encoding != FILE_WIRE_RAW && encoding != FILE_WIRE_ZLIB) return -1;
 
     file_msg_t msg = {0};
     msg.ID = MSG_FILE_SAVE_START;
     msg.owner = owner;
     msg.file_size = file_size;
+    msg.encoding = (uint8_t)encoding;
     msg.pdata = (uint8_t*)pvPortMalloc(strlen(pfilename) + 1);
     if(!msg.pdata) return -1;
     memcpy(msg.pdata, pfilename, strlen(pfilename) + 1);
@@ -1450,6 +1538,12 @@ bool service_file_save_path_valid(const char *rel_path)
 
 int service_file_save_start_to(file_save_owner_t owner, const char *rel_path, uint32_t file_size)
 {
+    return service_file_save_start_to_ex(owner, rel_path, file_size, FILE_WIRE_RAW);
+}
+
+int service_file_save_start_to_ex(file_save_owner_t owner, const char *rel_path,
+                                  uint32_t file_size, file_wire_encoding_t encoding)
+{
     if(!service_file_save_path_valid(rel_path))
     {
         sys_logw(FILE_TAG, "Invalid explicit path: %s", rel_path ? rel_path : "(null)");
@@ -1461,11 +1555,13 @@ int service_file_save_start_to(file_save_owner_t owner, const char *rel_path, ui
         sys_logw(FILE_TAG, "Invalid file size: %d, must >= %d", file_size, FILM_HEADER_SIZE);
         return -1;
     }
+    if(encoding != FILE_WIRE_RAW && encoding != FILE_WIRE_ZLIB) return -1;
 
     file_msg_t msg = {0};
     msg.ID = MSG_FILE_SAVE_START_TO;
     msg.owner = owner;
     msg.file_size = file_size;
+    msg.encoding = (uint8_t)encoding;
     msg.pdata = (uint8_t*)pvPortMalloc(strlen(rel_path) + 1);
     if(msg.pdata == NULL)
     {

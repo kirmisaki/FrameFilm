@@ -120,6 +120,7 @@ static bool m_film_ack;
 static uint8_t m_film_trans_filename[256];
 static uint32_t m_film_trans_file_size = 0;
 static uint32_t m_film_trans_received = 0;
+static uint8_t m_film_trans_compressed = 0;  // 1=本次 FILE_DATA 为 zlib 压缩流
 
 /* 内存直显（模板 app）：BLE 直推的 film 不落卡，先整包收在 PSRAM 里 */
 #define BLE_FILM_RAM_MAX_BYTES      (2u * 1024u * 1024u)
@@ -193,6 +194,7 @@ static int ble_file_reset(void)
     m_film_ack = false;
     m_film_trans_received = 0;
     m_film_trans_file_size = 0;
+    m_film_trans_compressed = 0;
     m_film_trans_filename[0] = '\0';
     return 0;
 }
@@ -763,14 +765,16 @@ static uint8_t ble_file_ack_command(const ble_cmd_t *cmd)
     case BLE_FILM_TRANS_CH_FILE_LEN:
     {
         if(m_film_trans_state != BLE_FILM_TRANS_RECV_NAME) return 1;
-        if(cmd->len != 4) return 2;
-        uint32_t bytes = ble_read_u32_be(cmd->pdata);
+        uint32_t bytes = 0;
+        file_wire_encoding_t encoding = FILE_WIRE_RAW;
+        if(!service_codec_parse_file_len(cmd->pdata, cmd->len, &bytes, &encoding)) return 2;
         const bool explicit_path = strchr(name, '/') != NULL;
         if(!bytes || (!explicit_path && bytes < 32u)) return 2;
-        int result = explicit_path ? service_file_save_start_to(FILE_SAVE_BLE, name, bytes)
-                                   : service_file_save_start(FILE_SAVE_BLE, name, bytes);
+        int result = explicit_path ? service_file_save_start_to_ex(FILE_SAVE_BLE, name, bytes, encoding)
+                                   : service_file_save_start_ex(FILE_SAVE_BLE, name, bytes, encoding);
         if(result != 0) return 3;
         m_film_trans_file_size = bytes;
+        m_film_trans_compressed = (encoding == FILE_WIRE_ZLIB) ? 1 : 0;
         m_film_trans_state = BLE_FILM_TRANS_RECV_LEN;
         return 0;
     }
@@ -1205,6 +1209,7 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                bit15 = FFUI v3 compact operator I006 + ColorFast
                bit16 = LED 灯效 / 呼吸色 / 渐变主色设置（0x62 TLV 0x0E~0x10） */
             capabilities[2] |= 0x01; /* bit16: extended LED settings */
+            capabilities[2] |= 0x02; /* bit17: zlib 压缩上传（FILE_LEN 5B 0x5A，任意文件类型） */
 #if SYS_UI_ENABLE
             capabilities[3] |= 0x40; /* bit14: exact native Format 0x03 student pass. */
 #endif
@@ -1391,18 +1396,23 @@ static void ble_cmd_process(ble_cmd_t *cmd)
         }
         case BLE_FILM_TRANS_CH_FILE_LEN :
         {
-            if(m_film_trans_state == BLE_FILM_TRANS_RECV_NAME && cmd->len == 4)
+            uint32_t wire_size = 0;
+            file_wire_encoding_t wire_encoding = FILE_WIRE_RAW;
+            if(m_film_trans_state == BLE_FILM_TRANS_RECV_NAME &&
+               service_codec_parse_file_len(cmd->pdata, cmd->len, &wire_size, &wire_encoding))
             {
-                m_film_trans_file_size = (cmd->pdata[0] << 24) | (cmd->pdata[1] << 16) | (cmd->pdata[2] << 8) | cmd->pdata[3];
-                sys_logi(BEL_SERVICE_TAG, "Received file size: %d", m_film_trans_file_size);
+                m_film_trans_file_size = wire_size;
+                m_film_trans_compressed = (wire_encoding == FILE_WIRE_ZLIB) ? 1 : 0;
+                sys_logi(BEL_SERVICE_TAG, "Received file size: %d, compressed: %d",
+                         m_film_trans_file_size, m_film_trans_compressed);
 
                 // 文件名含 '/' 视为显式相对路径（如 app/image/cover.film），
                 // 写入 /sdcard/<相对路径>，不参与图片/动图列表与事件
                 int result;
                 if(strchr((const char*)m_film_trans_filename, '/') != NULL)
                 {
-                    result = service_file_save_start_to(FILE_SAVE_BLE,
-                              (const char*)m_film_trans_filename, m_film_trans_file_size);
+                    result = service_file_save_start_to_ex(FILE_SAVE_BLE,
+                              (const char*)m_film_trans_filename, m_film_trans_file_size, wire_encoding);
                 }
                 else if(service_film_push_mode_get())
                 {
@@ -1429,8 +1439,8 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                 }
                 else
                 {
-                    result = service_file_save_start(FILE_SAVE_BLE,
-                              (const char*)m_film_trans_filename, m_film_trans_file_size);
+                    result = service_file_save_start_ex(FILE_SAVE_BLE,
+                              (const char*)m_film_trans_filename, m_film_trans_file_size, wire_encoding);
                 }
                 if(result == 0) m_film_trans_state = BLE_FILM_TRANS_RECV_LEN;
                 else { sys_loge(BEL_SERVICE_TAG, "FILE_LEN: save start failed"); ble_file_reset(); }
@@ -1515,9 +1525,27 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                         m_film_trans_state = BLE_FILM_TRANS_STOPPED;
                         break;
                     }
-                    if(service_film_push_take(ram, m_film_trans_file_size) == 0)
+                    uint32_t push_len = m_film_trans_file_size;
+                    if(m_film_trans_compressed)
                     {
-                        sys_logi(BEL_SERVICE_TAG, "Film pushed to RAM: %d bytes", (int)m_film_trans_received);
+                        /* 内存直显也支持压缩流：解压到新的 PSRAM 缓冲再推送 */
+                        uint8_t *decoded = NULL;
+                        uint32_t decoded_len = 0;
+                        if(service_codec_inflate_mem(ram, m_film_trans_file_size,
+                                                     BLE_FILM_RAM_MAX_BYTES, &decoded, &decoded_len) != 0)
+                        {
+                            sys_loge(BEL_SERVICE_TAG, "RAM film inflate failed");
+                            heap_caps_free(ram);
+                            ble_file_reset();
+                            break;
+                        }
+                        heap_caps_free(ram);
+                        ram = decoded;
+                        push_len = decoded_len;
+                    }
+                    if(service_film_push_take(ram, push_len) == 0)
+                    {
+                        sys_logi(BEL_SERVICE_TAG, "Film pushed to RAM: %d bytes", (int)push_len);
                         m_film_trans_state = BLE_FILM_TRANS_STOPPED;
                     }
                     else

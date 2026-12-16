@@ -544,7 +544,7 @@ int main(void) {
 | --- | ---------- | ------ |
 | 1.0 | 2026-05-25 | 初始版本定义 |
 | 2.0 | 2026-09-09 | 新增 v2：MonoFast / ColorQual / ColorFast 三种编码格式 |
-| 2.1 | 2026-12-16 | 新增第 11 节：BLE 压缩传输（zlib，`0x59` bit17，FILE_LEN 5 字节） |
+| 2.1 | 2026-12-16 | 新增第 11 节：BLE 压缩传输（zlib，`0x59` bit17，FILE_LEN 5 字节；`frame_film` 与 `frame_film_ark`） |
 
 ## 10. v2 格式规范
 
@@ -835,8 +835,8 @@ I006 是客户端的实验预览出图方案，容器只携带其生成的 A/B/C
 
 `.film` 文件格式本身**不压缩**，压缩只发生在 BLE 传输层：客户端把整份 `.film` 做标准 zlib 压缩后按原 FILE_START / FILE_NAME / FILE_DATA / FILE_STOP 流程发送，固件在接收完成后流式解压还原为普通 `.film` 落盘。设备上最终保存的文件与直接传输的完全一致，文件头、Format、帧数规则均不变。
 
-- **能力协商**：仅经典固件 `frame_film` 支持，`0x59` 能力回包 `flags` 置 bit17（`0x00020000`）。客户端查不到此位（老固件、Ark、Dock）时不得使用。协议细节见 [BLE 协议 §4.26](../blecmd/blecmd_protocol.md#426-经典固件压缩-film-传输zlib0x59-bit17)。
+- **能力协商**：经典固件 `frame_film` 与通行证版 `frame_film_ark` 支持，`0x59` 能力回包 `flags` 置 bit17（`0x00020000`）。客户端查不到此位（老固件、Dock）时不得使用。协议细节见 [BLE 协议 §4.26](../blecmd/blecmd_protocol.md#426-通用压缩上传zlib0x59-bit17)。
 - **传输标记**：FILE_LEN 由 4 字节变为 5 字节，第 5 字节 `0x5A` 表示压缩流；FILE_SIZE 为压缩流长度。4 字节形式保持原义（原始 `.film`）。
 - **客户端**：浏览器用 `CompressionStream('deflate')` 生成标准 zlib 流（不支持时回退 pako）；压缩后长度必须严格小于原始长度才启用，否则走原格式。
-- **设备端**：压缩流先写 `<name>.tmp`，FILE_STOP 时以 4KB 缓冲流式 inflate 到 `<name>.film`；要求 zlib 流正常结束且解压后大小恰为当前屏幕的 film 固定大小（`32 + W×H/2`），否则丢弃并记录错误，不刷新屏幕。
+- **设备端**：压缩流先写暂存文件（经典固件 `<name>.tmp`；Ark 复用 `.ffupload.part`），FILE_STOP 时以流式 inflate 还原真实文件后进入原有校验与原子提交（Ark 同时覆盖游戏 ROM 与通行证资源等任意上传文件；解压上限 16MB）；zlib 流必须正常结束，经典固件还要求解压后大小恰为当前屏幕的 film 固定大小（`32 + W×H/2`），否则丢弃并记录错误，不刷新屏幕。
 - **收益**：主要来自抖动后的 6 色 4bpp 像素体；720×480 的 172832B film 通常可压到约 1/10，BLE 传输时间同比下降。高噪点内容压缩收益小或为负时自动回落原格式，不影响兼容与功能。

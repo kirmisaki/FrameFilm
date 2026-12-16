@@ -58,7 +58,7 @@
 | 通道 | 名称 | 方向 | 数据格式 | 说明 |
 |------|------|------|----------|------|
 | 0x00 | FILE_NAME | 下行 | 字符串 | 文件名或相对路径（含 `/` 时按显式路径写入），ASCII 编码 |
-| 0x01 | FILE_LEN | 下行 | uint32 (Big-Endian)，或 `uint32 + 0x5A` | 文件大小；第 5 字节 `0x5A` 表示后续为 zlib 压缩流（经典固件 bit17） |
+| 0x01 | FILE_LEN | 下行 | uint32 (Big-Endian)，或 `uint32 + 0x5A` | 文件大小；第 5 字节 `0x5A` 表示后续为 zlib 压缩流（`0x59` bit17） |
 | 0x02 | FILE_DATA | 下行 | N bytes | 文件数据内容 |
 | 0x03 | FILE_START | 下行 | 无 | 开始传输 |
 | 0x04 | FILE_STOP | 下行 | 无 | 结束传输 |
@@ -316,11 +316,11 @@ Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前�
 
 ### 3.15 Ark 能力查询通道（0x59）
 
-`frame_film_ark` 与经典固件 `frame_film` 均支持；文件格式与兼容规则见 [§4.15](#415-ark-能力查询0x59与彩色通行证)。经典固件当前置 **bit1（WiFi 文件传输）**、**bit6（硬件身份）**、**bit16（灯效/灯色）** 与 **bit17（zlib 压缩 film 传输）**，其余位为 0。
+`frame_film_ark` 与经典固件 `frame_film` 均支持；文件格式与兼容规则见 [§4.15](#415-ark-能力查询0x59与彩色通行证)。经典固件当前置 **bit1（WiFi 文件传输）**、**bit6（硬件身份）**、**bit16（灯效/灯色）** 与 **bit17（zlib 压缩上传）**，其余位为 0；`frame_film_ark` 同样置 bit17（其余位见 §4.15）。
 
 | 通道 | 名称 | 请求 | 响应 |
 |---|---|---|---|
-| 0x59 | CAPABILITIES_GET | 空 | 版本 1(u8) + flags(u32 BE)，bit0=彩色通行证、bit1=通用 WiFi 文件上传、bit2=只读 SD 目录与统计、bit3=按文件名打开图片、bit4=Ark SoftAP 直传、bit5=实验 ABC9 512 色预览播放、bit6=硬件身份查询、bit7=NFC 卡包（仅 N16R8）、bit8=按目录/文件名管理文件（0x60/0x61 + 0x5B 目录3）、bit9=返回键双击截图（/sdcard/screenshot，仅 `CONFIG_ARK_SCREENSHOT=y` 固件）、bit10=480×720 全屏通行证（单色/六色；六色还需 bit0）、bit11=I006 ABC9 通行证 app profile、bit12=校验式 BLE OTA（0x6A–0x6E）、bit13=需设备确认的 BLE SD 文件上传、bit14=全屏 ColorFast 学生证、bit15=紧凑 I006/ColorFast 干员档案、bit16=LED 灯效/呼吸色/渐变主色、bit17=zlib 压缩 film 传输（经典固件 `frame_film`，见 §4.26） |
+| 0x59 | CAPABILITIES_GET | 空 | 版本 1(u8) + flags(u32 BE)，bit0=彩色通行证、bit1=通用 WiFi 文件上传、bit2=只读 SD 目录与统计、bit3=按文件名打开图片、bit4=Ark SoftAP 直传、bit5=实验 ABC9 512 色预览播放、bit6=硬件身份查询、bit7=NFC 卡包（仅 N16R8）、bit8=按目录/文件名管理文件（0x60/0x61 + 0x5B 目录3）、bit9=返回键双击截图（/sdcard/screenshot，仅 `CONFIG_ARK_SCREENSHOT=y` 固件）、bit10=480×720 全屏通行证（单色/六色；六色还需 bit0）、bit11=I006 ABC9 通行证 app profile、bit12=校验式 BLE OTA（0x6A–0x6E）、bit13=需设备确认的 BLE SD 文件上传、bit14=全屏 ColorFast 学生证、bit15=紧凑 I006/ColorFast 干员档案、bit16=LED 灯效/呼吸色/渐变主色、bit17=zlib 压缩上传（`frame_film` 与 `frame_film_ark`，见 §4.26） |
 
 ### 3.16 Ark 通用 WiFi 文件上传（0x5A）
 
@@ -1713,11 +1713,11 @@ SUM  = (0x55 + 0x4E + 0x01 + 0x02) & 0xFF = 0xA6
 
 ### 4.15 Ark 能力查询（0x59）与彩色通行证
 
-`frame_film_ark` 实现 `CAPABILITIES_GET`（经典固件 `frame_film` 也响应同一通道，置位见 §3.15）：请求 LEN=0，回包 LEN=5，`capVersion=1(u8)` 后接 `flags(u32 BE)`。bit0 (`0x00000001`) 表示支持通行证彩色 `profile.bin`；bit1 (`0x00000002`) 表示支持 0x5A 通用 WiFi 文件上传，bit2 (`0x00000004`) 表示支持只读 SD 目录与统计 0x5B，bit3 (`0x00000008`) 表示支持0x4B按文件名原子打开图片，bit4 (`0x00000010`) 表示支持 Ark SoftAP 直传准备命令 0x5C，bit5 (`0x00000020`) 表示支持实验 ABC9 512 色预览播放，bit6 (`0x00000040`) 表示支持硬件身份查询0x5D，bit7（`0x00000080`）表示支持 NFC 卡包，仅 N16R8 固件设置；其余未定义位保留。capVersion 保持 1；旧固件不响应此命令，客户端按能力位选择功能，不能凭用户可见版本号判断能力。 经典固件 `frame_film` 同样响应 `0x59`（capVersion=1），当前置 bit1、bit6、bit16、bit17；其中 bit17 表示支持 zlib 压缩 film 传输，详见 §4.26。
+`frame_film_ark` 实现 `CAPABILITIES_GET`（经典固件 `frame_film` 也响应同一通道，置位见 §3.15）：请求 LEN=0，回包 LEN=5，`capVersion=1(u8)` 后接 `flags(u32 BE)`。bit0 (`0x00000001`) 表示支持通行证彩色 `profile.bin`；bit1 (`0x00000002`) 表示支持 0x5A 通用 WiFi 文件上传，bit2 (`0x00000004`) 表示支持只读 SD 目录与统计 0x5B，bit3 (`0x00000008`) 表示支持0x4B按文件名原子打开图片，bit4 (`0x00000010`) 表示支持 Ark SoftAP 直传准备命令 0x5C，bit5 (`0x00000020`) 表示支持实验 ABC9 512 色预览播放，bit6 (`0x00000040`) 表示支持硬件身份查询0x5D，bit7（`0x00000080`）表示支持 NFC 卡包，仅 N16R8 固件设置；其余未定义位保留。capVersion 保持 1；旧固件不响应此命令，客户端按能力位选择功能，不能凭用户可见版本号判断能力。 经典固件 `frame_film` 同样响应 `0x59`（capVersion=1），当前置 bit1、bit6、bit16、bit17，详见 §4.26。
 
 bit5 仅在 `CONFIG_ARK_EPD_ABC_PREVIEW=y`（默认）或 `CONFIG_ARK_EPD_ABC_DIAG=y`、实际 ABC9 播放路径已编译时宣告；bit0–bit4 的既有含义不变。此位只表示通用 `.film` 播放路径能播放 [实验 ABC9 容器](../film/film.md#私有-abc9-实验容器)：Format `0x7F`、720×480 单帧、`ABC9` 标记、691232 字节，LE16 低9位 A/B/C 码；不声明已完成512实色校准，也不启用诊断图生成或其他 lab 模式。客户端只有收到该位才开放实验预览上传与播放；旧固件或无该位时保留既有出图选项。
 
-当前 Ark 固件额外设置 bit8（`0x00000100`，按目录/文件名列表、删除、分块读取：0x5B 目录 3 + 0x60 + 0x61）、bit9（`0x00000200`，返回键双击截图到 `/sdcard/screenshot`）及 bit10（`0x00000400`，480×720 全屏通行证，包含 v1 单色与 v2 六色；六色还必须同时具备 bit0）。bit9 只在 `CONFIG_ARK_SCREENSHOT=y` 时设置：n4r2 默认关闭截图（同时关闭 0x61 读取），两个 ABC 开关均关闭时 flags 为 `0x0000355F`；n16r8 保持开启，含 NFC bit7、两个 ABC 开关均关闭时 flags 为 `0x000037DF`。现有 ABC9 播放路径启用时同时加 bit5 与 **bit11（`0x00000800`，I006 ABC9 通行证 app profile）**：默认 n4r2 flags 为 `0x00003D7F`，默认 n16r8 为 `0x00003FFF`。n4r2 与 n16r8 均提供 bit12（`0x00001000`，校验式 BLE OTA）和 bit13（`0x00002000`，需设备确认的 BLE SD 文件上传）。capVersion 仍为 1，命令号与既有能力位不变。**浏览器必须检查 bit11 才能把 I006 ABC9 用作 `profile.bin`，不能从 bit5、bit0、bit10、面板 ID 或版本号推断此能力**。新增 bit14 (`0x00004000`) 表示原生全屏 ColorFast 学生证，bit15 (`0x00008000`) 表示两种紧凑彩色干员档案均可解码，bit16 (`0x00010000`) 表示支持 LED 灯效 / 呼吸色 / 渐变主色（0x62 TLV 0x0E~0x10）。上述 flags 为新增 bit14/15 前的值；固件按实际编译能力叠加新位。新彩色编辑器缺目标位时不发送、不静默改成 FFUI。非当前编辑器生成的旧 FFUI 仍可显示，不支持 bit10 的旧固件只接受旧尺寸。
+当前 Ark 固件额外设置 bit8（`0x00000100`，按目录/文件名列表、删除、分块读取：0x5B 目录 3 + 0x60 + 0x61）、bit9（`0x00000200`，返回键双击截图到 `/sdcard/screenshot`）及 bit10（`0x00000400`，480×720 全屏通行证，包含 v1 单色与 v2 六色；六色还必须同时具备 bit0）。bit9 只在 `CONFIG_ARK_SCREENSHOT=y` 时设置：n4r2 默认关闭截图（同时关闭 0x61 读取），两个 ABC 开关均关闭时 flags 为 `0x0000355F`；n16r8 保持开启，含 NFC bit7、两个 ABC 开关均关闭时 flags 为 `0x000037DF`。现有 ABC9 播放路径启用时同时加 bit5 与 **bit11（`0x00000800`，I006 ABC9 通行证 app profile）**：默认 n4r2 flags 为 `0x00003D7F`，默认 n16r8 为 `0x00003FFF`。n4r2 与 n16r8 均提供 bit12（`0x00001000`，校验式 BLE OTA）和 bit13（`0x00002000`，需设备确认的 BLE SD 文件上传）。capVersion 仍为 1，命令号与既有能力位不变。**浏览器必须检查 bit11 才能把 I006 ABC9 用作 `profile.bin`，不能从 bit5、bit0、bit10、面板 ID 或版本号推断此能力**。新增 bit14 (`0x00004000`) 表示原生全屏 ColorFast 学生证，bit15 (`0x00008000`) 表示两种紧凑彩色干员档案均可解码，bit16 (`0x00010000`) 表示支持 LED 灯效 / 呼吸色 / 渐变主色（0x62 TLV 0x0E~0x10）；bit17 (`0x00020000`) 表示支持 zlib 压缩上传（FILE_LEN 5 字节 + `0x5A`，见 §4.26）。上述 flags 为新增 bit14/15 前的值；固件按实际编译能力叠加新位。新彩色编辑器缺目标位时不发送、不静默改成 FFUI。非当前编辑器生成的旧 FFUI 仍可显示，不支持 bit10 的旧固件只接受旧尺寸。
 
 通行证卡片文件仍放在 `/sdcard/app/pass/profile.bin`。学生证默认 **I006 continuous + A 水印** 由 Web 生成最终 A/B/C 码，直接上传既有 **691232B `.film` ABC9 容器**并存为该路径：32B film 头 + 691200B LE16 像素；头声明正文 691200B、物理宽高 720×480、Format `0x7F`、FrameCount=1、偏移12–15为 `ABC9`。正文每像素低9位 `A[8:6]/B[5:3]/C[2:0]`，高7位必须为零，已是原生横屏逐行存储，固件不再旋转、量化或重算水印。固件完整检查头、实际文件长度与所有码值后才替换当前卡片；复用现有 HAL ABC9 的一次清屏 + 原三相 Qual 播放，页面仅持有一份 native 正文、不另建整屏彩色缓冲。首次显示、成功单击重载与输出恢复时各播放一次；普通 LVGL invalidation、时间/电量/连接状态更新不会重复全刷或覆写单色外壳。长按休眠仍为 KEEP，文件读取、校验或分配失败保留内存中最后成功的卡片。3.2.5 版本号不变，能力由 bit11 宣告；不新增公共 film 格式或 BLE 通道。
 
@@ -2013,9 +2013,9 @@ DE 命令：`F0 DE 00 00 01`，回 `busy(1) + 9000`，`busy=0x00` 即完成。
 - **列表页的 B 键**：设备在 ROM 列表页把 B 当"返回上一级"，游戏进行中 B 仍是游戏本身的动作键。
 - 仅 Ark 实现；经典三机型与 Dock 不响应本通道，客户端只在 Ark（`FRAMEFILMARK`）连接时显示入口。
 
-### 4.26 经典固件压缩 film 传输（zlib，`0x59` bit17）
+### 4.26 通用压缩上传（zlib，`0x59` bit17）
 
-仅经典固件 `frame_film` 实现（`frame_film_ark`、`frame_film_dock` 未启用此位，仍按原始 `.film` 传输）。目的是在 BLE 链路上先做无损压缩再传：6 色抖动后的像素体仍有较大压缩空间，实测 720×480 的 film 可从 172832B 压到约 15KB 量级，传输时间随数据量同比下降。
+`frame_film` 与 `frame_film_ark` 实现（`frame_film_dock` 未启用此位，仍按原始字节传输）。协议语义与文件类型无关：图片/动图 `.film`、游戏 ROM（`.gb`/`.gbc`，显式路径 `gb/...`）、通行证资料（`app/pass/profile.bin`、`profile.json`）以及其他显式路径资源均可压缩。目的是在 BLE 链路上先做无损压缩再传：6 色抖动后的像素体压缩空间大，实测 720×480 的 film 可从 172832B 压到约 15KB 量级；动画多帧 film 与 GB ROM 按内容收益不同。
 
 **能力宣告**
 
@@ -2024,19 +2024,22 @@ DE 命令：`F0 DE 00 00 01`，回 `busy(1) + 9000`，`busy=0x00` 即完成。
 
 **格式与流程**
 
-- FILE_START / FILE_NAME 不变（文件名仍以 `.film` 结尾，如 `photo.film`）。
-- FILE_LEN 使用 5 字节形式：`u32 BE 压缩流长度 + 0x5A`（见 §3.1 FILE_LEN）。设备据此判定本次为压缩流。
-- FILE_DATA 传输 zlib 压缩流本身，不使用 FILE_STOP 前解码；设备先写入暂存文件 `/sdcard/film/<name>.tmp`，过程中不触碰同名的 `.film`。
-- FILE_STOP 时：校验已写字节数等于声明长度，然后以 4KB 输入/输出缓冲流式 inflate 到 `/sdcard/film/<name>.film`。解压后必须**恰好**等于当前屏幕的 film 固定大小（`32 + W×H/2`，如 720×480 为 172832B）且压缩流正常结束，否则删除输出、忽略本次上传并记录错误日志，不刷新 EPD。
-- 成功则删除 `.tmp`，按原流程刷新文件列表并自动加载显示（FILE_STOP 静默 flag 语义不变）。
-- 暂存文件扩展名为 `.tmp`，不会被文件列表扫描当作 `.film`；任何失败路径都会清理暂存文件。
-- 客户端策略：压缩后长度必须**严格小于**原始长度才使用压缩模式，否则回落 4 字节 FILE_LEN 的原始传输，避免不可压缩内容（高噪点图）反而变慢。
+- FILE_START / FILE_NAME 不变（文件名规则与普通上传一致：`.film` 名字用于图库/动图，含 `/` 为显式路径，`gb/xxx.gb` 为游戏）。
+- FILE_LEN 使用 5 字节形式：`u32 BE 压缩流长度 + 0x5A`（见 §3.1 FILE_LEN）。设备据此判定本次为压缩流；4 字节仍为原始文件。
+- FILE_DATA 传输 zlib 压缩流本身，不在中途解码；写入会话结束后由设备在 FILE_STOP 时还原：
+  - 经典固件 `frame_film`：压缩流先写 `/sdcard/film/<name>.tmp`，STOP 时 4KB 缓冲流式 inflate 为 `<name>.film`；要求压缩流正常结束且解压结果**恰好**等于当前屏幕 film 固定大小（`32 + W×H/2`，如 720×480 为 172832B），否则删除并忽略本次上传，不刷新 EPD。
+  - Ark `frame_film_ark`：沿用上传会话的 `.ffupload.part` 暂存，STOP 时 inflate 为 `.ffupload.raw`，替换暂存后**重新进入原有的业务校验与原子提交**（film 头/帧数路由、`pass_profile`、GB 扩展名/显式路径均不变），失败原子丢弃并保留旧文件；解压输出上限 16MB。
+  - Ark 模板 app 的 BLE 内存直显路径（不落 SD）同样支持：STOP 时把压缩流解压到新的 PSRAM 缓冲（上限 2MB）后再推送显示。
+- 成功则删除暂存文件，按原流程刷新列表/自动加载（FILE_STOP 静默 flag 语义不变）。
+- 暂存文件扩展名（`.tmp` / `.ffupload.part` / `.ffupload.raw`）不会被文件/游戏列表扫描；失败、取消、断连、SD 拔出与上电恢复路径都会清理。
+- 客户端策略：压缩后长度必须**严格小于**原始长度才使用压缩模式，否则回落 4 字节 FILE_LEN 的原始传输，避免不可压缩内容反而变慢。
 
 **兼容性**
 
 - 老固件（无 bit17）：客户端不压缩、仍发 4 字节 FILE_LEN，行为与改造前完全一致。
-- 新固件收到 4 字节 FILE_LEN：按原始 `.film` 直接保存，与老固件一致。
-- 文件名在两条路径下相同（都以 `.film` 结尾），SD 卡上的文件格式与内容也完全一致——压缩只发生在 BLE 传输层，不改变 `.film` 文件格式。
+- 新固件收到 4 字节 FILE_LEN：按原始文件直接保存，与老固件一致。
+- 文件名与落盘内容在两条路径下完全一致——压缩只发生在 BLE 传输层，不改变 `.film`、ROM 或资源文件本身。
+- 需确认上传模式（§4.15 bit13）的逐包确认格式不变（`status + received`），received 统计线上字节；STOP 的确认在解压与提交完成后返回，客户端停止超时需覆盖解压耗时。
 
 ## 5. 校验和计算
 校验和采用 **简单求和法**（Sum Check），计算公式：
@@ -2199,6 +2202,7 @@ int parse_response(uint8_t* in_buf, int in_len, uint8_t* out_ch, uint8_t* out_da
 |------|------|------|
 | 1.25 | 2026-12-12 | 新增 §3.23 / §4.24 喔Ink 墨水屏通道 0x70~0x74（仅 n16r8）：主机侧完成四色量化/2bpp 打包/LZO/D3 分包，设备只做 NFC 转发；Ark 主菜单新增「喔Ink」app |
 | 1.26 | 2026-12-14 | 新增 §3.24 / §4.25 游戏手柄输入通道 0x75（仅 Ark，模拟器 app 待实现）：DATA 为 2 字节大端按键位图（1=按下），设备不回包，按住期间客户端每 400ms 重发整帧；ForFilm 遥控新增全屏手柄 |
+| 1.30 | 2026-12-16 | 压缩上传推广为通用传输编码：`frame_film_ark` 也置 `0x59` bit17，覆盖图片/动图/游戏 ROM/通行证资源及模板 app 内存直显路径；§4.26 改为文件类型无关的通用描述 |
 | 1.29 | 2026-12-16 | 经典固件 `frame_film` 新增 §4.26 zlib 压缩 film 传输（`0x59` bit17；FILE_LEN 5 字节，第 5 字节 `0x5A` 标记压缩流；STOP 时流式 inflate 还原标准 `.film`，压缩无收益时回落原格式）；ForFilm 设备能力展示加入「zlib 压缩传图」 |
 | 1.28 | 2026-12-15 | 0x5B / 0x60 目录号扩展 4=`/sdcard/gb`（`.gb` / `.gbc` 游戏文件，仅常规非空文件）；ForFilm 新增全屏「游戏管理」界面（上传 / 删除游戏） |
 | 1.27 | 2026-12-14 | 0x75 新增 bit10 EXIT（手柄界面「退出游戏」按钮，设备按边沿停模拟器回列表）；未定义位收窄为 bit11~bit15；补充设备侧 L+R 同按退出、列表页 B 键返回的语义 |

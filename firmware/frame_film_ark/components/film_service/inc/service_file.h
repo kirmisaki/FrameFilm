@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "service_codec.h"
+
 
 
 /*********************************************************************
@@ -71,6 +73,7 @@ typedef struct {
     uint32_t data_len;
     uint8_t *pdata;
     uint8_t owner;
+    uint8_t encoding;         // file_wire_encoding_t：FILE_DATA 是原始字节还是 zlib 流
     void (*done)(void *context, int result, int64_t write_us);
     void *context;
 } file_msg_t;
@@ -186,6 +189,15 @@ extern int service_file_save_data_async(file_save_owner_t owner, uint8_t *pdata,
  */
 extern int service_file_save_start(file_save_owner_t owner, const char *pfilename, uint32_t file_size);
 
+/**
+ * @brief 开始保存文件（可指定传输编码）
+ *
+ * file_size 是线上字节数：RAW 时为文件大小，ZLIB 时为压缩流大小。
+ * ZLIB 会话在 FILE_STOP 时先流式 inflate 还原，再走原有校验与原子提交。
+ */
+extern int service_file_save_start_ex(file_save_owner_t owner, const char *pfilename,
+                                      uint32_t file_size, file_wire_encoding_t encoding);
+
 /** 校验相对 /sdcard 的显式目标路径。 */
 extern bool service_file_save_path_valid(const char *rel_path);
 
@@ -202,6 +214,10 @@ extern bool service_file_save_path_valid(const char *rel_path);
  * @return int 0:成功, -1:失败
  */
 extern int service_file_save_start_to(file_save_owner_t owner, const char *rel_path, uint32_t file_size);
+
+/** 显式路径保存，可指定传输编码（语义同 service_file_save_start_ex）。 */
+extern int service_file_save_start_to_ex(file_save_owner_t owner, const char *rel_path,
+                                         uint32_t file_size, file_wire_encoding_t encoding);
 
 /**
  * @brief 完成保存并提交正式文件
