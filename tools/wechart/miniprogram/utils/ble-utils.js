@@ -78,6 +78,10 @@ const BLE_FILM_TRANS_CH_BUILD_INFO_GET = 0x56;
 const BLE_FILM_TRANS_CH_CAPABILITIES_GET = 0x59;
 const BLE_FILM_TRANS_CH_HARDWARE_INFO_GET = 0x5D;
 
+/* 0x59 能力位：bit17 = 支持 zlib 压缩上传（FILE_LEN 5 字节，第 5 字节 0x5A） */
+const BLE_CAPS_FLAG_ZLIB_UPLOAD = 1 << 17;
+const BLE_FILE_LEN_COMPRESSED_FLAG = 0x5A;
+
 const BLE_CHUNK_SIZE = 192;
 const BLE_CTRL_DELAY = 50;
 /* 带响应写已被 GATT 响应限速，不再额外等待（原 2ms × 上千包） */
@@ -137,16 +141,19 @@ function buildFileNamePacket(fileName) {
   return packet;
 }
 
-function buildFileLenPacket(fileSize) {
-  const packet = new Uint8Array(8);
+function buildFileLenPacket(fileSize, compressed) {
+  // len=4：原始文件（兼容老固件）；len=5 且第 5 字节=0x5A：后续为 zlib 压缩流
+  const isCompressed = !!compressed;
+  const packet = new Uint8Array(isCompressed ? 9 : 8);
   packet[0] = BLE_CMD_HEAD;
   packet[1] = BLE_FILM_TRANS_CH_FILE_LEN;
-  packet[2] = 4;
+  packet[2] = isCompressed ? 5 : 4;
   packet[3] = (fileSize >> 24) & 0xFF;
   packet[4] = (fileSize >> 16) & 0xFF;
   packet[5] = (fileSize >> 8) & 0xFF;
   packet[6] = fileSize & 0xFF;
-  packet[7] = calculateChecksum(packet, 7);
+  if (isCompressed) packet[7] = BLE_FILE_LEN_COMPRESSED_FLAG;
+  packet[packet.length - 1] = calculateChecksum(packet, packet.length - 1);
   return packet;
 }
 
@@ -266,6 +273,7 @@ module.exports = {
   BLE_FILM_TRANS_CH_DEVICE_NAME_GET, BLE_FILM_TRANS_CH_DEVICE_NAME_SET,
   BLE_FILM_TRANS_CH_BUILD_INFO_GET, BLE_FILM_TRANS_CH_CAPABILITIES_GET,
   BLE_FILM_TRANS_CH_HARDWARE_INFO_GET,
+  BLE_CAPS_FLAG_ZLIB_UPLOAD, BLE_FILE_LEN_COMPRESSED_FLAG,
   BLE_CHUNK_SIZE, BLE_CTRL_DELAY, BLE_DATA_DELAY,
   calculateChecksum,
   buildCmdPacket, buildFileStartPacket, buildFileNamePacket,

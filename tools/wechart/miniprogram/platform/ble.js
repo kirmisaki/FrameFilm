@@ -1,5 +1,6 @@
 // BLE 连接、命令队列、文件传输与设备状态同步
 const U = require('../utils/ble-utils');
+const filmCompress = require('../utils/film-compress');
 const filmUtils = require('../utils/film-utils');
 const store = require('./store');
 const log = require('./log');
@@ -1129,23 +1130,40 @@ function writeDataWindow(makePacket, total, onProgress) {
   });
 }
 
+function supportsZlibUpload() {
+  const s = store.get();
+  return !!(s.capsSupported && (s.capsFlags & U.BLE_CAPS_FLAG_ZLIB_UPLOAD));
+}
+
 function uploadFilm(fileData, fileName, onProgress) {
   abortFlag = false;
   const name = normalizeFileName(fileName);
+  /* 设备宣告 0x59 bit17 时先做 zlib 压缩；无收益/失败自动回落原始文件 */
+  let wireData = fileData;
+  let compressed = false;
+  if (supportsZlibUpload()) {
+    const packed = filmCompress.maybeCompressFilm(fileData);
+    if (packed) {
+      wireData = packed;
+      compressed = true;
+      log.push('zlib 压缩: ' + fileData.length + ' -> ' + packed.length + ' 字节 (' +
+        Math.round(packed.length * 100 / fileData.length) + '%)', 'info');
+    }
+  }
   return send(U.BLE_FILM_TRANS_CH_FILE_START)
     .then(function () {
       return sendPacket(U.buildFileNamePacket(name), U.BLE_CTRL_DELAY);
     })
     .then(function () {
-      return sendPacket(U.buildFileLenPacket(fileData.length), U.BLE_CTRL_DELAY);
+      return sendPacket(U.buildFileLenPacket(wireData.length, compressed), U.BLE_CTRL_DELAY);
     })
     .then(function () {
       const CHUNK = chunkSize();
-      const total = Math.ceil(fileData.length / CHUNK);
+      const total = Math.ceil(wireData.length / CHUNK);
       const make = function (index) {
         const start = index * CHUNK;
-        const end = Math.min(start + CHUNK, fileData.length);
-        const chunk = fileData.subarray ? fileData.subarray(start, end) : fileData.slice(start, end);
+        const end = Math.min(start + CHUNK, wireData.length);
+        const chunk = wireData.subarray ? wireData.subarray(start, end) : wireData.slice(start, end);
         return U.buildFileDataPacket(chunk);
       };
       return writeDataWindow(make, total, onProgress);
