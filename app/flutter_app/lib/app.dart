@@ -125,7 +125,7 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
   int transferPreferenceRevision = 0;
   Future<void> transferPreferenceSave = Future<void>.value();
   int page = 0;
-  final scrollControllers = List.generate(8, (_) => ScrollController());
+  final scrollControllers = List.generate(7, (_) => ScrollController());
   bool loading = false;
   Timer? loadingTimer;
   final passportEditor = PassportEditorController();
@@ -151,7 +151,6 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
     ('通行证', Icons.badge_outlined),
     ('设置', Icons.tune_rounded),
     ('卡包', Icons.wallet_outlined),
-    ('喔INK', Icons.brush_outlined),
   ];
 
   bool get arkConnected =>
@@ -599,7 +598,6 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
     ],
     4 => passportPage(context),
     6 => [WalletPage(controller: device)],
-    7 => [WoinkPage(controller: device)],
     _ => settingsPage(context),
   };
 
@@ -693,6 +691,10 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
       const SizedBox(height: 12),
       transferStatus(context, kind: 'film'),
     ],
+    const SizedBox(height: 24),
+    Text('喔INK', style: Theme.of(context).textTheme.titleLarge),
+    const SizedBox(height: 12),
+    WoinkPage(controller: device),
   ];
   List<Widget> connectionPage(BuildContext context) {
     final snapshot = device.snapshot;
