@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:framefilm_ark/device_gateway.dart';
 import 'package:framefilm_ark/preview_device_gateway.dart';
 
-class Gateway implements DeviceGateway {
+class Gateway extends DeviceGateway {
   final events = StreamController<DeviceSnapshot>.broadcast();
   final calls = <String>[];
   @override

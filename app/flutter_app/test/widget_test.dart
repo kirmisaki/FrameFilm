@@ -8,7 +8,7 @@ import 'package:framefilm_ark/workbench_widgets.dart';
 import 'package:framefilm_ark/device_gateway.dart';
 import 'package:framefilm_ark/interface_theme_preferences.dart';
 
-class FakeGateway implements DeviceGateway {
+class FakeGateway extends DeviceGateway {
   FakeGateway({this.supported = true});
   final events = StreamController<DeviceSnapshot>.broadcast(sync: true);
   final calls = <String>[];

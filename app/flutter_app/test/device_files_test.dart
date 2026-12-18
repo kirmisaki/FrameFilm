@@ -6,7 +6,7 @@ import 'package:framefilm_ark/device_files.dart';
 import 'package:framefilm_ark/device_gateway.dart';
 import 'package:framefilm_ark/preview_device_gateway.dart';
 
-class FilesGateway implements DeviceGateway {
+class FilesGateway extends DeviceGateway {
   final events = StreamController<DeviceSnapshot>.broadcast(sync: true);
   final calls = <String>[];
   Completer<void>? operation;

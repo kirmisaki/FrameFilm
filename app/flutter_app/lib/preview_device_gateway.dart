@@ -62,6 +62,15 @@ class PreviewDeviceGateway implements DeviceGateway {
   @override
   Stream<DeviceSnapshot> get snapshots => _events.stream;
 
+  @override
+  Future<Object?> call(String method, [Map<String, Object?>? arguments]) async {
+    await invoke(method, arguments);
+    return null;
+  }
+
+  @override
+  Stream<BlePacket> get packets => const Stream.empty();
+
   int _fileDirectory = 0;
   int _activePage = 0;
   int? _displayedFile;
