@@ -149,8 +149,8 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
     ('Film', Icons.image_outlined),
     ('动画', Icons.animation_outlined),
     ('通行证', Icons.badge_outlined),
-    ('设置', Icons.tune_rounded),
     ('卡包', Icons.wallet_outlined),
+    ('设置', Icons.tune_rounded),
   ];
 
   bool get arkConnected =>
@@ -597,7 +597,7 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
         transferStatus(context, kind: 'film'),
     ],
     4 => passportPage(context),
-    6 => [WalletPage(controller: device)],
+    5 => [WalletPage(controller: device)],
     _ => settingsPage(context),
   };
 
@@ -1944,10 +1944,10 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
           controller: device,
           embedded: true,
           onBrowseDirectory: (directory) {
-            navigate(5);
+            navigate(6);
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && page == 5 && scrollControllers[5].hasClients) {
-                scrollControllers[5].jumpTo(0);
+              if (mounted && page == 6 && scrollControllers[6].hasClients) {
+                scrollControllers[6].jumpTo(0);
               }
             });
             unawaited(

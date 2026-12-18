@@ -37,7 +37,7 @@ void main() {
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect((tester.state(find.byType(FrameFilmApp)) as dynamic).page, 5);
+    expect((tester.state(find.byType(FrameFilmApp)) as dynamic).page, 6);
 
     expect(find.text('设备文件'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
