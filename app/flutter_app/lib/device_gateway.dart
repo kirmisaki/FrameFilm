@@ -1,9 +1,12 @@
 import 'hardware_identity.dart';
 export 'hardware_identity.dart';
 import 'frame_abc9.dart';
+import 'device_profile.dart';
+export 'device_profile.dart';
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -44,6 +47,13 @@ class DeviceInfo {
   const DeviceInfo({required this.address, required this.name});
   final String address;
   final String name;
+}
+
+/// 设备主动上报的 BLE 数据包（已剥离 0x55/通道/长度/校验和）。
+class BlePacket {
+  const BlePacket(this.channel, this.data);
+  final int channel;
+  final Uint8List data;
 }
 
 class ImportedFilm {
@@ -253,6 +263,20 @@ class DeviceSnapshot {
     this.effectiveFirmwareTransport = 'wifi',
     this.transferTransportReason,
     this.bleFirmwareAvailable = false,
+    this.deviceKind = 'ark',
+    this.deviceModel = 'FRAMEFILMARK',
+    this.namePrefix = 'FRAMEFILMARK-',
+    this.panelId = 0,
+    this.pixelLayout = 'rotated',
+    this.colorCount = 6,
+    this.canvasWidth = 480,
+    this.canvasHeight = 720,
+    this.capabilities,
+    this.walletSupported = false,
+    this.woinkSupported = false,
+    this.screenshotSupported = false,
+    this.logSupported = false,
+    this.catalogSupported = false,
   });
 
   factory DeviceSnapshot.fromMap(Map<Object?, Object?> data) {
@@ -323,7 +347,41 @@ class DeviceSnapshot {
           : 'wifi',
       transferTransportReason: data['transferTransportReason'] as String?,
       bleFirmwareAvailable: data['bleFirmwareAvailable'] == true,
+      deviceKind: data['deviceKind'] as String? ?? _inferKind(data),
+      deviceModel: data['deviceModel'] as String? ?? _inferModel(data),
+      namePrefix: data['namePrefix'] as String? ?? '${data['deviceModel'] as String? ?? _inferModel(data)}-',
+      panelId: (data['panelId'] as num?)?.toInt() ?? 0,
+      pixelLayout: data['pixelLayout'] as String? ?? 'rotated',
+      colorCount: (data['colorCount'] as num?)?.toInt() ?? 6,
+      canvasWidth: (data['canvasWidth'] as num?)?.toInt() ?? 480,
+      canvasHeight: (data['canvasHeight'] as num?)?.toInt() ?? 720,
+      capabilities: _capabilities(data['capabilities']),
+      walletSupported: data['walletSupported'] == true,
+      woinkSupported: data['woinkSupported'] == true,
+      screenshotSupported: data['screenshotSupported'] == true,
+      logSupported: data['logSupported'] == true,
+      catalogSupported: data['catalogSupported'] == true,
     );
+  }
+
+  static Uint8List? _capabilities(Object? raw) {
+    if (raw is Uint8List) return raw;
+    if (raw is List) return Uint8List.fromList(raw.whereType<num>().map((e) => e.toInt()).toList());
+    return null;
+  }
+
+  static String _inferModel(Map<Object?, Object?> data) {
+    final name = ((data['advertisedName'] ?? data['name']) as String? ?? '').toUpperCase();
+    if (name.startsWith('FRAMEFILMARK')) return 'FRAMEFILMARK';
+    if (name.startsWith('FRAMEFILMMAX')) return 'FRAMEFILMMAX';
+    if (name.startsWith('FRAMEFILMPRO')) return 'FRAMEFILMPRO';
+    if (name.startsWith('FRAMEFILM')) return 'FRAMEFILM';
+    return 'FRAMEFILMARK';
+  }
+
+  static String _inferKind(Map<Object?, Object?> data) {
+    final model = _inferModel(data);
+    return model == 'FRAMEFILMARK' ? 'ark' : (data['advertisedName'] != null || data['name'] != null ? 'classic' : 'ark');
   }
 
   final Map<String, Object?> files;
@@ -366,6 +424,24 @@ class DeviceSnapshot {
   final String effectivePhotoTransport, effectiveFirmwareTransport;
   final String? transferTransportReason;
   final bool bleFirmwareAvailable;
+  final String deviceKind, deviceModel, namePrefix, pixelLayout;
+  final int panelId, colorCount, canvasWidth, canvasHeight;
+  final Uint8List? capabilities;
+  final bool walletSupported, woinkSupported, screenshotSupported;
+  final bool logSupported, catalogSupported;
+
+  bool get isArk => deviceKind == 'ark';
+  bool get isClassic => deviceKind == 'classic';
+  DeviceProfile get profile => DeviceProfile(
+    kind: deviceKind,
+    model: deviceModel,
+    namePrefix: namePrefix,
+    canvasWidth: canvasWidth,
+    canvasHeight: canvasHeight,
+    pixelLayout: pixelLayout,
+    colorCount: colorCount,
+    panelId: panelId,
+  );
 
   DeviceSnapshot retainingTransfer(DeviceSnapshot previous) {
     final keepConnected = hasConnectionState ? connected : previous.connected;
@@ -509,6 +585,46 @@ class DeviceSnapshot {
       transfer: hasTransferState || transfer.phase != 'idle'
           ? transfer
           : previous.transfer,
+      deviceKind: presentKeys.contains('deviceKind')
+          ? deviceKind
+          : previous.deviceKind,
+      deviceModel: presentKeys.contains('deviceModel')
+          ? deviceModel
+          : previous.deviceModel,
+      namePrefix: presentKeys.contains('namePrefix')
+          ? namePrefix
+          : previous.namePrefix,
+      panelId: presentKeys.contains('panelId') ? panelId : previous.panelId,
+      pixelLayout: presentKeys.contains('pixelLayout')
+          ? pixelLayout
+          : previous.pixelLayout,
+      colorCount: presentKeys.contains('colorCount')
+          ? colorCount
+          : previous.colorCount,
+      canvasWidth: presentKeys.contains('canvasWidth')
+          ? canvasWidth
+          : previous.canvasWidth,
+      canvasHeight: presentKeys.contains('canvasHeight')
+          ? canvasHeight
+          : previous.canvasHeight,
+      capabilities: presentKeys.contains('capabilities')
+          ? capabilities
+          : previous.capabilities,
+      walletSupported: presentKeys.contains('walletSupported')
+          ? walletSupported
+          : previous.walletSupported,
+      woinkSupported: presentKeys.contains('woinkSupported')
+          ? woinkSupported
+          : previous.woinkSupported,
+      screenshotSupported: presentKeys.contains('screenshotSupported')
+          ? screenshotSupported
+          : previous.screenshotSupported,
+      logSupported: presentKeys.contains('logSupported')
+          ? logSupported
+          : previous.logSupported,
+      catalogSupported: presentKeys.contains('catalogSupported')
+          ? catalogSupported
+          : previous.catalogSupported,
     );
   }
 }
@@ -517,11 +633,21 @@ abstract class DeviceGateway {
   bool get supported;
   Stream<DeviceSnapshot> get snapshots;
   Future<void> invoke(String method, [Map<String, Object?>? arguments]);
+
+  /// 需要返回值的方法调用；默认实现退化为 invoke 并返回 null。
+  Future<Object?> call(String method, [Map<String, Object?>? arguments]) async {
+    await invoke(method, arguments);
+    return null;
+  }
+
+  /// 设备主动上报的 BLE 数据包流。
+  Stream<BlePacket> get packets => const Stream.empty();
 }
 
 class PlatformDeviceGateway implements DeviceGateway {
   static const _methods = MethodChannel('org.framefilm.ark/methods');
   static const _events = EventChannel('org.framefilm.ark/events');
+  static const _packets = EventChannel('org.framefilm.ark/packets');
 
   @override
   bool get supported =>
@@ -535,10 +661,29 @@ class PlatformDeviceGateway implements DeviceGateway {
       : const Stream.empty();
 
   @override
+  Stream<BlePacket> get packets => supported
+      ? _packets.receiveBroadcastStream().map((event) {
+          final map = event as Map;
+          final raw = map['data'];
+          final data = raw is Uint8List
+              ? raw
+              : Uint8List.fromList(
+                  (raw as List? ?? const []).whereType<num>().map((e) => e.toInt()).toList(),
+                );
+          return BlePacket((map['channel'] as num?)?.toInt() ?? 0, data);
+        })
+      : const Stream.empty();
+
+  @override
   Future<void> invoke(String method, [Map<String, Object?>? arguments]) async {
     if (supported) await _methods.invokeMethod<Object?>(method, arguments);
   }
 
+  @override
+  Future<Object?> call(String method, [Map<String, Object?>? arguments]) async {
+    if (!supported) return null;
+    return _methods.invokeMethod<Object?>(method, arguments);
+  }
 }
 
 class DeviceController extends ChangeNotifier {
@@ -643,6 +788,31 @@ class DeviceController extends ChangeNotifier {
       automaticFilesFailed = snapshot.files['loaded'] != true;
       notifyListeners();
     });
+  }
+
+  DeviceProfile get profile => snapshot.profile;
+
+  /// 低层 BLE 请求/响应（供钱包、喔INK、系统设置 TLV 等扩展命令使用）。
+  Future<Uint8List> bleRequest(
+    int channel, {
+    Uint8List? payload,
+    int timeoutMs = 7000,
+  }) async {
+    final result = await gateway.call('bleRequest', {
+      'channel': channel,
+      'payload': payload ?? Uint8List(0),
+      'timeoutMs': timeoutMs,
+    });
+    if (result is Uint8List) return result;
+    if (result is List) {
+      return Uint8List.fromList(result.whereType<num>().map((e) => e.toInt()).toList());
+    }
+    return Uint8List(0);
+  }
+
+  /// 低层 BLE 无回包写入（数据分块用）。
+  Future<void> bleWrite(int channel, Uint8List payload) async {
+    await gateway.call('bleWrite', {'channel': channel, 'payload': payload});
   }
 
   bool get canImportFilm =>

@@ -435,13 +435,14 @@ class DeviceStorageSummary extends StatelessWidget {
                 icon: const Icon(Icons.image_outlined),
                 label: Text('图片 ${count('filmCount')} · 查看'),
               ),
-              TextButton.icon(
-                onPressed: available && onBrowseDirectory != null
-                    ? () => onBrowseDirectory!(3)
-                    : null,
-                icon: const Icon(Icons.animation),
-                label: Text('动画 ${count('animationCount')} · 查看'),
-              ),
+              if (!controller.snapshot.isClassic)
+                TextButton.icon(
+                  onPressed: available && onBrowseDirectory != null
+                      ? () => onBrowseDirectory!(3)
+                      : null,
+                  icon: const Icon(Icons.animation),
+                  label: Text('动画 ${count('animationCount')} · 查看'),
+                ),
             ],
           ),
           if (phase == 'loading') const LinearProgressIndicator(),

@@ -33,6 +33,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.framefilm.ark.ArkSession
+import org.framefilm.ark.DeviceProfile
 
 /** One activity-owned session; all state and callbacks run on the Android main thread. */
 class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
@@ -40,7 +41,9 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
     private val main = Handler(Looper.getMainLooper())
     private val methods = MethodChannel(messenger, "org.framefilm.ark/methods")
     private val events = EventChannel(messenger, "org.framefilm.ark/events")
+    private val packets = EventChannel(messenger, "org.framefilm.ark/packets")
     private var sink: EventChannel.EventSink? = null
+    private var packetSink: EventChannel.EventSink? = null
     private val appUpdates by lazy { AppUpdateManager(activity) { emit() } }
     private var closed = false
     private val worker = Executors.newSingleThreadExecutor()
@@ -61,6 +64,27 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
     private val bleMediaFileSupported get() = connected && session.isReady &&
         session.negotiatedMtu >= TransferPolicy.BLE_FILE_MIN_MTU &&
         TransferPolicy.supportsVerifiedBleFile(runningCapabilities)
+    private var deviceProfile: DeviceProfile = DeviceProfile.fromName("FRAMEFILMARK")
+    private var panelId: Int = 0
+    private var capabilities: ByteArray? = null
+    private var rawResult: MethodChannel.Result? = null
+    private var gameRomFile: File? = null
+    private var gameRomName: String? = null
+    private var gameRomResult: MethodChannel.Result? = null
+    private var classicFirmwareFile: File? = null
+    private var classicFirmwareName: String? = null
+    private var classicFirmwareResult: MethodChannel.Result? = null
+    private var classicOtaActive = false
+    private var classicOtaCancel = false
+    private var classicOtaEmitted = 0L
+    private val classicDevice get() = deviceProfile.kind == "classic"
+    private val deviceCapabilities get() = if (connected && session.isReady) capabilities else null
+    private val walletSupported get() = deviceProfile.isArk &&
+        ArkCapabilityCache.hasBit(deviceCapabilities, 1L shl 7)
+    private val woinkSupported get() = deviceProfile.isArk &&
+        ArkCapabilityCache.hasBit(deviceCapabilities, 1L shl 7)
+    private val screenshotSupported get() = deviceProfile.isArk &&
+        ArkCapabilityCache.hasBit(deviceCapabilities, 1L shl 9)
     private val transferPreferences get() = activity.getSharedPreferences("ark-transfer", Activity.MODE_PRIVATE)
     private var runningBuild: ArkBuildInfo? = null
     private val capabilityCache = ArkCapabilityCache()
@@ -213,6 +237,7 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
             connected = ready
             message = state
             if (!ready) {
+                if (classicOtaActive) failClassicOta("设备已断开（$state）")
                 passportJob?.takeIf { it.awaitingFile }?.interrupted = state
                 clearRead("disconnected", state)
                 clearDetails()
@@ -226,6 +251,13 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
             if (deferredSettingsLink == null) beginRefresh(null)
         }
         override fun onPacket(packet: ByteArray) {
+            if (packet.size >= 4) {
+                val ch = packet[1].toInt() and 255
+                val size = packet[2].toInt() and 255
+                if (packet.size == size + 4) {
+                    packetSink?.success(mapOf("channel" to ch, "data" to packet.copyOfRange(3, size + 3)))
+                }
+            }
             if (fileListing && packet.size >= 6 && (packet[1].toInt() and 255) == 0x06) {
                 val length = packet[2].toInt() and 255
                 val nameLength = packet[4].toInt() and 255
@@ -247,6 +279,10 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
     init {
         methods.setMethodCallHandler(this)
         events.setStreamHandler(this)
+        packets.setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, eventSink: EventChannel.EventSink) { packetSink = eventSink }
+            override fun onCancel(arguments: Any?) { packetSink = null }
+        })
         loadBleFirmwareRecovery()?.let(session::restoreBleFirmware)
     }
 
@@ -283,9 +319,9 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
 
     private fun snapshot(): Map<String, Any?> = mapOf(
         "appUpdate" to appUpdates.snapshot(),
-        "effectivePhotoTransport" to photoTransferDecision.transport,
-        "effectiveFirmwareTransport" to firmwareTransferDecision.transport,
-        "transferTransportReason" to photoTransferDecision.reason,
+        "effectivePhotoTransport" to if (classicDevice) "ble" else photoTransferDecision.transport,
+        "effectiveFirmwareTransport" to if (classicDevice) "ble" else firmwareTransferDecision.transport,
+        "transferTransportReason" to if (classicDevice) "经典固件使用蓝牙直传" else photoTransferDecision.reason,
         "bleFirmwareAvailable" to bleFirmwareAvailable,
         "bleFirmwareReason" to if (bleFirmwareAvailable) "" else TransferPolicy.BLE_FIRMWARE_REASON,
         "files" to mapOf("loaded" to filesLoaded, "directory" to fileDirectory,
@@ -295,6 +331,21 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
         "connected" to connected, "message" to message, "devices" to devices,
         "deviceId" to if (connected) session.connectedAddress else null,
         "advertisedName" to if (connected) advertisedName else null,
+        "deviceKind" to deviceProfile.kind,
+        "deviceModel" to deviceProfile.model,
+        "namePrefix" to deviceProfile.namePrefix,
+        "panelId" to panelId,
+        "pixelLayout" to deviceProfile.dartPixelLayout,
+        "colorCount" to deviceProfile.colorCount,
+        "canvasWidth" to deviceProfile.canvasWidth,
+        "canvasHeight" to deviceProfile.canvasHeight,
+        "capabilities" to deviceCapabilities,
+        "walletSupported" to walletSupported,
+        "woinkSupported" to woinkSupported,
+        "screenshotSupported" to screenshotSupported,
+        "logSupported" to (connected && session.isReady),
+        "catalogSupported" to (catalogSupported == true),
+        "classicDevice" to classicDevice,
         "name" to name, "battery" to battery, "width" to width, "height" to height,
         "hardware" to if(connected) hardware?.snapshot() else null,
         "hardwareIdentitySupported" to (connected && hardwareSupported),
@@ -316,9 +367,11 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
             "psramBus" to it.hardware?.psramBus) },
         "bleMediaFileSupported" to bleMediaFileSupported,
         "importedFile" to currentFile?.let { mapOf("name" to importedName,
-            "size" to it.length(), "width" to FilmConverter.WIDTH, "height" to FilmConverter.HEIGHT,
+            "size" to it.length(),
+            "width" to (if (classicDevice) deviceProfile.screenWidth else FilmConverter.WIDTH),
+            "height" to (if (classicDevice) deviceProfile.screenHeight else FilmConverter.HEIGHT),
             "mediaDirectory" to importedMediaDirectory,
-            "blePhotoCompatible" to (blePhotoCompatible || (bleMediaFileSupported &&
+            "blePhotoCompatible" to (classicDevice || blePhotoCompatible || (bleMediaFileSupported &&
                 (!importedAbc9 || abc9PreviewSupported)))) },
         "transfer" to mapOf("phase" to transfer.phase, "message" to transfer.message,
             "received" to transfer.received, "total" to transfer.total,
@@ -381,7 +434,70 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
                 result.error("busy", "设备读写正在进行，请稍后重试", null)
                 return
             }
+            if (classicOtaActive && call.method !in setOf("snapshot", "disconnect", "cancelClassicOta", "getAppUpdateState")) {
+                result.error("busy", "经典固件升级进行中，请稍后重试", null)
+                return
+            }
             when (call.method) {
+                "bleRequest" -> { rawCommand(call, result); return }
+                "bleWrite" -> { rawWrite(call, result); return }
+                "pickGameRom" -> {
+                    check(deviceProfile.isArk) { "游戏管理仅支持通行证版（FRAMEFILMARK）" }
+                    check(gameRomResult == null && !importing) { "正在选择文件" }
+                    gameRomResult = result
+                    try {
+                        activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+                        }, PICK_GAME_ROM)
+                    } catch (error: Exception) { gameRomResult = null; throw error }
+                    return
+                }
+                "uploadGameRom" -> {
+                    check(deviceProfile.isArk) { "游戏管理仅支持通行证版（FRAMEFILMARK）" }
+                    check(connected && session.isReady) { "请先连接设备" }
+                    check(!importing && !refreshing && !session.transferActive) { "请等待当前操作完成" }
+                    val file = checkNotNull(gameRomFile) { "请先选择 .gb / .gbc 文件" }
+                    val name = checkNotNull(gameRomName)
+                    val deviceId = session.connectedAddress
+                    withPermissions(result) {
+                        check(deviceId != null && session.connectedAddress == deviceId) { "设备已变化，请重新连接" }
+                        session.startFileTransfer(file, "gb/$name", "ble")
+                        result.success(snapshot())
+                    }
+                    return
+                }
+                "pickClassicFirmware" -> {
+                    check(classicDevice) { "经典固件升级仅支持 FRAMEFILM / PRO / MAX" }
+                    check(classicFirmwareResult == null && !importing) { "正在选择文件" }
+                    classicFirmwareResult = result
+                    try {
+                        activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+                        }, PICK_CLASSIC_FIRMWARE)
+                    } catch (error: Exception) { classicFirmwareResult = null; throw error }
+                    return
+                }
+                "startClassicOta" -> {
+                    check(classicDevice) { "经典固件升级仅支持 FRAMEFILM / PRO / MAX" }
+                    check(connected && session.isReady) { "请先连接设备" }
+                    check(!importing && !refreshing && !session.transferActive && !classicOtaActive) { "请等待当前操作完成" }
+                    val file = checkNotNull(classicFirmwareFile) { "请先选择固件 .bin 文件" }
+                    val total = file.length()
+                    require(total in 1024L..(4L * 1024 * 1024)) { "固件大小无效（需 1KB–4MB）" }
+                    classicOtaActive = true
+                    classicOtaCancel = false
+                    classicOtaEmitted = 0
+                    firmwareDownload = downloadState("erasing", 0, total, "正在擦除 Flash…", true)
+                    emit()
+                    result.success(snapshot())
+                    main.postDelayed({ runClassicOta(file) }, 80)
+                    return
+                }
+                "cancelClassicOta" -> {
+                    classicOtaCancel = true
+                    result.success(null)
+                    return
+                }
                 "saveGeneratedFilm" -> {
                     check(saveFilmResult == null) { "正在保存文件" }
                     val bytes = requireNotNull(call.argument<ByteArray>("bytes")) { "缺少 film 数据" }
@@ -443,11 +559,8 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
                     checkReplace(); check(avatarResult == null && frameResult == null) { "正在选择图片" }
                     frameResult = result
                     try {
-                        activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "image/*"
-                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, call.argument<Boolean>("multiple") == true)
-                        }, PICK_FRAME_PHOTOS)
+                        activity.startActivityForResult(
+                            imagePickerIntent(call.argument<Boolean>("multiple") == true), PICK_FRAME_PHOTOS)
                     } catch (error: Exception) { frameResult = null; throw error }
                 }
                 "captureFramePhoto" -> {
@@ -566,6 +679,20 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
                 "startTransfer" -> {
                     check(!importing && !refreshing && !session.transferActive) { "请等待当前操作完成" }
                     val file = checkNotNull(currentFile) { "请先导入 film 文件" }
+                    if (classicDevice) {
+                        check(!importedAbc9) { "经典固件不支持 ABC9 图片" }
+                        val deviceId = session.connectedAddress
+                        val name = checkNotNull(importedName)
+                        withPermissions(result) {
+                            check(deviceId != null && session.connectedAddress == deviceId && currentFile == file) {
+                                "设备或照片已变化，请重新确认发送"
+                            }
+                            transferPermission = false
+                            session.startTransfer(file, name, "ble", TransferPolicy.WifiSupport.UNKNOWN, null, false, false)
+                            result.success(snapshot())
+                        }
+                        return
+                    }
                     val directory = checkNotNull(importedMediaDirectory) { "film 文件缺少目标目录" }
                     val requestedDirectory = call.argument<String>("mediaDirectory")
                     require(requestedDirectory == null || requestedDirectory == directory) {
@@ -602,12 +729,16 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
                 }
                 "connect" -> {
                     val address = call.argument<String>("address")
-                    require(!address.isNullOrBlank()) { "请选择 Ark 设备" }
+                    require(!address.isNullOrBlank()) { "请选择设备" }
                     val selectedName = devices.firstOrNull { it["address"] == address }?.get("name")
-                    require(selectedName != null) { "请先扫描并选择 Ark" }
+                    require(selectedName != null) { "请先扫描并选择设备" }
                     withPermissions(result) {
                         advertisedName = selectedName
-                    clearRead("cancelled", "已断开连接")
+                        deviceProfile = DeviceProfile.fromName(selectedName)
+                        session.classicDevice = classicDevice
+                        panelId = 0
+                        capabilities = null
+                        clearRead("cancelled", "已断开连接")
                         clearDetails()
                         connected = false
                         session.connect(address)
@@ -628,6 +759,120 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
             }
         } catch (error: Exception) {
             result.error("operation_failed", error.message ?: "操作失败", null)
+        }
+    }
+
+    /** 经典固件 BLE OTA：0x10 长度(4B BE) → 0x11 数据分块 → 0x13 STOP。 */
+    private fun runClassicOta(file: File) {
+        if (!classicOtaActive) return
+        val total = file.length()
+        val bytes = runCatching { file.readBytes() }.getOrElse { failClassicOta("读取固件失败：${it.message}"); return }
+        val length = byteArrayOf(
+            (total ushr 24).toByte(), (total ushr 16).toByte(),
+            (total ushr 8).toByte(), total.toByte(),
+        )
+        writeClassicOtaPacket(0x10, length) {
+            main.postDelayed({
+                if (!classicOtaActive) return@postDelayed
+                sendClassicOtaChunk(bytes, 0)
+            }, 60)
+        }
+    }
+
+    private fun sendClassicOtaChunk(data: ByteArray, offset: Int) {
+        if (!classicOtaActive) return
+        if (classicOtaCancel) { abortClassicOta(); return }
+        if (offset >= data.size) {
+            firmwareDownload = downloadState("applying", data.size.toLong(), data.size.toLong(), "正在提交固件并重启…", false)
+            emit()
+            main.postDelayed({
+                if (!classicOtaActive) return@postDelayed
+                writeClassicOtaPacket(0x13, byteArrayOf()) {
+                    main.postDelayed({
+                        classicOtaActive = false
+                        firmwareDownload = downloadState("done", data.size.toLong(), data.size.toLong(),
+                            "升级指令已完成，设备正在重启；请等待约 10 秒后重新连接", false)
+                        emit()
+                    }, 400)
+                }
+            }, 100)
+            return
+        }
+        val chunkSize = minOf(192, session.negotiatedMtu - 7).coerceAtLeast(1)
+        val end = minOf(offset + chunkSize, data.size)
+        writeClassicOtaPacket(0x11, data.copyOfRange(offset, end)) {
+            val sent = end.toLong()
+            if (sent - classicOtaEmitted >= 4096 || end >= data.size) {
+                classicOtaEmitted = sent
+                firmwareDownload = downloadState("uploading", sent, data.size.toLong(), "正在写入固件…", true)
+                emit()
+            }
+            main.post { sendClassicOtaChunk(data, end) }
+        }
+    }
+
+    private fun writeClassicOtaPacket(channel: Int, payload: ByteArray, done: () -> Unit) {
+        if (!classicOtaActive && channel != 0x13) return
+        val bytes = byteArrayOf(0x55, channel.toByte(), payload.size.toByte()) + payload
+        session.writePacket(bytes + byteArrayOf((bytes.sumOf { it.toInt() and 255 } and 255).toByte())) { outcome ->
+            outcome.fold({ done() }, { failClassicOta(it.message ?: "蓝牙写入失败") })
+        }
+    }
+
+    private fun abortClassicOta() {
+        classicOtaActive = false
+        firmwareDownload = downloadState("cancelled",
+            firmwareDownload["received"] as Long, firmwareDownload["total"] as Long, "经典固件升级已取消", false)
+        emit()
+        main.postDelayed({
+            if (connected && session.isReady) {
+                val head = byteArrayOf(0x55, 0x13, 0)
+                session.writePacket(head + byteArrayOf((head.sumOf { it.toInt() and 255 } and 255).toByte())) { }
+            }
+        }, 50)
+    }
+
+    private fun failClassicOta(message: String) {
+        classicOtaActive = false
+        firmwareDownload = downloadState("error",
+            firmwareDownload["received"] as Long, firmwareDownload["total"] as Long,
+            "升级失败：$message", false)
+        emit()
+    }
+
+    /** GB ROM 文件名清洗：通用文件传输路径要求 ASCII，保留 .gb/.gbc 扩展名。 */
+    private fun sanitizeGameRomName(raw: String): String {
+        var base = raw.substringAfterLast('/').substringAfterLast('\\')
+        base = base.map { c ->
+            if (c.code in 0x20..0x7e && c !in "\\/:*?\"<>|") c else '_'
+        }.joinToString("").trim().trimEnd('.', ' ')
+        if (base.isEmpty()) base = "game.gb"
+        val lower = base.lowercase()
+        val ext = if (lower.endsWith(".gbc")) ".gbc" else if (lower.endsWith(".gb")) ".gb" else ".gb"
+        var stem = if (lower.endsWith(".gbc") || lower.endsWith(".gb")) {
+            base.substring(0, base.length - ext.length)
+        } else base
+        if (stem.isEmpty()) stem = "game"
+        val maxStem = 60 - ext.length
+        if (stem.length > maxStem) stem = stem.substring(0, maxStem)
+        return stem + ext
+    }
+
+    /** 优先使用系统相册选择器（Photo Picker），旧系统回退到图库/内容选择器。 */
+    private fun imagePickerIntent(multiple: Boolean): Intent {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                type = "image/*"
+                if (multiple) {
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MAX_FRAME_PHOTOS)
+                }
+            }
+        }
+        return Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
         }
     }
 
@@ -770,7 +1015,10 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
         val linkId = session.readyLinkId ?: return
         if (read.linkId != linkId) return
         val data = read.response ?: return
-        if (read.channel == 0x59) capabilityCache.update(linkId, data)
+        if (read.channel == 0x59) {
+            capabilityCache.update(linkId, data)
+            capabilities = if (ArkCapabilityCache.isV1(data)) data else null
+        }
         if (read.done != null) {
             read.timeout?.let(main::removeCallbacks)
             pending = null
@@ -779,7 +1027,8 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
             return
         }
         val valid = when (read.channel) {
-            0x42 -> data.size == 5 && u16(data, 1) > 0 && u16(data, 3) > 0
+            0x42 -> (data.size == 5 && u16(data, 1) > 0 && u16(data, 3) > 0) ||
+                (data.size == 4 && u16(data, 0) > 0 && u16(data, 2) > 0)
             0x23 -> data.size == 1 && (data[0].toInt() and 255) in 0..100
             0x54 -> data.size in 3..31 && data[0] == 0.toByte() && data.last() == 0.toByte()
             0x26, 0x28 -> data.size == 1 && data[0].toInt() in 0..1
@@ -789,7 +1038,16 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
         }
         if (!valid) { failRead("invalid_response", "设备返回的信息格式无效"); return }
         when (read.channel) {
-            0x42 -> { width = u16(data, 1); height = u16(data, 3) }
+            0x42 -> {
+                if (data.size == 5) {
+                    panelId = data[0].toInt() and 255
+                    width = u16(data, 1); height = u16(data, 3)
+                    deviceProfile.applyPanel(panelId, width!!, height!!)
+                } else {
+                    width = u16(data, 0); height = u16(data, 2)
+                    deviceProfile.applyPanel(0, width!!, height!!)
+                }
+            }
             0x23 -> battery = data[0].toInt() and 255
             0x54 -> name = data.copyOfRange(1, data.lastIndex).toString(Charsets.UTF_8)
             0x26 -> autoSleep = data[0].toInt() == 1
@@ -826,12 +1084,16 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
         val result = refreshResult
         refreshResult = null
         result?.error(code, detail, null)
+        val raw = rawResult
+        rawResult = null
+        raw?.error(code, detail, null)
     }
 
     private fun clearDetails() {
         fileListing = false; deviceFiles.clear(); filesLoaded = false; currentFileId = null; fileDirectory = "film"
         storage = mapOf("phase" to "idle"); canDeleteFiles = false
         name = null; battery = null; width = null; height = null
+        panelId = 0; capabilities = null
         hardware = null; runningBuild = null
         capabilityCache.clear()
         deferredSettingsLink = null
@@ -847,8 +1109,52 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
         if (failure) result?.error("settings_failed", detail, null) else result?.success(snapshot())
     }
 
+    /** 通用 BLE 请求/响应：供 Dart 层扩展命令（0x62/0x6F/0x66/0x70~0x74 等）使用。 */
+    private fun rawCommand(call: MethodCall, result: MethodChannel.Result) {
+        check(connected && session.isReady) { "请先连接设备" }
+        check(!refreshing && !importing && !session.transferActive && !transferPermission &&
+            !transfer.canConfirm && (!transfer.canRetry || transfer.cleanupCompleted)) { "请等待当前操作或清理完成" }
+        check(passportJob == null) { "通行证操作正在进行" }
+        val channel = requireNotNull(call.argument<Number>("channel")).toInt()
+        require(channel in 0..255) { "BLE 通道无效" }
+        val payload = call.argument<ByteArray>("payload") ?: ByteArray(0)
+        require(payload.size <= 192) { "BLE 负载过长" }
+        val timeoutMs = (call.argument<Number>("timeoutMs")?.toLong() ?: 7_000L).coerceIn(500L, 60_000L)
+        refreshing = true
+        rawResult = result
+        settingsMessage = "正在与设备通信"
+        emit()
+        request(channel, payload, quiet = true, timeoutMs = timeoutMs, onTimeout = {
+            refreshing = false
+            val r = rawResult
+            rawResult = null
+            emit()
+            r?.error("timeout", "设备响应超时", null)
+        }) { data ->
+            refreshing = false
+            val r = rawResult
+            rawResult = null
+            emit()
+            r?.success(data)
+        }
+    }
+
+    /** 通用 BLE 无回包写入（用于 0x02/0x64/0x68/0x71 等数据分块）。 */
+    private fun rawWrite(call: MethodCall, result: MethodChannel.Result) {
+        check(connected && session.isReady) { "请先连接设备" }
+        check(!importing && !session.transferActive) { "请等待当前操作结束" }
+        val channel = requireNotNull(call.argument<Number>("channel")).toInt()
+        require(channel in 0..255) { "BLE 通道无效" }
+        val payload = call.argument<ByteArray>("payload") ?: ByteArray(0)
+        require(payload.size <= 192) { "BLE 负载过长" }
+        val bytes = byteArrayOf(0x55, channel.toByte(), payload.size.toByte()) + payload
+        session.writePacket(bytes + byteArrayOf((bytes.sumOf { it.toInt() and 255 } and 255).toByte())) { outcome ->
+            outcome.fold({ result.success(null) }, { result.error("write_failed", it.message ?: "蓝牙写入失败", null) })
+        }
+    }
+
     private fun settingsCommand(call: MethodCall, result: MethodChannel.Result) {
-        check(connected && session.isReady) { "请先连接 Ark" }
+        check(connected && session.isReady) { "请先连接设备" }
         check(!refreshing && !importing && !session.transferActive && !transferPermission &&
             !transfer.canConfirm && (!transfer.canRetry || transfer.cleanupCompleted)) { "请等待当前操作或清理完成" }
         val channel: Int
@@ -873,12 +1179,14 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
                 check(name != null) { "请先读取设备名称" }
                 val suffix = requireNotNull(call.argument<String>("suffix"))
                 val bytes = suffix.toByteArray(Charsets.UTF_8)
-                require(bytes.size in 1..16 && suffix.codePoints().allMatch {
+                val max = deviceProfile.maxSuffixBytes
+                require(bytes.size in 1..max && suffix.codePoints().allMatch {
                     it >= 0x20 && it !in 0x7F..0x9F && it !in 0xD800..0xDFFF
-                }) { "名称后缀需为 1–16 UTF-8 字节，且不能包含控制字符" }
+                }) { "名称后缀需为 1–$max UTF-8 字节，且不能包含控制字符" }
                 channel = 0x55; payload = bytes + byteArrayOf(0)
             }
             else -> {
+                check(deviceProfile.isArk) { "时间同步仅支持通行证版（FRAMEFILMARK）" }
                 val now = System.currentTimeMillis()
                 val seconds = now / 1000
                 val offset = java.util.TimeZone.getDefault().getOffset(now) / 60000
@@ -925,9 +1233,9 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
                     } else {
                         require(data.size in 3..31 && data[0] == 0.toByte() && data.last() == 0.toByte()) { "名称回包无效" }
                         name = data.copyOfRange(1, data.lastIndex).toString(Charsets.UTF_8)
-                        val expected = "FRAMEFILMARK-" + payload.copyOfRange(0, payload.lastIndex).toString(Charsets.UTF_8)
+                        val expected = deviceProfile.namePrefix + payload.copyOfRange(0, payload.lastIndex).toString(Charsets.UTF_8)
                         val matches = name == expected
-                    finishSettings(if (matches) "时间同步完成" else "时间同步回显与请求不一致", !matches)
+                        finishSettings(if (matches) "设备名称已保存并回显确认" else "名称回显与请求不一致，请刷新后重试", !matches)
                     }
                 } else {
                     val matches = data.contentEquals(payload)
@@ -1369,7 +1677,71 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
         }
     }
 
+    private fun classicFilesCommand(call: MethodCall, result: MethodChannel.Result) {
+        val id = call.argument<Number>("id")?.toInt()
+        if (call.method in setOf("displayDeviceFile", "deleteDeviceFile")) {
+            require(id != null && id in 0..255 && filesLoaded && deviceFiles[id] == call.argument<String>("name")) {
+                "文件列表已变化，请刷新后重试"
+            }
+        }
+        val appId = call.argument<Number>("appId")?.toInt()
+        if (call.method == "setDeviceFileDirectory") require(appId == 0) { "经典固件仅支持图片目录" }
+        refreshing = true; refreshResult = result
+        when (call.method) {
+            "listDeviceFiles", "setDeviceFileDirectory" -> {
+                fileDirectory = "film"
+                classicListFiles()
+            }
+            "displayDeviceFile" -> {
+                writeFilesCommand(0x07, byteArrayOf(id!!.toByte())) {
+                    main.postDelayed({
+                        if (connected && refreshing) request(0x08) { data ->
+                            require(data.isNotEmpty()) { "显示文件响应无效" }
+                            currentFileId = (data[0].toInt() and 255).takeIf { it != 255 }
+                            finishSettings("显示命令已发送")
+                        }
+                    }, 500)
+                }
+            }
+            "deleteDeviceFile" -> {
+                writeFilesCommand(0x05, byteArrayOf(id!!.toByte())) {
+                    main.postDelayed({ if (connected && refreshing) classicListFiles() }, 400)
+                }
+            }
+            "refreshDeviceStorage" -> {
+                storage = mapOf("phase" to "unsupported", "message" to "经典固件不支持 SD 统计")
+                finishSettings("经典固件不支持 SD 统计")
+            }
+            else -> {
+                refreshing = false
+                result.error("unsupported", "经典固件不支持该操作", null)
+            }
+        }
+        emit()
+    }
+
+    private fun classicListFiles() {
+        deviceFiles.clear(); filesLoaded = false; currentFileId = null; canDeleteFiles = true
+        filesMessage = "正在读取设备文件列表"
+        fileListing = true
+        writeFilesCommand(0x06, byteArrayOf()) {
+            request(0x08) { data ->
+                require(data.isNotEmpty()) { "显示文件响应无效" }
+                currentFileId = (data[0].toInt() and 255).takeIf { it != 255 }
+                fileListing = false; filesLoaded = true
+                filesMessage = "已读取设备文件列表"
+                finishSettings(filesMessage)
+            }
+            pending?.let { read ->
+                read.timeout?.let(main::removeCallbacks)
+                read.timeout = Runnable { if (pending === read) failRead("timeout", "文件列表读取超时，请重新连接后刷新") }
+                    .also { main.postDelayed(it, 30_000) }
+            }
+        }
+    }
+
     private fun filesCommand(call: MethodCall, result: MethodChannel.Result) {
+        if (classicDevice) { classicFilesCommand(call, result); return }
         checkPassportAvailable()
         val id = call.argument<Number>("id")?.toInt()
         if (call.method in setOf("displayDeviceFile", "deleteDeviceFile")) {
@@ -1591,13 +1963,18 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
     }
 
     private fun remoteCommand(call: MethodCall, result: MethodChannel.Result) {
+        check(deviceProfile.isArk) { "蓝牙遥控仅支持通行证版（FRAMEFILMARK）" }
         checkPassportAvailable()
         val remote = call.method == "remoteKey"
         if (!remote) { filesLoaded = false; deviceFiles.clear(); currentFileId = null; canDeleteFiles = false }
         val value = requireNotNull(call.argument<Number>(if (remote) "key" else "appId")).toInt()
-        require(value in if (remote) 0..4 else 0..6) { "不支持的按键或页面 ID" }
+        require(value in if (remote) 0..5 else 0..6) { "不支持的按键或页面 ID" }
         refreshing = true; refreshResult = result
-        if (remote) request(0x4E, byteArrayOf(value.toByte())) { data ->
+        if (remote) request(0x4E, byteArrayOf(value.toByte()),
+            timeoutMs = if (value == 5) 1_200 else 7_000, onTimeout = {
+                refreshing = false
+                finishSettings("遥控指令未确认：设备未回显", true)
+            }) { data ->
             require(data.contentEquals(byteArrayOf(value.toByte()))) { "遥控按键回显不一致" }
             finishSettings("设备已收到按键；开机或休眠页面可能忽略操作")
         } else {
@@ -1793,9 +2170,9 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
                 temporary = file
                 file.writeBytes(bytes)
                 if (Thread.currentThread().isInterrupted) error("导入已取消")
-                FilmConverter.validate(file)
-                val bleCompatible = BlePhotoFormat.isCompatible(file)
-                val mediaDirectory = FilmConverter.mediaDirectory(file)
+                FilmConverter.validate(file, deviceProfile)
+                val bleCompatible = classicDevice || BlePhotoFormat.isCompatible(file)
+                val mediaDirectory = if (classicDevice) "film" else FilmConverter.mediaDirectory(file)
                 val sendName = org.framefilm.ark.FilmTransferName.forFile(requestedName, file)
                 main.post {
                     if (closed) file.delete()
@@ -1989,6 +2366,96 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
             }
             return true
         }
+        if (requestCode == PICK_CLASSIC_FIRMWARE) {
+            val result = classicFirmwareResult ?: return true
+            classicFirmwareResult = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) { result.success(null); return true }
+            worker.execute {
+                try {
+                    val displayName = activity.contentResolver.query(uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    } ?: "firmware.bin"
+                    val safeName = displayName.substringAfterLast('/').substringAfterLast('\\')
+                        .takeIf { it.endsWith(".bin", ignoreCase = true) } ?: "firmware.bin"
+                    val file = File.createTempFile("classic-fw-", ".bin", cache)
+                    var total = 0L
+                    try {
+                        checkNotNull(activity.contentResolver.openInputStream(uri)).use { input ->
+                            file.outputStream().use { output ->
+                                val buffer = ByteArray(8192)
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    require(total <= 4L * 1024 * 1024) { "固件文件超过 4MB 上限" }
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                        require(total >= 1024) { "固件文件过小" }
+                    } catch (error: Exception) {
+                        file.delete(); throw error
+                    }
+                    main.post {
+                        if (closed) { file.delete(); result.error("closed", "会话已关闭", null); return@post }
+                        val previous = classicFirmwareFile
+                        classicFirmwareFile = file; classicFirmwareName = safeName
+                        previous?.delete()
+                        result.success(mapOf("name" to safeName, "size" to total))
+                    }
+                } catch (error: Exception) {
+                    main.post { result.error("import_failed", error.message ?: "固件导入失败", null) }
+                }
+            }
+            return true
+        }
+        if (requestCode == PICK_GAME_ROM) {
+            val result = gameRomResult ?: return true
+            gameRomResult = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) { result.success(null); return true }
+            worker.execute {
+                try {
+                    val displayName = activity.contentResolver.query(uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    } ?: "game.gb"
+                    val safeName = sanitizeGameRomName(displayName)
+                    val file = File.createTempFile("gb-", ".rom", cache)
+                    var total = 0L
+                    try {
+                        checkNotNull(activity.contentResolver.openInputStream(uri)).use { input ->
+                            file.outputStream().use { output ->
+                                val buffer = ByteArray(8192)
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    if (Thread.currentThread().isInterrupted) error("导入已取消")
+                                    total += count
+                                    require(total <= 4L * 1024 * 1024) { "$safeName 超过 4MB 上限（n4r2 仅支持 1.5MB 以内）" }
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                        require(total > 0) { "$safeName 是空文件" }
+                    } catch (error: Exception) {
+                        file.delete(); throw error
+                    }
+                    main.post {
+                        if (closed) { file.delete(); result.error("closed", "会话已关闭", null); return@post }
+                        val previous = gameRomFile
+                        gameRomFile = file; gameRomName = safeName
+                        previous?.delete()
+                        result.success(mapOf("name" to safeName, "size" to total))
+                    }
+                } catch (error: Exception) {
+                    main.post { result.error("import_failed", error.message ?: "ROM 导入失败", null) }
+                }
+            }
+            return true
+        }
         if (requestCode == PICK_AVATAR) {
             val result = avatarResult ?: return true
             avatarResult = null
@@ -2049,9 +2516,9 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
                     }
                 }
                 val image = if (firmware) ArkFirmware.inspect(file) else null
-                if (!firmware) FilmConverter.validate(file)
-                val bleCompatible = !firmware && BlePhotoFormat.isCompatible(file)
-                val mediaDirectory = if (firmware) null else FilmConverter.mediaDirectory(file)
+                if (!firmware) FilmConverter.validate(file, deviceProfile)
+                val bleCompatible = !firmware && (classicDevice || BlePhotoFormat.isCompatible(file))
+                val mediaDirectory = if (firmware) null else if (classicDevice) "film" else FilmConverter.mediaDirectory(file)
                 val abc9 = !firmware && Abc9Preview.isFilm(file)
                 val sendName = if (firmware) displayName else org.framefilm.ark.FilmTransferName.forFile(displayName, file)
                 main.post {
@@ -2113,9 +2580,20 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
         permissionAction = null
         transferPermission = false
         passportPermission = false
+        rawResult?.error("closed", "蓝牙会话已关闭", null)
+        rawResult = null
+        gameRomResult?.error("closed", "蓝牙会话已关闭", null)
+        gameRomResult = null
+        classicFirmwareResult?.error("closed", "蓝牙会话已关闭", null)
+        classicFirmwareResult = null
+        classicOtaActive = false
+        classicFirmwareFile?.delete()
+        classicFirmwareFile = null
         methods.setMethodCallHandler(null)
         events.setStreamHandler(null)
+        packets.setStreamHandler(null)
         sink = null
+        packetSink = null
         importResult?.error("closed", "会话已关闭", null)
         importResult = null
         worker.shutdownNow()
@@ -2135,6 +2613,8 @@ class ArkBridge(private val activity: Activity, messenger: BinaryMessenger) :
         const val PICK_FILM = 4208
         const val PICK_AVATAR = 4209
         const val PICK_FRAME_PHOTOS = 4210
+        const val PICK_GAME_ROM = 4213
+        const val PICK_CLASSIC_FIRMWARE = 4214
         const val CAPTURE_FRAME_PHOTO = 4211
         const val MAX_FRAME_PHOTOS = 20
         const val MAX_FRAME_PHOTO_BYTES = 8 * 1024 * 1024

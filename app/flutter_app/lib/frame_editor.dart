@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'frame_codec.dart';
+import 'device_profile.dart';
 import 'live_image_composition.dart';
 import 'workbench_widgets.dart';
 import 'frame_quick_page.dart';
@@ -106,10 +107,12 @@ class FrameEditor extends StatefulWidget {
     this.pickPhoto,
     this.canSend = false,
     this.abc9PreviewSupported = false,
+    this.profile = DeviceProfile.ark,
     this.onSendFilm,
     this.onCancelSend,
   });
   final FrameEditorController controller;
+  final DeviceProfile profile;
   final bool canImportFilm, canSend;
   final bool abc9PreviewSupported;
   final Future<void> Function(Uint8List, String) onImportFilm;
@@ -135,6 +138,23 @@ class _FrameEditorState extends State<FrameEditor> {
   void initState() {
     super.initState();
     if (c.source != null && !c.hasCurrentResult) unawaited(_generate());
+  }
+
+  @override
+  void didUpdateWidget(FrameEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final a = oldWidget.profile, b = widget.profile;
+    if (a.kind != b.kind ||
+        a.model != b.model ||
+        a.canvasWidth != b.canvasWidth ||
+        a.canvasHeight != b.canvasHeight ||
+        a.pixelLayout != b.pixelLayout ||
+        a.colorCount != b.colorCount) {
+      _generation++;
+      _previewTimer?.cancel();
+      _previewRequested = false;
+      c.clear();
+    }
   }
 
   @override
@@ -293,7 +313,43 @@ class _FrameEditorState extends State<FrameEditor> {
     _converting = true;
     _previewTimer?.cancel();
     final generation = _generation, revision = c.revision;
-    final options = c.options;
+    var options = c.options;
+    final profile = widget.profile;
+    if (profile.isClassic) {
+      const arkOnly = {
+        FrameAlgorithm.colorFast55,
+        FrameAlgorithm.colorQual,
+        FrameAlgorithm.colorQualMeasured,
+        FrameAlgorithm.colorQualCalibrated,
+        FrameAlgorithm.szEnhanced,
+        FrameAlgorithm.atkinsonSzCalib,
+        FrameAlgorithm.abc512I006,
+      };
+      if (options.format != FrameFormat.sixColor ||
+          arkOnly.contains(options.algorithm)) {
+        options = FrameOptions(
+          format: FrameFormat.sixColor,
+          fit: options.fit,
+          resampling: options.resampling,
+          quarterTurns: options.quarterTurns,
+          zoom: options.zoom,
+          panX: options.panX,
+          panY: options.panY,
+          brightness: options.brightness,
+          contrast: options.contrast,
+          saturation: options.saturation,
+          rangeFit: options.rangeFit,
+          warmChroma: options.warmChroma,
+          i006WarmChroma: options.i006WarmChroma,
+          dither: options.dither,
+          algorithm: arkOnly.contains(options.algorithm)
+              ? FrameAlgorithm.atkinsonEnhanced
+              : options.algorithm,
+          ditherStrength: options.ditherStrength,
+          continuousTone: options.continuousTone,
+        );
+      }
+    }
     setState(() {
       _working = true;
       _progress = 0;
@@ -306,6 +362,11 @@ class _FrameEditorState extends State<FrameEditor> {
         source,
         options,
         includeCropPreview: true,
+        width: profile.canvasWidth,
+        height: profile.canvasHeight,
+        pixelLayout: profile.pixelLayout,
+        colorCount: profile.colorCount,
+        swapDimensions: profile.isArk,
         isCancelled: cancelled,
         onProgress: (v) {
           if (!cancelled()) setState(() => _progress = v);
@@ -420,6 +481,25 @@ class _FrameEditorState extends State<FrameEditor> {
   @override
   Widget build(BuildContext context) {
     final o = c.options;
+    final profile = widget.profile;
+    final w = profile.canvasWidth.toDouble(), h = profile.canvasHeight.toDouble();
+    const arkOnly = {
+      FrameAlgorithm.colorFast55,
+      FrameAlgorithm.colorQual,
+      FrameAlgorithm.colorQualMeasured,
+      FrameAlgorithm.colorQualCalibrated,
+      FrameAlgorithm.szEnhanced,
+      FrameAlgorithm.atkinsonSzCalib,
+      FrameAlgorithm.abc512I006,
+    };
+    final algorithmLabels = profile.isClassic
+        ? Map<FrameAlgorithm, String>.fromEntries(
+            frameAlgorithmLabels.entries.where((e) => !arkOnly.contains(e.key)),
+          )
+        : frameAlgorithmLabels;
+    final shownAlgorithm = algorithmLabels.containsKey(o.algorithm)
+        ? o.algorithm
+        : FrameAlgorithm.atkinsonEnhanced;
     final canStage =
         o.algorithm != FrameAlgorithm.abc512I006 || widget.abc9PreviewSupported;
     final devicePreview =
@@ -447,11 +527,11 @@ class _FrameEditorState extends State<FrameEditor> {
         ),
         const SizedBox(height: 20),
         DropdownButtonFormField<FrameAlgorithm>(
-          key: ValueKey(o.algorithm),
-          initialValue: o.algorithm,
+          key: ValueKey(shownAlgorithm),
+          initialValue: shownAlgorithm,
           isExpanded: true,
           decoration: const InputDecoration(labelText: '抖动算法'),
-          items: frameAlgorithmLabels.entries
+          items: algorithmLabels.entries
               .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
               .toList(),
           onChanged: _sending || _exporting
@@ -591,14 +671,15 @@ class _FrameEditorState extends State<FrameEditor> {
             ),
             const SizedBox(height: 12),
             SegmentedButton<FrameFormat>(
-              segments: const [
-                ButtonSegment(value: FrameFormat.sixColor, label: Text('六色')),
-                ButtonSegment(
-                  value: FrameFormat.monoFast,
-                  label: Text('黑白 MonoFast'),
-                ),
+              segments: [
+                const ButtonSegment(value: FrameFormat.sixColor, label: Text('六色')),
+                if (!profile.isClassic)
+                  const ButtonSegment(
+                    value: FrameFormat.monoFast,
+                    label: Text('黑白 MonoFast'),
+                  ),
               ],
-              selected: {o.format},
+              selected: {profile.isClassic ? FrameFormat.sixColor : o.format},
               onSelectionChanged: locked
                   ? null
                   : (v) => _change(format: v.first),
@@ -653,16 +734,16 @@ class _FrameEditorState extends State<FrameEditor> {
                                 .clamp(.05, 10)
                                 .toDouble();
                         final focal =
-                            event.localPosition * (480 / constraints.maxWidth);
+                            event.localPosition * (w / constraints.maxWidth);
                         final center =
-                            const Offset(240, 360) +
+                            Offset(w / 2, h / 2) +
                             Offset(current.panX, current.panY);
                         final nextCenter =
                             focal - (focal - center) * (zoom / current.zoom);
                         _change(
                           zoom: zoom,
-                          x: nextCenter.dx - 240,
-                          y: nextCenter.dy - 360,
+                          x: nextCenter.dx - w / 2,
+                          y: nextCenter.dy - h / 2,
                         );
                       },
                     );
@@ -680,25 +761,25 @@ class _FrameEditorState extends State<FrameEditor> {
                   onScaleUpdate: _sending || _exporting || c.source == null
                       ? null
                       : (d) {
-                          final screenToOutput = 480 / constraints.maxWidth;
+                          final screenToOutput = w / constraints.maxWidth;
                           final start = _gestureStart * screenToOutput;
                           final focal = d.localFocalPoint * screenToOutput;
                           final zoom = (_gestureZoom * d.scale)
                               .clamp(.05, 10)
                               .toDouble();
                           final originalCenter =
-                              const Offset(240, 360) + _gesturePan;
+                              Offset(w / 2, h / 2) + _gesturePan;
                           final nextCenter =
                               focal -
                               (start - originalCenter) * (zoom / _gestureZoom);
                           _change(
                             zoom: zoom,
-                            x: nextCenter.dx - 240,
-                            y: nextCenter.dy - 360,
+                            x: nextCenter.dx - w / 2,
+                            y: nextCenter.dy - h / 2,
                           );
                         },
                   child: AspectRatio(
-                    aspectRatio: 2 / 3,
+                    aspectRatio: w / h,
                     child: ColoredBox(
                       color: Colors.white,
                       child: c.source == null
@@ -716,6 +797,8 @@ class _FrameEditorState extends State<FrameEditor> {
                                   key: const ValueKey('film-live-composition'),
                                   source: c.source!,
                                   options: o,
+                                  width: w,
+                                  height: h,
                                 ),
                                 if (c.hasCurrentResult && png != null)
                                   Image.memory(

@@ -141,6 +141,9 @@ Uint8List packFramePixels(
   int width = 480,
   int height = 720,
   FrameFormat format = FrameFormat.sixColor,
+  String pixelLayout = 'rotated',
+  bool swapDimensions = true,
+  int colorCount = 6,
 }) {
   if (width <= 0 ||
       height <= 0 ||
@@ -161,13 +164,13 @@ Uint8List packFramePixels(
   final result = Uint8List(32 + bodySize);
   final header = ByteData.sublistView(result);
   header.setUint32(0, bodySize, Endian.little);
-  header.setUint16(4, height, Endian.little);
-  header.setUint16(6, width, Endian.little);
+  header.setUint16(4, swapDimensions ? height : width, Endian.little);
+  header.setUint16(6, swapDimensions ? width : height, Endian.little);
   result[8] = abc
       ? 0
       : indexed
       ? 0
-      : (mono ? 2 : 6);
+      : (mono ? 2 : colorCount);
   result[9] = abc
       ? 0x7f
       : indexed
@@ -190,7 +193,11 @@ Uint8List packFramePixels(
                   : (mono ? 2 : 6))) {
         throw ArgumentError('无效颜色索引');
       }
-      final physical = x * height + height - 1 - y;
+      final physical = switch (pixelLayout) {
+        'row-major' => y * width + x,
+        'rotated-180' => (height - 1 - y) * width + (width - 1 - x),
+        _ => x * height + height - 1 - y,
+      };
       if (abc) {
         header.setUint16(32 + physical * 2, value, Endian.little);
       } else if (indexed) {
@@ -208,8 +215,10 @@ Uint8List packFramePixels(
 Future<ui.Image> _render(
   Uint8List source,
   FrameOptions options,
-  bool Function()? cancelled,
-) async {
+  bool Function()? cancelled, {
+  int width = 480,
+  int height = 720,
+}) async {
   _check(cancelled);
   if (source.isEmpty || source.length > 8 * 1024 * 1024) {
     throw ArgumentError('图片须大于0且不超过8 MiB');
@@ -231,8 +240,8 @@ Future<ui.Image> _render(
   }
   return renderImageComposition(
     source,
-    width: 480,
-    height: 720,
+    width: width,
+    height: height,
     cover: options.fit == FrameFit.cover,
     quarterTurns: options.quarterTurns,
     zoom: options.zoom,
@@ -335,12 +344,16 @@ void adjustFrameCompositionRgba(
   );
 }
 
-Future<Uint8List> _encodeRgba(Uint8List rgba) async {
+Future<Uint8List> _encodeRgba(
+  Uint8List rgba, {
+  int width = 480,
+  int height = 720,
+}) async {
   final completer = Completer<ui.Image>();
   ui.decodeImageFromPixels(
     rgba,
-    480,
-    720,
+    width,
+    height,
     ui.PixelFormat.rgba8888,
     completer.complete,
   );
@@ -355,16 +368,18 @@ Future<Uint8List> _encodeRgba(Uint8List rgba) async {
 Future<Uint8List> prepareFrame(
   Uint8List source,
   FrameOptions options, {
+  int width = 480,
+  int height = 720,
   void Function(double)? onProgress,
   bool Function()? isCancelled,
 }) async {
-  final image = await _render(source, options, isCancelled);
+  final image = await _render(source, options, isCancelled, width: width, height: height);
   try {
     final rgba = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!
         .buffer
         .asUint8List();
     adjustFrameRgba(rgba, options);
-    final result = await _encodeRgba(rgba);
+    final result = await _encodeRgba(rgba, width: width, height: height);
     _check(isCancelled);
     onProgress?.call(1);
     return result;
@@ -377,6 +392,11 @@ Future<FrameResult> convertFrame(
   Uint8List source,
   FrameOptions options, {
   bool includeCropPreview = false,
+  int width = 480,
+  int height = 720,
+  String pixelLayout = 'rotated',
+  int colorCount = 6,
+  bool swapDimensions = true,
   void Function(double)? onProgress,
   bool Function()? isCancelled,
 }) async {
@@ -384,7 +404,7 @@ Future<FrameResult> convertFrame(
       options.algorithm != FrameAlgorithm.abc512I006) {
     throw ArgumentError('ABC9 仅支持 I006 实验算法');
   }
-  final image = await _render(source, options, isCancelled);
+  final image = await _render(source, options, isCancelled, width: width, height: height);
   late Uint8List rgba;
   try {
     rgba = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer
@@ -402,7 +422,7 @@ Future<FrameResult> convertFrame(
         options.warmChroma == 0) {
       adjustFrameRgba(cropRgba, options, applySourceFit: false);
     }
-    cropPng = await _encodeRgba(cropRgba);
+    cropPng = await _encodeRgba(cropRgba, width: width, height: height);
     _check(isCancelled);
   }
   final format =
@@ -433,12 +453,14 @@ Future<FrameResult> convertFrame(
       options.dither,
       isCancelled,
       onProgress,
+      width: width,
+      height: height,
     );
   } else if (algorithm == FrameAlgorithm.abc512I006) {
     indices = await quantizeAbc512(
       rgba,
-      480,
-      720,
+      width,
+      height,
       continuousTone: options.continuousTone,
       warmChroma: options.i006WarmChroma,
       rangeFit: options.rangeFit,
@@ -452,22 +474,31 @@ Future<FrameResult> convertFrame(
     _check(isCancelled);
     indices = await quantizeFramePixels(
       rgba,
-      480,
-      720,
+      width,
+      height,
       algorithm: algorithm,
       strength: options.ditherStrength,
       dither: options.dither,
       correctionLut: usesAe ? forFilmCorrectionLut : null,
       selectionLut: usesAe ? forFilmSelectionLut : null,
+      colorCount: colorCount,
       checkCancelled: () => _check(isCancelled),
       onProgress: onProgress,
     );
   }
   onProgress?.call(.9);
   _check(isCancelled);
-  final png = await _encodeRgba(rgba);
+  final png = await _encodeRgba(rgba, width: width, height: height);
   _check(isCancelled);
-  final film = packFramePixels(indices, format: format);
+  final film = packFramePixels(
+    indices,
+    width: width,
+    height: height,
+    format: format,
+    pixelLayout: pixelLayout,
+    swapDimensions: swapDimensions,
+    colorCount: colorCount,
+  );
   onProgress?.call(1);
   return FrameResult(
     png: png,
@@ -475,5 +506,7 @@ Future<FrameResult> convertFrame(
     film: film,
     format: format,
     algorithm: algorithm,
+    width: width,
+    height: height,
   );
 }

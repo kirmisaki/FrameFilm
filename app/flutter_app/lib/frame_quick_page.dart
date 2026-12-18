@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'frame_codec.dart';
+import 'device_profile.dart';
 import 'frame_io.dart' as frame_io;
 import 'quote_renderer.dart';
 
@@ -105,6 +106,25 @@ class FrameQuickController extends ChangeNotifier {
   bool cancelling = false;
   int _epoch = 0, _nextId = 0;
   bool _disposed = false;
+  DeviceProfile profile = DeviceProfile.ark;
+
+  void setProfile(DeviceProfile next) {
+    if (next.kind == profile.kind &&
+        next.model == profile.model &&
+        next.canvasWidth == profile.canvasWidth &&
+        next.canvasHeight == profile.canvasHeight &&
+        next.pixelLayout == profile.pixelLayout &&
+        next.colorCount == profile.colorCount) {
+      return;
+    }
+    profile = next;
+    photoResult = null;
+    cameraResult = null;
+    quoteResult = null;
+    quote = null;
+    batch.clear();
+    _notify();
+  }
 
   bool get hasPendingBatch =>
       batch.any((item) => item.status != FrameBatchStatus.done);
@@ -139,17 +159,25 @@ class FrameQuickController extends ChangeNotifier {
     } finally {
       codec.dispose();
     }
-    final landscape = image.width > image.height;
+    final sourceLandscape = image.width > image.height;
     image.dispose();
     if (_epoch != epoch || _disposed) throw const FrameCancelledException();
+    final p = profile;
+    final canvasLandscape = p.canvasWidth > p.canvasHeight;
+    final turns = sourceLandscape == canvasLandscape ? 0 : 3;
     return convertFrame(
       photo.bytes,
       FrameOptions(
         fit: options.fit,
         contrast: options.contrast,
         dither: options.dither,
-        quarterTurns: landscape ? 3 : 0,
+        quarterTurns: turns,
       ),
+      width: p.canvasWidth,
+      height: p.canvasHeight,
+      pixelLayout: p.pixelLayout,
+      colorCount: p.colorCount,
+      swapDimensions: p.isArk,
       isCancelled: () => _epoch != epoch || _disposed,
     );
   }
@@ -241,15 +269,23 @@ class FrameQuickController extends ChangeNotifier {
     int? battery,
     int epoch,
   ) async {
+    final p = profile;
     final png = await renderFrameQuote(
       value.text,
       value.author,
       battery: battery,
+      width: p.canvasWidth.toDouble(),
+      height: p.canvasHeight.toDouble(),
     );
     if (_epoch != epoch || _disposed) throw const FrameCancelledException();
     return convertFrame(
       png,
       FrameOptions(fit: FrameFit.contain, contrast: 1.2, dither: quoteDither),
+      width: p.canvasWidth,
+      height: p.canvasHeight,
+      pixelLayout: p.pixelLayout,
+      colorCount: p.colorCount,
+      swapDimensions: p.isArk,
       isCancelled: () => _epoch != epoch || _disposed,
     );
   }

@@ -83,6 +83,8 @@ class ArkSession(context: Context, private val listener: Listener,
         }
     })
 
+    /** 经典三机型（FRAMEFILM / PRO / MAX）走 0x00~0x04 普通 BLE 文件传输。 */
+    var classicDevice: Boolean = false
     val isReady: Boolean get() = ble.isReady
     val readyLinkId: Int? get() = ble.readyLinkId
     val negotiatedMtu: Int get() = ble.negotiatedMtu
@@ -222,7 +224,7 @@ class ArkSession(context: Context, private val listener: Listener,
         val error = when {
             closed || closing -> "会话已关闭"
             transferActive || coordinator?.cleanupConfirmed == false -> "传输或断连清理期间不能发送普通 BLE 命令"
-            !ble.isReady -> "请先连接 Ark"
+            !ble.isReady -> "请先连接设备"
             packet.size !in 4..196 || packet[0].toInt() and 0xff != 0x55 -> "BLE 帧无效"
             (packet[2].toInt() and 0xff) + 4 != packet.size -> "BLE 帧长度不匹配"
             (packet.dropLast(1).sumOf { it.toInt() and 0xff } and 0xff) != (packet.last().toInt() and 0xff) -> "BLE 校验和错误"
@@ -283,7 +285,9 @@ class ArkSession(context: Context, private val listener: Listener,
                         lastInput?.attemptId == input.attemptId && !ble.isReady && !ble.isConnecting &&
                         (!closing || coordinator?.expectsBleResume == true)) ble.connect(device)
                 }
-                val next: TransferCoordinator = if (input.transport == "ble" && input.firmware != null) {
+                val next: TransferCoordinator = if (classicDevice && input.firmware == null && input.targetPath == null) {
+                    ClassicTransferCoordinator(ble, input.file, input.fileName, report, reconnect)
+                } else if (input.transport == "ble" && input.firmware != null) {
                     BleFirmwareCoordinator(ble, input.file, input.firmware, checkNotNull(transferOwnerAddress),
                         { connectedAddress }, report, reconnect, persistBleFirmware)
                 } else if (input.transport == "ble" && input.verifiedBleFile) {
@@ -366,7 +370,7 @@ class ArkSession(context: Context, private val listener: Listener,
                            wifiSupport: TransferPolicy.WifiSupport = TransferPolicy.WifiSupport.UNKNOWN,
                            mediaDirectory: String? = null, verifiedBleFile: Boolean = false,
                            requiresAbc9: Boolean = false) = onMain {
-        val transport = TransferPolicy.decide(transportPreference, wifiSupport).transport
+        val transport = if (classicDevice) "ble" else TransferPolicy.decide(transportPreference, wifiSupport).transport
         val id = ++attemptSequence
         val name = if (transport == "ble" && firmware == null && targetPath == null && !retrying)
             "b%04x.film".format(id and 0xffff) else fileName
@@ -390,7 +394,7 @@ class ArkSession(context: Context, private val listener: Listener,
                 cleanupCompleted = coordinator?.cleanupConfirmed ?: true), input)
             return@onMain
         }
-        if (transport == "ble" && firmware == null && !verifiedBleFile) {
+        if (transport == "ble" && firmware == null && !verifiedBleFile && !classicDevice) {
             val invalid = runCatching { BlePhotoFormat.requireCompatible(file) }.exceptionOrNull()
             if (invalid != null) {
                 publishTransfer(TransferSnapshot("error", invalid.message ?: "不支持的 BLE 照片",
@@ -413,7 +417,7 @@ class ArkSession(context: Context, private val listener: Listener,
         lastInput = input.copy(legacyHardwareTarget = null)
         transferOwnerAddress = connectedDevice?.address
         if (!ble.isReady) {
-            publishTransfer(TransferSnapshot("error", "请先连接 Ark", total = file.length(),
+            publishTransfer(TransferSnapshot("error", "请先连接设备", total = file.length(),
                 canRetry = true, cleanupCompleted = coordinator?.cleanupConfirmed ?: true))
             return@onMain
         }

@@ -11,6 +11,8 @@ Future<Uint8List> renderFrameQuote(
   int? battery,
   DateTime? date,
   int? colorScheme,
+  double width = 480,
+  double height = 720,
 }) async {
   const w = 480.0, h = 720.0;
   final accent = <Color>[
@@ -21,6 +23,11 @@ Future<Uint8List> renderFrameQuote(
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
   canvas.drawColor(Colors.white, BlendMode.src);
+  if (width != w || height != h) {
+    final scale = math.min(width / w, height / h);
+    canvas.translate((width - w * scale) / 2, (height - h * scale) / 2);
+    canvas.scale(scale);
+  }
   final accentPaint = Paint()..color = accent;
   _drawText(canvas, '“', 20, 15, 90, size: 80, color: accent, italic: true);
   canvas.drawLine(
@@ -112,7 +119,7 @@ Future<Uint8List> renderFrameQuote(
 
   final picture = recorder.endRecording();
   try {
-    final image = await picture.toImage(w.toInt(), h.toInt());
+    final image = await picture.toImage(width.round(), height.round());
     try {
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       return data!.buffer.asUint8List();

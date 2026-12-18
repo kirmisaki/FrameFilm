@@ -99,7 +99,9 @@ object FilmConverter {
         return Output(canvasBitmap, bytes)
     }
 
-    fun validate(file: File): String {
+    fun validate(file: File): String = validate(file, null)
+
+    fun validate(file: File, profile: DeviceProfile?): String {
         require(file.length() in 32..MAX_FILM_BYTES.toLong()) { "film 文件大小无效" }
         val header = ByteArray(32)
         file.inputStream().use { require(it.read(header) == 32) { "film 文件头不完整" } }
@@ -111,8 +113,19 @@ object FilmConverter {
         val format = buffer.get().toInt() and 0xff
         val frames = max(1, buffer.short.toInt() and 0xffff)
         if (format == Abc9Preview.FORMAT) {
+            require(profile == null || profile.isArk) { "经典固件不支持 ABC9 实验格式" }
             Abc9Preview.validate(file)
             return "720×480 · 1 帧 · ABC9 实验512色预览 · ${file.length()} 字节"
+        }
+        if (profile != null && !profile.isArk) {
+            require(width == profile.screenWidth && height == profile.screenHeight) {
+                "请选择 ${profile.model} ${profile.screenWidth}×${profile.screenHeight} 的 film 文件"
+            }
+            require(format == 0) { "经典固件仅支持 v1 六色 film" }
+            require(colors in 2..profile.colorCount) { "无效的颜色数量" }
+            val frameSize = (width * height) / 2
+            require(body == frameSize.toLong() * frames && file.length() == body + 32) { "film 长度与文件头不一致" }
+            return "${width}×$height · $frames 帧 · ${file.length()} 字节"
         }
         require(width == WIDTH && height == HEIGHT) { "请选择 Ark 720×480 的 film 文件" }
         val frameSize = when (format) {

@@ -122,11 +122,16 @@ final _aeLabs = _aeDisplay
     .map((p) => _lab(p[0], p[1], p[2], ae: true))
     .toList();
 
-int _closest(num r, num g, num b) {
+int _closest(num r, num g, num b, [int colorCount = 6]) {
   final input = _hsl(r, g, b);
   if (input[1] < .12) return input[2] > .5 ? 1 : 0;
+  if (colorCount < 6 && input[1] >= .35 && input[0] >= 190 && input[0] <= 330) {
+    // 四色屏（0x08）没有蓝色：蓝/青色统一按黑。
+    return 0;
+  }
   var best = 2, minimum = double.infinity;
-  for (var i = 2; i < filmPalette.length; i++) {
+  final limit = colorCount < 6 ? 4 : filmPalette.length;
+  for (var i = 2; i < limit; i++) {
     final p = _paletteHsl[i];
     var dh = (input[0] - p[0]).abs();
     if (dh > 180) dh = 360 - dh;
@@ -322,8 +327,9 @@ Future<Uint8List> _regular(
   FrameAlgorithm algorithm,
   double strength,
   void Function()? checkCancelled,
-  void Function(double)? onProgress,
-) async {
+  void Function(double)? onProgress, [
+  int colorCount = 6,
+]) async {
   final codes = Uint8List(width * height);
   if (algorithm == FrameAlgorithm.bayer) {
     for (var y = 0; y < height; y++) {
@@ -334,6 +340,7 @@ Future<Uint8List> _regular(
           math.max(0, math.min(255, data[p] + bias)),
           math.max(0, math.min(255, data[p + 1] + bias)),
           math.max(0, math.min(255, data[p + 2] + bias)),
+          colorCount,
         );
       }
       await _afterRow(y, height, .05, .8, checkCancelled, onProgress);
@@ -362,6 +369,7 @@ Future<Uint8List> _regular(
           toSrgb(linear[p]),
           toSrgb(linear[p + 1]),
           toSrgb(linear[p + 2]),
+          colorCount,
         );
         codes[i] = code;
         for (var c = 0; c < 3; c++) {
@@ -397,7 +405,7 @@ Future<Uint8List> _regular(
     for (var y = 0; y < height; y++) {
       for (var x = 0; x < width; x++) {
         final i = y * width + x, p = i * 4;
-        final code = _closest(temp[p], temp[p + 1], temp[p + 2]);
+        final code = _closest(temp[p], temp[p + 1], temp[p + 2], colorCount);
         codes[i] = code;
         for (var c = 0; c < 3; c++) {
           final error = (temp[p + c] - filmPalette[code][c]) * strength;
@@ -428,7 +436,7 @@ Future<Uint8List> _regular(
       for (var y = 0; y < height; y++) {
         for (var x = 0; x < width; x++) {
           final i = y * width + x;
-          codes[i] = _closest(temp[i * 4], temp[i * 4 + 1], temp[i * 4 + 2]);
+          codes[i] = _closest(temp[i * 4], temp[i * 4 + 1], temp[i * 4 + 2], colorCount);
         }
         await _afterRow(y, height, .65, .8, checkCancelled, onProgress);
       }
@@ -454,6 +462,7 @@ Future<Uint8List> quantizeFramePixels(
   bool dither = true,
   Uint8List? correctionLut,
   Uint8List? selectionLut,
+  int colorCount = 6,
   void Function()? checkCancelled,
   void Function(double)? onProgress,
 }) async {
@@ -462,6 +471,31 @@ Future<Uint8List> quantizeFramePixels(
   }
   if (algorithm == FrameAlgorithm.abc512I006) {
     throw ArgumentError('I006 需要 Uint16 ABC9 Film 路径');
+  }
+  if (colorCount < 6) {
+    if (!dither) {
+      final codes = Uint8List(width * height);
+      for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+          final i = y * width + x;
+          codes[i] = _closest(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], colorCount);
+          _paint(rgba, i, codes[i]);
+        }
+        await _afterRow(y, height, .05, .9, checkCancelled, onProgress);
+      }
+      return codes;
+    }
+    // 四色屏专用 8bpp/增强算法会把误差扩散到不存在的蓝/绿，统一回退 FS。
+    const regular = {
+      FrameAlgorithm.floydSteinberg,
+      FrameAlgorithm.atkinson,
+      FrameAlgorithm.stucki,
+      FrameAlgorithm.jarvis,
+      FrameAlgorithm.bayer,
+      FrameAlgorithm.gammaFloydSteinberg,
+    };
+    final algo = regular.contains(algorithm) ? algorithm : FrameAlgorithm.floydSteinberg;
+    return _regular(rgba, width, height, algo, strength, checkCancelled, onProgress, colorCount);
   }
   if (dither && algorithm == FrameAlgorithm.szEnhanced) {
     return quantizeSz(

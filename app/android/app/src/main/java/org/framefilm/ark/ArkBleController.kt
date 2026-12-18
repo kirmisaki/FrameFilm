@@ -99,9 +99,9 @@ class ArkBleController(context: Context, private val listener: Listener) {
                 onMain {
                     if (scanCallback !== this) return@onMain
                     val name = result.scanRecord?.deviceName ?: result.device.name
-                    if (name == "FRAMEFILMARK" || name?.startsWith("FRAMEFILMARK-") == true) {
+                    if (DeviceProfile.isSupportedName(name)) {
                         devices[result.device.address] = result.device
-                        deviceNames[result.device.address] = name
+                        deviceNames[result.device.address] = name!!
                         listener.onDevices(devices.values.toList())
                     }
                 }
@@ -117,7 +117,7 @@ class ArkBleController(context: Context, private val listener: Listener) {
         scanCallback = callback
         try {
             scanner.startScan(callback)
-            listener.onState("扫描 Ark 中")
+            listener.onState("扫描设备中")
             main.postDelayed({ if (scanCallback === callback) stopScan() }, 10_000)
         } catch (_: SecurityException) {
             scanCallback = null
@@ -130,7 +130,7 @@ class ArkBleController(context: Context, private val listener: Listener) {
         val callback = scanCallback ?: return
         scanCallback = null
         try { adapter?.bluetoothLeScanner?.stopScan(callback) } catch (_: SecurityException) { }
-        if (notify) listener.onState("扫描结束：发现 ${devices.size} 台 Ark")
+        if (notify) listener.onState("扫描结束：发现 ${devices.size} 台设备")
     }
 
     @SuppressLint("MissingPermission")
@@ -340,8 +340,12 @@ class ArkBleController(context: Context, private val listener: Listener) {
     private fun acceptResponse(data: ByteArray) {
         if (data.size < 4 || data[0].toInt() and 0xff != 0x55) return
         val length = data[2].toInt() and 0xff
+        val channel = data[1].toInt() and 0xff
+        // 经典固件 0x08 回包可能多声明 1 个无效尾字节（校验和仍在 LEN+3 处）。
+        val displayLenient = channel == 0x08 && data.size >= length + 4
         // Existing 0x31 getter sends one uninitialized trailing byte after a valid frame.
-        if (length + 4 != data.size && !(requestChannel(data) == 0x31 && length == 1 && data.size == 6)) return
+        if (length + 4 != data.size && !displayLenient &&
+            !(requestChannel(data) == 0x31 && length == 1 && data.size == 6)) return
         val validSum = data.copyOfRange(0, length + 3).sumOf { it.toInt() and 0xff } and 0xff
         if (validSum != (data[length + 3].toInt() and 0xff)) return
         listener.onPacket(data.copyOfRange(0, length + 4))

@@ -14,6 +14,9 @@ import 'student_passport_editor.dart';
 import 'frame_editor.dart';
 import 'animation_workshop.dart';
 import 'device_files.dart';
+import 'device_extras.dart';
+import 'wallet_page.dart';
+import 'woink_page.dart';
 import 'forfilm_theme.dart';
 import 'interface_theme_preferences.dart';
 import 'transfer_preferences.dart';
@@ -122,7 +125,7 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
   int transferPreferenceRevision = 0;
   Future<void> transferPreferenceSave = Future<void>.value();
   int page = 0;
-  final scrollControllers = List.generate(6, (_) => ScrollController());
+  final scrollControllers = List.generate(8, (_) => ScrollController());
   bool loading = false;
   Timer? loadingTimer;
   final passportEditor = PassportEditorController();
@@ -147,6 +150,8 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
     ('动画', Icons.animation_outlined),
     ('通行证', Icons.badge_outlined),
     ('设置', Icons.tune_rounded),
+    ('卡包', Icons.wallet_outlined),
+    ('喔INK', Icons.brush_outlined),
   ];
 
   bool get arkConnected =>
@@ -291,9 +296,11 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
       autoSleepDraft = null;
       timedWakeDraft = null;
     } else {
+      frameQuick.setProfile(snapshot.profile);
       if (snapshot.name != settingsSnapshot.name && snapshot.name != null) {
-        deviceSuffix.text = snapshot.name!.startsWith('FRAMEFILMARK-')
-            ? snapshot.name!.substring('FRAMEFILMARK-'.length)
+        final prefix = snapshot.namePrefix;
+        deviceSuffix.text = snapshot.name!.startsWith(prefix)
+            ? snapshot.name!.substring(prefix.length)
             : '';
       }
       if (snapshot.autoSleep != settingsSnapshot.autoSleep) {
@@ -551,33 +558,39 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
         context,
         child: AnimationWorkshop(
           controller: animation,
+          profile: device.profile,
           pickImages: frame_media.pickFramePhotos,
           captureImage: () => frame_media.captureFramePhoto(context),
            sendFilm: (bytes, name) =>
                sendFrame(bytes, name, mediaDirectory: 'animation'),
           cancelSend: cancelFrameSend,
           saveFilm: frame_io.canDownloadFrame ? frame_io.downloadFrame : null,
-          connected: device.snapshot.connected && device.canImportFilm,
-          disabledReason: !device.snapshot.connected
-              ? '连接 Ark 后可发送动画'
+          connected: !device.snapshot.isClassic &&
+              device.snapshot.connected &&
+              device.canImportFilm,
+          disabledReason: device.snapshot.isClassic
+              ? '动画播放仅通行证版（FRAMEFILMARK）支持；仍可下载 .film'
+              : !device.snapshot.connected
+              ? '连接设备后可发送动画'
               : device.canImportFilm
               ? null
               : '请等待当前设备操作结束',
-          playOnDevice:
-              ({
-                required intervalMs,
-                required loopSeconds,
-                required playMode,
-              }) async {
-                await device.command('playAnimation', {
-                  'intervalMs': intervalMs,
-                  'loopSeconds': loopSeconds,
-                  'playMode': playMode,
-                });
-                if (device.errorMessage != null) {
-                  throw StateError(device.errorMessage!);
-                }
-              },
+          playOnDevice: device.snapshot.isClassic
+              ? null
+              : ({
+                  required intervalMs,
+                  required loopSeconds,
+                  required playMode,
+                }) async {
+                  await device.command('playAnimation', {
+                    'intervalMs': intervalMs,
+                    'loopSeconds': loopSeconds,
+                    'playMode': playMode,
+                  });
+                  if (device.errorMessage != null) {
+                    throw StateError(device.errorMessage!);
+                  }
+                },
         ),
       ),
       if (device.snapshot.transfer.kind == 'film' &&
@@ -585,6 +598,8 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
         transferStatus(context, kind: 'film'),
     ],
     4 => passportPage(context),
+    6 => [WalletPage(controller: device)],
+    7 => [WoinkPage(controller: device)],
     _ => settingsPage(context),
   };
 
@@ -604,7 +619,7 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
     String name, {
     String? mediaDirectory,
   }) async {
-    if (!device.snapshot.connected) throw StateError('请先连接 Ark');
+    if (!device.snapshot.connected) throw StateError('请先连接设备');
     if (!transferPreferenceReady) throw StateError('正在读取传输偏好，请稍后再发送。');
     final epoch = ++frameSendEpoch;
     final connection = device.connectionSession;
@@ -848,6 +863,7 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
     return [
       FrameEditor(
         controller: frameEditor,
+        profile: device.profile,
         canImportFilm: device.canImportFilm,
         abc9PreviewSupported:
             device.snapshot.connected && device.snapshot.abc9PreviewSupported,
@@ -1577,15 +1593,26 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
     ];
   }
 
+  Future<void> _sendRemoteBack() async {
+    await device.command('remoteKey', {'key': 5});
+    if (device.errorMessage != null && device.errorMessage!.contains('未回显')) {
+      // 旧固件（2026-11-05 之前）没有 0x05 返回键，退回双击。
+      await device.command('remoteKey', {'key': 4});
+    }
+  }
+
   Widget remotePanel(BuildContext context) {
-    Widget key(String label, int value, IconData icon) => OutlinedButton.icon(
-      key: Key('remote-key-$value'),
-      onPressed: device.canEditSettings
-          ? () => device.command('remoteKey', {'key': value})
-          : null,
-      icon: Icon(icon),
-      label: Text(label),
-    );
+    final snapshot = device.snapshot;
+    if (!snapshot.isArk) return const SizedBox.shrink();
+    Widget key(String label, int value, IconData icon, {VoidCallback? action}) =>
+        OutlinedButton.icon(
+          key: Key('remote-key-$value'),
+          onPressed: device.canEditSettings
+              ? (action ?? () => device.command('remoteKey', {'key': value}))
+              : null,
+          icon: Icon(icon),
+          label: Text(label),
+        );
     return panel(
       context,
       child: Column(
@@ -1593,7 +1620,10 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
         children: [
           Text('设备遥控', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),
-          const Text('回包表示按键已收到，电子纸刷新仍需等待。休眠后需按实体确认键唤醒。'),
+          const Text(
+            '回包表示按键已收到，电子纸刷新仍需等待。休眠后需按实体确认键唤醒。'
+            '「读卡」等同卡包内双击确认键（需 NFC 机型 + NFC 开启）。',
+          ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 12,
@@ -1603,8 +1633,10 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
               key('上', 3, Icons.arrow_upward),
               key('确认', 0, Icons.check),
               key('下', 2, Icons.arrow_downward),
-              key('返回主菜单', 4, Icons.keyboard_return),
+              key('返回', 5, Icons.keyboard_return, action: _sendRemoteBack),
               key('休眠', 1, Icons.bedtime_outlined),
+              if (snapshot.walletSupported)
+                key('读卡', 4, Icons.wallet_outlined),
             ],
           ),
           const SizedBox(height: 12),
@@ -1626,6 +1658,33 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
                       : null,
                   child: Text('打开${entry.$2}'),
                 ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              OutlinedButton.icon(
+                onPressed: device.canEditSettings
+                    ? () => showDialog<void>(
+                        context: context,
+                        builder: (_) => GamepadDialog(controller: device),
+                      )
+                    : null,
+                icon: const Icon(Icons.sports_esports_outlined),
+                label: const Text('游戏手柄'),
+              ),
+              OutlinedButton.icon(
+                onPressed: device.canEditSettings
+                    ? () => showDialog<void>(
+                        context: context,
+                        builder: (_) => GameManagerDialog(controller: device),
+                      )
+                    : null,
+                icon: const Icon(Icons.videogame_asset_outlined),
+                label: const Text('游戏管理'),
+              ),
             ],
           ),
           if (device.snapshot.settingsMessage != null)
@@ -1676,7 +1735,7 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
           const SizedBox(height: 8),
           if (device.gateway is PreviewDeviceGateway)
             const Text('模拟设备设置，不会修改真实设备。'),
-          if (!snapshot.connected) const Text('连接 Ark 后读取并修改设备设置。'),
+          if (!snapshot.connected) const Text('连接设备后读取并修改设备设置。'),
           Align(
             alignment: Alignment.centerRight,
             child: TextButton.icon(
@@ -1732,8 +1791,9 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               labelText: '设备名称后缀',
-              prefixText: 'FRAMEFILMARK-',
-              helperText: '1–16 UTF-8 字节；保存后重启设备使广播名生效',
+              prefixText: snapshot.namePrefix,
+              helperText:
+                  '1–${snapshot.profile.maxSuffixBytes} UTF-8 字节；保存后重启设备使广播名生效',
               errorText: deviceSuffix.text.isNotEmpty ? suffixError : null,
             ),
           ),
@@ -1746,17 +1806,19 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
                 : null,
             child: const Text('保存设备名称'),
           ),
-          const Divider(height: 28),
-          OutlinedButton.icon(
-            key: const Key('sync-device-time'),
-            onPressed: enabled ? () => device.command('syncTime') : null,
-            icon: const Icon(Icons.schedule),
-            label: const Text('同步手机时间与时区'),
-          ),
-          if (snapshot.syncedAt != null)
-            Text(
-              '最近同步完成：${DateTime.fromMillisecondsSinceEpoch(snapshot.syncedAt!).toLocal()}',
+          if (snapshot.isArk) ...[
+            const Divider(height: 28),
+            OutlinedButton.icon(
+              key: const Key('sync-device-time'),
+              onPressed: enabled ? () => device.command('syncTime') : null,
+              icon: const Icon(Icons.schedule),
+              label: const Text('同步手机时间与时区'),
             ),
+            if (snapshot.syncedAt != null)
+              Text(
+                '最近同步完成：${DateTime.fromMillisecondsSinceEpoch(snapshot.syncedAt!).toLocal()}',
+              ),
+          ],
           if (snapshot.settingsMessage != null) ...[
             const SizedBox(height: 8),
             Text(snapshot.settingsMessage!),
@@ -1861,6 +1923,18 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
               ),
             ] else
               information('硬件配置', '尚未读取 / 旧固件不支持'),
+            if (device.snapshot.isClassic) ...[
+              information('机型', device.profile.displayName),
+              information(
+                '面板',
+                '0x${device.snapshot.panelId.toRadixString(16).padLeft(2, '0').toUpperCase()} · '
+                    '${device.snapshot.canvasWidth}×${device.snapshot.canvasHeight}',
+              ),
+              information(
+                '颜色 / 排布',
+                '${device.snapshot.colorCount} 色 · ${device.snapshot.pixelLayout}',
+              ),
+            ],
           ],
         ),
         const Divider(height: 32),
@@ -1887,12 +1961,29 @@ class _FrameFilmAppState extends State<FrameFilmApp> {
     panel(context, child: DeviceFilesPage(controller: device)),
     const SizedBox(height: 20),
     deviceSettingsPanel(context),
+    if (device.snapshot.isArk) ...[
+      const SizedBox(height: 20),
+      remotePanel(context),
+    ],
     const SizedBox(height: 20),
-    remotePanel(context),
+    panel(context, child: DeviceSettingsTlvPanel(controller: device)),
     const SizedBox(height: 20),
-    firmwarePanel(context),
+    panel(context, child: DeviceControlPanel(controller: device)),
+    if (device.snapshot.connected && device.snapshot.screenshotSupported) ...[
+      const SizedBox(height: 20),
+      panel(context, child: ScreenshotPanel(controller: device)),
+    ],
     const SizedBox(height: 20),
-    transferPreferencePanel(context),
+    panel(context, child: DeviceLogPanel(controller: device)),
+    if (device.snapshot.isArk) ...[
+      const SizedBox(height: 20),
+      firmwarePanel(context),
+      const SizedBox(height: 20),
+      transferPreferencePanel(context),
+    ] else ...[
+      const SizedBox(height: 20),
+      panel(context, child: ClassicFirmwarePanel(controller: device)),
+    ],
     const SizedBox(height: 20),
     themePanel(context),
     const SizedBox(height: 20),

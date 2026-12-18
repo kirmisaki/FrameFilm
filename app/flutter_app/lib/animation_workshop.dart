@@ -9,6 +9,7 @@ import 'animation_film.dart';
 import 'animation_drawing.dart';
 import 'animation_media.dart';
 import 'frame_codec.dart';
+import 'device_profile.dart';
 import 'frame_io.dart' as frame_io;
 import 'frame_quick_page.dart';
 
@@ -117,8 +118,10 @@ class AnimationWorkshop extends StatefulWidget {
     this.connected = false,
     this.disabledReason,
     this.controller,
+    this.profile = DeviceProfile.ark,
   });
   final AnimationWorkshopController? controller;
+  final DeviceProfile profile;
   final PickFrameImages pickImages;
   final CaptureFrameImage? captureImage;
   final SendFrameFilm sendFilm;
@@ -410,9 +413,19 @@ class _AnimationWorkshopState extends State<AnimationWorkshop> {
     final previews = <Uint8List, Uint8List>{};
     for (var i = 0; i < _frames.length; i++) {
       _check();
+      final p = widget.profile;
       final converted = await convertFrame(
         _frames[i],
-        FrameOptions(format: _format, fit: FrameFit.contain, dither: _dither),
+        FrameOptions(
+          format: p.isClassic ? FrameFormat.sixColor : _format,
+          fit: FrameFit.contain,
+          dither: _dither,
+        ),
+        width: p.canvasWidth,
+        height: p.canvasHeight,
+        pixelLayout: p.pixelLayout,
+        colorCount: p.colorCount,
+        swapDimensions: p.isArk,
         isCancelled: () => _cancelled || !mounted,
         onProgress: (p) {
           if (mounted) setState(() => _progress = (i + p) / _frames.length);
