@@ -1,8 +1,8 @@
 ﻿<#
   FrameFilm 构建脚本（Ark 工程，四套编译配置）
 
-    ink n4r2  : Ink 假彩通行证 UI + 4MB Flash / Quad 2MB PSRAM   -> sdkconfig_ink_n4r2
-    ink n16r8 : Ink 假彩通行证 UI + 16MB Flash / Octal 8MB PSRAM -> sdkconfig_ink_n16r8
+    ink n4r2  : Ink 墨水屏冰箱贴 UI + 4MB Flash / Quad 2MB PSRAM   -> sdkconfig_ink_n4r2
+    ink n16r8 : Ink 墨水屏冰箱贴 UI + 16MB Flash / Octal 8MB PSRAM -> sdkconfig_ink_n16r8
     ark n4r2  : Ark 经典通行证 UI + 4MB Flash / Quad 2MB PSRAM   -> sdkconfig_ark_n4r2
     ark n16r8 : Ark 经典通行证 UI + 16MB Flash / Octal 8MB PSRAM -> sdkconfig_ark_n16r8
 

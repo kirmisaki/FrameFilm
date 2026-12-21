@@ -9,7 +9,7 @@
     {
       "name": "ink-n4r2",
       "displayName": "Ink / n4r2 (4MB Flash, Quad PSRAM)",
-      "description": "Ink 假彩通行证 UI + ESP32-S3 N4R2：sdkconfig_ink_n4r2 与 partitions.csv",
+      "description": "Ink 墨水屏冰箱贴 UI + ESP32-S3 N4R2：sdkconfig_ink_n4r2 与 partitions.csv",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build_ink_n4r2",
       "cacheVariables": {
@@ -20,7 +20,7 @@
     {
       "name": "ink-n16r8",
       "displayName": "Ink / n16r8 (16MB Flash, Octal PSRAM)",
-      "description": "Ink 假彩通行证 UI + ESP32-S3 N16R8：sdkconfig_ink_n16r8 与 partitions_16mb.csv",
+      "description": "Ink 墨水屏冰箱贴 UI + ESP32-S3 N16R8：sdkconfig_ink_n16r8 与 partitions_16mb.csv",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build_ink_n16r8",
       "cacheVariables": {

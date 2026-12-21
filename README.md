@@ -352,8 +352,8 @@ ForFilm 的「设置 → 串口烧录 · 完整固件」通过浏览器的 Web S
 
 ```bash
 cd firmware/frame_film_ark   # 通行证版（3.70" 720×480；n16r8 为四按键 + NFC）
-.\build.ps1 ink n4r2                     # Ink 假彩 UI + n4r2：4MB Flash / Quad PSRAM（默认）
-.\build.ps1 ink n16r8 flash COM15        # Ink 假彩 UI + n16r8：16MB Flash / Octal PSRAM（NFC）
+.\build.ps1 ink n4r2                     # Ink 墨水屏冰箱贴 UI + n4r2：4MB Flash / Quad PSRAM（默认）
+.\build.ps1 ink n16r8 flash COM15        # Ink 墨水屏冰箱贴 UI + n16r8：16MB Flash / Octal PSRAM（NFC）
 .\build.ps1 ark n4r2                     # Ark 经典 UI + n4r2
 .\build.ps1 ark n16r8 flash COM15        # Ark 经典 UI + n16r8
 
@@ -361,7 +361,7 @@ cd firmware/frame_film_dock  # 墨水屏底座 FRAMEFILMDOCK（3.64" 760×568）
 idf.py build flash monitor
 ```
 
-> `frame_film_ark` 有四套配置 `sdkconfig_{ink,ark}_{n4r2,n16r8}`，用 `build.ps1 <ink|ark> <n4r2|n16r8>` 或 VS Code 的 `ESP-IDF: 选择项目配置`（预设 `ink-n4r2` / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`）切换；`ink` 为假彩通行证 UI，`ark` 为经典通行证 UI。`frame_film_dock` 只有一份 `sdkconfig`。都不需要改机型 / 屏幕宏。**NFC 功能只在 n16r8 变体编译。**
+> `frame_film_ark` 有四套配置 `sdkconfig_{ink,ark}_{n4r2,n16r8}`，用 `build.ps1 <ink|ark> <n4r2|n16r8>` 或 VS Code 的 `ESP-IDF: 选择项目配置`（预设 `ink-n4r2` / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`）切换；`ink` 为墨水屏冰箱贴 UI，`ark` 为经典通行证 UI。`frame_film_dock` 只有一份 `sdkconfig`。都不需要改机型 / 屏幕宏。**NFC 功能只在 n16r8 变体编译。**
 
 #### 使用 VS Code ESP-IDF 插件
 

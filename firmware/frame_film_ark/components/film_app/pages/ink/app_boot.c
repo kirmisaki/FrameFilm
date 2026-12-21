@@ -20,7 +20,7 @@
  *
  * FileName : /film_app/pages/app_boot.c
  * Author: Kiritro  Version: v0.1  Date: 2026/9/17
- * Description: 开机画面（UI 页，frame_film_ark）：假彩「开张通行证」
+ * Description: 开机画面（UI 页，frame_film_ark）：墨水屏冰箱贴「开张通行证」
  *              灰绿底 + 白卡套 + 黄卡活区，动态内容（标题 / 图标 / 进度 / 遥测）全在黄卡内
  * ChangeLog: Change Notes
  *

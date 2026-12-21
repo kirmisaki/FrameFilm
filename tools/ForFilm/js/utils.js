@@ -31,12 +31,12 @@ var DEVICE_CONFIGS = {
         displayName: 'FrameFilm Ark',
         pixelLayout: 'rotated-180' // 与同屏的 PRO 一致
     },
-    // 假彩色通行证 UI（Ink）：与 Ark 同工程、同 E6 3.70" 720×480 屏和 app 通道，
+    // 墨水屏冰箱贴 UI（Ink）：与 Ark 同工程、同 E6 3.70" 720×480 屏和 app 通道，
     // 仅 UI 皮肤与固件 project（frame_film_ink）不同；能力仍按 0x59 / 0x5D 实际回包判定。
     FRAMEFILMINK: {
         screenWidth: 720,
         screenHeight: 480,
-        displayName: 'FrameFilm Ink',
+        displayName: '墨水屏冰箱贴',
         pixelLayout: 'rotated-180'
     },
     // blu-ink（ESP32-S3FH4R2 第三方板）：独立固件，屏同为 E6 3.70" 720×480；
@@ -69,7 +69,7 @@ function supportsExtendedBle() {
     return !!EXTENDED_BLE_TYPES[currentDeviceType];
 }
 
-// app 框架设备：通行证版 Ark（FRAMEFILMARK）与假彩色通行证 Ink（FRAMEFILMINK）。
+// app 框架设备：通行证版 Ark（FRAMEFILMARK）与墨水屏冰箱贴 Ink（FRAMEFILMINK）。
 // 两者由 frame_film_ark 单工程的 app 框架编译，共用 app 通道、0x59 能力位与 BLE 协议；
 // 页面/功能是否开放以设备实际宣告的能力位（0x59）、硬件身份（0x5D）与固件能力为准。
 function isAppDeviceType(type) {

@@ -20,7 +20,7 @@
  *
  * FileName : /film_app/pages/app_sleep.c
  * Author: Kiritro  Version: v0.1  Date: 2026/12/20
- * Description: 休眠卡（frame_film_ark 假彩色通行证 UI）：夜紫彩底 + 旋转黄卡「打烊 / 晚安」
+ * Description: 休眠卡（frame_film_ark 墨水屏冰箱贴 UI）：夜紫彩底 + 旋转黄卡「打烊 / 晚安」
  * ChangeLog: Change Notes
  *
  *********************************************************************/

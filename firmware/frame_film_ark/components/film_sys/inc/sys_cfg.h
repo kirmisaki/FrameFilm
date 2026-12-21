@@ -18,7 +18,7 @@ extern "C" {
 // 本固件为**单机型**（3.70" 720×480、三按键 + n16r8 的 GPIO18 返回键/NFC），
 // 由编译配置选择硬件变体（ARK_HAS_NFC 等）与 UI 皮肤（CONFIG_FILM_UI_INK）：
 //   · Classic（Ark）：蓝牙名 FRAMEFILMARK-、Model M1.0、固件 3.2.5
-//   · Ink：假彩色通行证 UI，蓝牙名 FRAMEFILMINK-、Model INK1.0、固件 1.0.0
+//   · Ink：墨水屏冰箱贴 UI，蓝牙名 FRAMEFILMINK-、Model INK1.0、固件 1.0.0
 // 有电池检测 / SD 卡检测 / WS2812 LED、唤醒脚 GPIO5（低电平）。
 // 老的三机型（STD/PRO/MAX）与屏幕切换分支已删除，代码里不再出现 FRAMEFILM_*_MODEL 宏。
 // 需要多机型请用 firmware/frame_film/（保留了三机型支持的那套）。

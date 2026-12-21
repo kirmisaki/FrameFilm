@@ -37,8 +37,8 @@ Release/AOT APK 使用独立发行密钥，缺少配置时不会回退到 debug 
 
 - `ark n4r2`：`sdkconfig_ark_n4r2`（Ark 经典 UI；4MB Flash / Quad PSRAM，`partitions.csv`），构建目录 `build_ark_n4r2/`。
 - `ark n16r8`：`sdkconfig_ark_n16r8`（Ark 经典 UI；16MB Flash / Octal PSRAM，`partitions_16mb.csv`），构建目录 `build_ark_n16r8/`。
-- `ink n4r2`：`sdkconfig_ink_n4r2`（Ink 假彩 UI；4MB Flash / Quad PSRAM，`partitions.csv`），构建目录 `build_ink_n4r2/`。
-- `ink n16r8`：`sdkconfig_ink_n16r8`（Ink 假彩 UI；16MB Flash / Octal PSRAM，`partitions_16mb.csv`），构建目录 `build_ink_n16r8/`。
+- `ink n4r2`：`sdkconfig_ink_n4r2`（Ink 墨水屏冰箱贴 UI；4MB Flash / Quad PSRAM，`partitions.csv`），构建目录 `build_ink_n4r2/`。
+- `ink n16r8`：`sdkconfig_ink_n16r8`（Ink 墨水屏冰箱贴 UI；16MB Flash / Octal PSRAM，`partitions_16mb.csv`），构建目录 `build_ink_n16r8/`。
 
 工程名与构建产物名随 UI 切换：Ark 产物为 `frame_film_ark.bin/.elf/.map`，Ink 产物为 `frame_film_ink.bin/.elf/.map`。依赖按 `dependencies.lock` 从 Espressif registry 解析；不依赖本机 build/managed_components。
 

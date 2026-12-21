@@ -2,7 +2,7 @@
 #define __UI_THEME_H__
 
 /*********************************************************************
- * frame_film_ark 主题层：假彩色通行证 UI 的语义色（ColorFast 8bpp 调色板索引）
+ * frame_film_ark 主题层：墨水屏冰箱贴 UI 的语义色（ColorFast 8bpp 调色板索引）
  *
  * 设计约束（见 docs/INK_CHANGELOG.md 与实现计划 §6.2）：
  *   · 彩底只用 ColorFast 55 色色板里的**纯色**，不做任何网点/棋盘抖动

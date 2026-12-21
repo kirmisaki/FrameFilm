@@ -113,7 +113,7 @@ frame_film/
 
 | 项 | 固定值 |
 |----|--------|
-| 设备名 | `FRAMEFILMARK`（Ark 经典 UI）/ `FRAMEFILMINK`（Ink 假彩 UI） |
+| 设备名 | `FRAMEFILMARK`（Ark 经典 UI）/ `FRAMEFILMINK`（Ink 墨水屏冰箱贴 UI） |
 | 屏幕 | E6 3.70" 720×480（面板 ID `0x02`，驱动 `hal_epd_370.c`） |
 | 输入 | 三按键：上 GPIO6 / 下 GPIO4 / 确认 GPIO5（**低电平有效**） |
 | LED / 电池 / SD | 有 WS2812（呼吸灯：白=未连接、绿=已连、红=低电）、有电池检测、SD 有检测脚 |
@@ -169,8 +169,8 @@ cd firmware/frame_film
 
 # frame_film_ark（通行证版；Ink/Ark 两套 UI × n4r2/n16r8 两种硬件，共四套配置）
 cd firmware/frame_film_ark
-.\build.ps1 ink n4r2                     # Ink 假彩 UI + 4MB Flash / Quad PSRAM（默认）
-.\build.ps1 ink n16r8 flash COM15        # Ink 假彩 UI + 16MB Flash / Octal PSRAM（NFC）
+.\build.ps1 ink n4r2                     # Ink 墨水屏冰箱贴 UI + 4MB Flash / Quad PSRAM（默认）
+.\build.ps1 ink n16r8 flash COM15        # Ink 墨水屏冰箱贴 UI + 16MB Flash / Octal PSRAM（NFC）
 .\build.ps1 ark n4r2                     # Ark 经典 UI + 4MB Flash / Quad PSRAM
 .\build.ps1 ark n16r8 flash COM15        # Ark 经典 UI + 16MB Flash / Octal PSRAM（NFC）
 # VS Code（ESP-IDF 插件）：命令面板 → "ESP-IDF: 选择项目配置" → ink-n4r2 / ink-n16r8 / ark-n4r2 / ark-n16r8

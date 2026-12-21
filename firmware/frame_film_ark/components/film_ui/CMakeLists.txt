@@ -6,7 +6,7 @@ set(srcs "src/ui_core.c"
          "src/ui_boot_typography.c" # 固定标题图形，不嵌入字体文件
          )
 
-# 假彩 Ink 皮肤专属：主题色板 / 8bpp 画布 / 彩底生成 / 烘焙点阵字 / 开机吉祥物
+# Ink 墨水屏冰箱贴皮肤专属：主题色板 / 8bpp 画布 / 彩底生成 / 烘焙点阵字 / 开机吉祥物
 if(CONFIG_FILM_UI_INK)
     list(APPEND srcs
          "src/ui_theme.c"

@@ -265,7 +265,7 @@ function resetOnlineFlash() {
     fwOnlineStatus('');
 }
 
-/** 当前选择的设备家族：Ark 通行证版 / Ink 假彩色通行证 / FrameFilm 经典 Pro / blu-ink */
+/** 当前选择的设备家族：Ark 通行证版 / Ink 墨水屏冰箱贴 / FrameFilm 经典 Pro / blu-ink */
 function fwOnlineFamily() {
     const el = document.getElementById('fw-online-family');
     const value = el ? el.value : 'ark';

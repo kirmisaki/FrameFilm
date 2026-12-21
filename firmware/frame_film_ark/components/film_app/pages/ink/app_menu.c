@@ -20,7 +20,7 @@
  *
  * FileName : /film_app/pages/app_menu.c
  * Author: Kiritro  Version: v0.1  Date: 2026/12/20
- * Description: 主菜单（frame_film_ark 假彩色通行证 UI）：一屏一张黄卡，上下翻卡单击进入
+ * Description: 主菜单（frame_film_ark 墨水屏冰箱贴 UI）：一屏一张黄卡，上下翻卡单击进入
  * ChangeLog: Change Notes
  *
  *********************************************************************/

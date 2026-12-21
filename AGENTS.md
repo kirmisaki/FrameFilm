@@ -292,8 +292,8 @@ cd firmware/frame_film
 
 # ── frame_film_ark（通行证版：Ink/Ark 两套 UI × n4r2/n16r8 两种硬件，共四套配置）──
 cd firmware/frame_film_ark
-.\build.ps1 ink n4r2                      # Ink 假彩 UI + n4r2（默认）
-.\build.ps1 ink n16r8 flash COM15         # Ink 假彩 UI + n16r8
+.\build.ps1 ink n4r2                      # Ink 墨水屏冰箱贴 UI + n4r2（默认）
+.\build.ps1 ink n16r8 flash COM15         # Ink 墨水屏冰箱贴 UI + n16r8
 .\build.ps1 ark n4r2                      # Ark 经典 UI + n4r2
 .\build.ps1 ark n16r8 flash COM15         # Ark 经典 UI + n16r8
 
