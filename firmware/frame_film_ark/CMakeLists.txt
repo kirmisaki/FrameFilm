@@ -2,7 +2,8 @@
 # CMakeLists in this exact order for cmake to work correctly
 cmake_minimum_required(VERSION 3.16)
 
-set(PROJECT_VER "3.2.5")
+# 固件版本来自 sdkconfig（CONFIG_APP_PROJECT_VER_FROM_CONFIG）：
+#   ark 配置 3.2.5 / ink 配置 1.0.0，与 sys_cfg.h 的 SYS_FIRMWARE_VERSION 对应。
 
 # 第三方库统一放在 components/film_libs/ 下。IDF 只扫描 components/ 的一级子目录，
 # 因此把 film_libs 注册为额外组件目录（其下每个子目录仍是一个独立组件）。

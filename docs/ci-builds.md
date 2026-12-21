@@ -35,8 +35,9 @@ Release/AOT APK 使用独立发行密钥，缺少配置时不会回退到 debug 
 
 使用 Espressif 官方 `espressif/idf:v5.5.4` 容器，按矩阵构建两个硬件变体，不执行 `set-target` 或重置配置：
 
-- `n4r2`：仓库默认 `sdkconfig`（4MB Flash / Quad PSRAM，`partitions.csv`），构建目录 `build/`，产物名保持原样。
-- `n16r8`：`sdkconfig_n16r8`（16MB Flash / Octal PSRAM，`partitions_16mb.csv`），构建目录 `build_n16r8/`，产物名加 `-n16r8` 后缀。
+- `n4r2`：`sdkconfig_ark_n4r2`（Ark 经典 UI；4MB Flash / Quad PSRAM，`partitions.csv`），构建目录 `build_ark_n4r2/`。
+- `n16r8`：`sdkconfig_ark_n16r8`（Ark 经典 UI；16MB Flash / Octal PSRAM，`partitions_16mb.csv`），构建目录 `build_ark_n16r8/`，产物名加 `-n16r8` 后缀。
+- Ink 假彩 UI 另有两份 `sdkconfig_ink_n4r2` / `sdkconfig_ink_n16r8` 供本地 `build.ps1` 使用，当前离线 CI 不发布。
 
 依赖按 `dependencies.lock` 从 Espressif registry 解析；不依赖本机 build/managed_components。
 

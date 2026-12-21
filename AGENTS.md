@@ -60,7 +60,7 @@ FrameFilm 项目 AI 开发指南。
 | LED / 电池 / SD | 有 WS2812（白=未连接、绿=已连、红=低电，呼吸）、有电池检测、SD 有检测脚 |
 | 唤醒脚 | GPIO5（低电平） |
 | Flash / PSRAM | 默认 4MB / Quad SPI；N16R8 变体 16MB / Octal |
-| sdkconfig | 默认 `sdkconfig`（4MB/Quad）；`sdkconfig_n16r8`（16MB/Octal + `partitions_16mb.csv`），用 `build.ps1` 切换 |
+| sdkconfig | 四套：`sdkconfig_{ink,ark}_{n4r2,n16r8}`（UI 皮肤 × Flash/PSRAM 变体），用 `build.ps1 <ink|ark> <n4r2|n16r8>` 或 CMakePresets 切换 |
 
 - **已删除**（相对 `frame_film`）：其余屏幕驱动 `hal_epd_{360,364,368,709}.c`、STD 专用的 `hal_encoder.c`（无旋转编码器）、`sdkconfig_{std,pro,max}` 与 `sdkconfig.old`
 - 输入仍走 `film_hal` 的按键实现（`hal_input.h` 抽象 + iot_button）；`FRAMEFILM_*` 宏在 ark 里**不存在**，不要往这边带机型分支
@@ -290,10 +290,12 @@ cd firmware/frame_film
 #   对应 CMakePresets.json 的四个预设；机型经 -DFRAMEFILM_MODEL 传入（直接 idf.py build 则取 sys_cfg.h 默认值）
 # 屏幕仍在 components/film_hal/inc/hal_epd.h 的对应机型分支内选（EPD_SELECT_* 置 1）
 
-# ── frame_film_ark（通行证版，硬件变体用脚本切换）──
+# ── frame_film_ark（通行证版：Ink/Ark 两套 UI × n4r2/n16r8 两种硬件，共四套配置）──
 cd firmware/frame_film_ark
-idf.py build flash monitor                 # 默认 n4r2：4MB Flash / Quad PSRAM
-.\build.ps1 n16r8 flash COM15             # n16r8：16MB Flash / Octal PSRAM
+.\build.ps1 ink n4r2                      # Ink 假彩 UI + n4r2（默认）
+.\build.ps1 ink n16r8 flash COM15         # Ink 假彩 UI + n16r8
+.\build.ps1 ark n4r2                      # Ark 经典 UI + n4r2
+.\build.ps1 ark n16r8 flash COM15         # Ark 经典 UI + n16r8
 
 # ── frame_film_info（信息屏基础工程，单机型）──
 cd firmware/frame_film_info
@@ -301,7 +303,7 @@ cd firmware/frame_film_info
 .\build.ps1 flash COM15
 ```
 
-> `frame_film_dock` 只有一份 `sdkconfig`；`frame_film_ark` 有默认 `sdkconfig`（n4r2）与 `sdkconfig_n16r8` 两份，用 `build.ps1` → `idf.py -B build_<variant> -D SDKCONFIG=<配置文件>` 切换；VS Code ESP-IDF 插件用命令面板 → `ESP-IDF: 选择项目配置`（`CMakePresets.json` 的 `n4r2` / `n16r8`）。两者都不需要改机型/屏幕宏。CI（`ark-builds.yml`）会矩阵构建这两个变体，Release 仍只发布 n4r2 的 OTA 镜像。
+> `frame_film_dock` 只有一份 `sdkconfig`；`frame_film_ark` 有四套：`sdkconfig_<ui>_<variant>`（`ui` = `ink`/`ark`，`variant` = `n4r2`/`n16r8`），用 `build.ps1 <ui> <variant>` 或 CMakePresets（`ink-n4r2` / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`）切换，构建目录 `build_<ui>_<variant>`。UI 皮肤由 `CONFIG_FILM_UI_INK` / `CONFIG_FILM_UI_CLASSIC` 选择，不需要改机型/屏幕宏。CI（`ark-builds.yml`）矩阵构建 Ark 两套硬件配置。
 
 ## 文档索引
 

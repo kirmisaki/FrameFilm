@@ -113,13 +113,13 @@ frame_film/
 
 | 项 | 固定值 |
 |----|--------|
-| 设备名 | `FRAMEFILMARK` |
+| 设备名 | `FRAMEFILMARK`（Ark 经典 UI）/ `FRAMEFILM`（Ink 假彩 UI） |
 | 屏幕 | E6 3.70" 720×480（面板 ID `0x02`，驱动 `hal_epd_370.c`） |
 | 输入 | 三按键：上 GPIO6 / 下 GPIO4 / 确认 GPIO5（**低电平有效**） |
 | LED / 电池 / SD | 有 WS2812（呼吸灯：白=未连接、绿=已连、红=低电）、有电池检测、SD 有检测脚 |
 | 唤醒脚 | GPIO5（低电平） |
 | Flash / PSRAM | 4MB / Quad SPI（默认）；N16R8 变体 16MB / Octal |
-| sdkconfig | 默认 `sdkconfig`（4MB/Quad）；16MB/Octal 用 `sdkconfig_n16r8`，由 `build.ps1` 切换 |
+| sdkconfig | 四套：`sdkconfig_{ink,ark}_{n4r2,n16r8}`（Ink/Ark UI × 4MB/Quad 或 16MB/Octal），由 `build.ps1 <ui> <variant>` 切换 |
 
 相对 `frame_film` **已删除**：`FRAMEFILM_STD/PRO/MAX` 机型宏、全部 `EPD_SELECT_E6_*` 屏幕选择宏、其余屏幕驱动（`hal_epd_360.c` / `hal_epd_364.c` / `hal_epd_368.c` / `hal_epd_709.c`）、STD 专用编码器实现（`hal_encoder.c`）、`sdkconfig_{std,pro,max}`。
 
@@ -167,12 +167,14 @@ cd firmware/frame_film
 #   对应 CMakePresets.json 的四个预设，构建目录分别为 build_std / build_pro_n4r2 / build_pro_n16r8 / build_max
 # 直接 idf.py build 仍可用，此时机型取 sys_cfg.h 的手改默认值；屏幕仍在 hal_epd.h 内按机型分支选择
 
-# frame_film_ark（通行证版，单机型；硬件变体用 build.ps1 切换）
+# frame_film_ark（通行证版；Ink/Ark 两套 UI × n4r2/n16r8 两种硬件，共四套配置）
 cd firmware/frame_film_ark
-idf.py build flash monitor               # 默认 n4r2：4MB Flash / Quad PSRAM
-.\build.ps1 n16r8 flash COM15            # n16r8：16MB Flash / Octal PSRAM
-# VS Code（ESP-IDF 插件）：命令面板 → "ESP-IDF: 选择项目配置" → n4r2 / n16r8
-#   对应 CMakePresets.json 的两个预设，构建目录分别为 build_n4r2 / build_n16r8
+.\build.ps1 ink n4r2                     # Ink 假彩 UI + 4MB Flash / Quad PSRAM（默认）
+.\build.ps1 ink n16r8 flash COM15        # Ink 假彩 UI + 16MB Flash / Octal PSRAM（NFC）
+.\build.ps1 ark n4r2                     # Ark 经典 UI + 4MB Flash / Quad PSRAM
+.\build.ps1 ark n16r8 flash COM15        # Ark 经典 UI + 16MB Flash / Octal PSRAM（NFC）
+# VS Code（ESP-IDF 插件）：命令面板 → "ESP-IDF: 选择项目配置" → ink-n4r2 / ink-n16r8 / ark-n4r2 / ark-n16r8
+#   对应 CMakePresets.json 的四个预设，构建目录分别为 build_<ui>_<variant>
 
 # frame_film_dock（底座，单机型：无配置步骤）
 cd firmware/frame_film_dock

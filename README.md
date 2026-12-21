@@ -351,15 +351,17 @@ ForFilm 的「设置 → 串口烧录 · 完整固件」通过浏览器的 Web S
 **通行证版 / 底座：**
 
 ```bash
-cd firmware/frame_film_ark   # 通行证版 FRAMEFILMARK（3.70" 720×480；n16r8 为四按键 + NFC）
-idf.py build flash monitor               # 默认 n4r2：4MB Flash / Quad PSRAM（无 NFC）
-.\build.ps1 n16r8 flash COM15            # n16r8：16MB Flash / Octal PSRAM（NFC 版必须选此项）
+cd firmware/frame_film_ark   # 通行证版（3.70" 720×480；n16r8 为四按键 + NFC）
+.\build.ps1 ink n4r2                     # Ink 假彩 UI + n4r2：4MB Flash / Quad PSRAM（默认）
+.\build.ps1 ink n16r8 flash COM15        # Ink 假彩 UI + n16r8：16MB Flash / Octal PSRAM（NFC）
+.\build.ps1 ark n4r2                     # Ark 经典 UI + n4r2
+.\build.ps1 ark n16r8 flash COM15        # Ark 经典 UI + n16r8
 
 cd firmware/frame_film_dock  # 墨水屏底座 FRAMEFILMDOCK（3.64" 760×568）
 idf.py build flash monitor
 ```
 
-> `frame_film_ark` 有 `sdkconfig`（n4r2）与 `sdkconfig_n16r8` 两份，用 `build.ps1` 或 VS Code 的 `ESP-IDF: 选择项目配置` 切换；`frame_film_dock` 只有一份 `sdkconfig`。两者都不需要改机型 / 屏幕宏。**NFC 功能只在 n16r8 变体编译。**
+> `frame_film_ark` 有四套配置 `sdkconfig_{ink,ark}_{n4r2,n16r8}`，用 `build.ps1 <ink|ark> <n4r2|n16r8>` 或 VS Code 的 `ESP-IDF: 选择项目配置`（预设 `ink-n4r2` / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`）切换；`ink` 为假彩通行证 UI，`ark` 为经典通行证 UI。`frame_film_dock` 只有一份 `sdkconfig`。都不需要改机型 / 屏幕宏。**NFC 功能只在 n16r8 变体编译。**
 
 #### 使用 VS Code ESP-IDF 插件
 
@@ -369,7 +371,7 @@ idf.py build flash monitor
 2. 打开项目：文件 → 打开文件夹 → 选择 `firmware/frame_film`（通行证版选 `firmware/frame_film_ark`，底座选 `firmware/frame_film_dock`）
 3. 配置机型：与命令行方式相同（替换 `sdkconfig` + 修改 `sys_cfg.h` 机型宏）—— **仅 `frame_film` 需要；`frame_film_ark` / `frame_film_dock` 跳过此步**
 4. 选择目标芯片：底部状态栏点击芯片图标，选择 **esp32s3**
-5. 通行证版选硬件变体：命令面板 → **`ESP-IDF: 选择项目配置`** → `n4r2`（4MB/Quad，默认）或 `n16r8`（16MB/Octal，NFC 版必须选此项）；构建目录分别为 `build_n4r2` / `build_n16r8`
+5. 通行证版选配置：命令面板 → **`ESP-IDF: 选择项目配置`** → `ink-n4r2`（默认）/ `ink-n16r8` / `ark-n4r2` / `ark-n16r8`；构建目录为 `build_<ui>_<variant>`
 6. 选择串口：底部状态栏点击 **COM 端口**，选择设备对应的串口
 7. 编译：点击底部状态栏的 **构建图标（火焰）**，或按 `Ctrl+E` 然后 `B`
 8. 烧录：点击 **烧录图标**，或按 `Ctrl+E` 然后 `F`

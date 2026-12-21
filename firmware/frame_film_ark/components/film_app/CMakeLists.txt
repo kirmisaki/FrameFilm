@@ -3,16 +3,22 @@
 #   core/      框架核心：初始化、调度器、渲染抽象、状态栏外壳、开机行为参数
 #   pages/     框架自带页面（不是内容 app）：开机画面 / 主菜单 / 系统设置 / 休眠卡
 #   apps/<name>/ 内容 app：每个 app 一个文件夹，头文件与源文件同目录
+# 开机 / 主菜单 / 休眠三个页面有两套皮肤：Classic 在原目录，Ink 在 pages/ink。
+# 共用页面 app_settings.c 不区分皮肤；这里按 UI 开关只编其中一套。
+if(CONFIG_FILM_UI_INK)
+    set(page_srcs "pages/ink/app_boot.c" "pages/ink/app_menu.c" "pages/ink/app_sleep.c")
+else()
+    set(page_srcs "pages/app_boot.c" "pages/app_menu.c" "pages/app_sleep.c")
+endif()
+
 set(srcs "core/app_init.c"
          "core/app_manager.c"
          "core/app_render.c"
          "core/app_boot_cfg.c"
          "core/app_shell.c"
          "core/app_typography.c"
-         "pages/app_boot.c"
-         "pages/app_menu.c"
+         ${page_srcs}
          "pages/app_settings.c"
-         "pages/app_sleep.c"
          "apps/image/app_image.c"
          "apps/template/app_template.c"
          "apps/clock/app_clock.c"

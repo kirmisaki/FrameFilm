@@ -79,7 +79,7 @@
  * .film 与时钟位图约定 1=黑、0=白，而实测面板的 mono_fast/mono_clear 波形把码位
  * 1 当白、0 当黑，故编码前统一取反；若换屏/换波形后画面反色，改这里即可。
  * 注意：这里只影响“新帧”的码位，上一帧初值见 MONO_CODE_INIT_BYTE。 */
-#define MONO_CODE_BIT_WHITE           (1)
+#define MONO_CODE_BIT_WHITE           HAL_EPD_MONO_CODE_BIT_WHITE
 
 /* 面板经 full_clear / mono 清屏后的实际光学状态是“黑”（实测），差分刷新的上一帧
  * 初值以此为准，不能按“清屏=白”假设，否则首帧会整屏不动或整屏压黑。 */
@@ -1188,7 +1188,6 @@ static void epd_spectra_full_clear(void);
 static void epd_spectra_encode_row(const uint8_t *row, uint8_t plane, uint8_t *out);
 static void epd_spectra_write_plane(const uint8_t *index8, uint8_t plane);
 static void epd_spectra_display_color(const uint8_t *index8, uint8_t mode);
-static uint8_t epd_spectra_reverse_bits(uint8_t x);
 static void epd_spectra_prepare(void);
 static void epd_spectra_mono_write(const uint8_t *mono_bitmap);
 static void epd_spectra_mono_display(const uint8_t *mono_bitmap, bool is_clear);
@@ -2148,27 +2147,13 @@ void hal_epd_deinit(void)
  * 位图约定 1=黑、0=白（见 hal_epd.h / film.md 10.3）；面板码位极性见 MONO_CODE_BIT_WHITE。
  *********************************************************************/
 
-static uint8_t epd_spectra_reverse_bits(uint8_t x)
-{
-    x = (uint8_t)((x >> 4) | (x << 4));
-    x = (uint8_t)(((x >> 2) & 0x33) | ((x << 2) & 0xCC));
-    return (uint8_t)(((x >> 1) & 0x55) | ((x << 1) & 0xAA));
-}
-
 /**
  * 位图字节 → mono 码位字节：先做字节内位序对齐（位图 MSB 在前 → 面板位序），
  * 再按码位极性取反（MONO_CODE_BIT_WHITE）。
  */
 static uint8_t epd_spectra_mono_code_byte(uint8_t bitmap_byte)
 {
-    uint8_t v = epd_spectra_reverse_bits(bitmap_byte);
-
-    if (MONO_CODE_BIT_WHITE)
-    {
-        v = (uint8_t)~v;
-    }
-
-    return v;
+    return hal_epd_mono_code_byte(bitmap_byte);
 }
 
 // 状态转换（prepare）：跨模式时选择对应过渡波形
@@ -2450,6 +2435,46 @@ void hal_epd_display_mono_start(const unsigned char *mono_bitmap)
     epd_spectra_mono_submit(mono_bitmap);
     epd_unlock();
     sys_logd(EPD_TAG, "Mono refresh submitted (async)");
+}
+
+/**
+ * @brief 重设 mono 差分基线（见 hal_epd.h 的说明）
+ *
+ * 只改驱动内状态，不动面板：
+ *  · 把 m_mono_prev 一次性写成新位图的码位域（SAME）或反相（INVERT）；
+ *  · m_spectra_state 直接置 2：后续 epd_spectra_mono_display() 跳过 prepare，
+ *    不再跑 restore_after_fast_color / full_clear；
+ *  · m_mono_inited 置 true：避免 hal_epd_display_mono() 首次再调 epd_spectra_init()
+ *    把状态归零（那会重新走 prepare 清场）。
+ */
+int hal_epd_mono_rebase(const unsigned char *mono_bitmap, hal_epd_mono_rebase_mode_t mode)
+{
+    if (mono_bitmap == NULL ||
+        (mode != HAL_EPD_MONO_REBASE_SAME && mode != HAL_EPD_MONO_REBASE_INVERT))
+    {
+        sys_loge(EPD_TAG, "mono rebase: invalid arg (bitmap=%p mode=%d)",
+                 (const void *)mono_bitmap, (int)mode);
+        return -1;
+    }
+
+    epd_lock();
+    if (m_mono_prev == NULL)
+    {
+        epd_unlock();
+        /* 基线缓冲缺失时拒绝切换：宁可让上层看到失败，也不要留下错误基线把画面刷花 */
+        sys_loge(EPD_TAG, "mono rebase: baseline buffer missing");
+        return -1;
+    }
+
+    hal_epd_mono_base_fill(m_mono_prev, mono_bitmap, EPD_MONO_BYTES,
+                           (mode == HAL_EPD_MONO_REBASE_INVERT) ? 1 : 0);
+    m_mono_inited = true;
+    m_spectra_state = 2;
+    epd_unlock();
+
+    sys_logi(EPD_TAG, "mono rebase done (%s)",
+             (mode == HAL_EPD_MONO_REBASE_INVERT) ? "invert" : "same");
+    return 0;
 }
 
 void hal_epd_display_mono_wait(void)

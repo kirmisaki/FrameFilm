@@ -7,25 +7,47 @@
   },
   "configurePresets": [
     {
-      "name": "n4r2",
-      "displayName": "n4r2 (4MB Flash / Quad PSRAM)",
-      "description": "ESP32-S3 N4R2：4MB Flash + Quad PSRAM，使用 sdkconfig 与 partitions.csv",
+      "name": "ink-n4r2",
+      "displayName": "Ink / n4r2 (4MB Flash, Quad PSRAM)",
+      "description": "Ink 假彩通行证 UI + ESP32-S3 N4R2：sdkconfig_ink_n4r2 与 partitions.csv",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build_n4r2",
+      "binaryDir": "${sourceDir}/build_ink_n4r2",
       "cacheVariables": {
         "IDF_TARGET": "esp32s3",
-        "SDKCONFIG": "${sourceDir}/sdkconfig"
+        "SDKCONFIG": "${sourceDir}/sdkconfig_ink_n4r2"
       }
     },
     {
-      "name": "n16r8",
-      "displayName": "n16r8 (16MB Flash / Octal PSRAM)",
-      "description": "ESP32-S3 N16R8：16MB Flash + Octal PSRAM，使用 sdkconfig_n16r8 与 partitions_16mb.csv",
+      "name": "ink-n16r8",
+      "displayName": "Ink / n16r8 (16MB Flash, Octal PSRAM)",
+      "description": "Ink 假彩通行证 UI + ESP32-S3 N16R8：sdkconfig_ink_n16r8 与 partitions_16mb.csv",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build_n16r8",
+      "binaryDir": "${sourceDir}/build_ink_n16r8",
       "cacheVariables": {
         "IDF_TARGET": "esp32s3",
-        "SDKCONFIG": "${sourceDir}/sdkconfig_n16r8"
+        "SDKCONFIG": "${sourceDir}/sdkconfig_ink_n16r8"
+      }
+    },
+    {
+      "name": "ark-n4r2",
+      "displayName": "Ark / n4r2 (4MB Flash, Quad PSRAM)",
+      "description": "Ark 经典通行证 UI + ESP32-S3 N4R2：sdkconfig_ark_n4r2 与 partitions.csv",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build_ark_n4r2",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32s3",
+        "SDKCONFIG": "${sourceDir}/sdkconfig_ark_n4r2"
+      }
+    },
+    {
+      "name": "ark-n16r8",
+      "displayName": "Ark / n16r8 (16MB Flash, Octal PSRAM)",
+      "description": "Ark 经典通行证 UI + ESP32-S3 N16R8：sdkconfig_ark_n16r8 与 partitions_16mb.csv",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build_ark_n16r8",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32s3",
+        "SDKCONFIG": "${sourceDir}/sdkconfig_ark_n16r8"
       }
     }
   ]

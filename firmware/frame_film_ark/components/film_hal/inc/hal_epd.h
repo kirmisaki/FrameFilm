@@ -9,6 +9,7 @@
 #include "driver/spi_master.h"
 #include "sys_log.h"
 #include "hal_epd_abc9.h"
+#include "hal_epd_mono_base.h"
 
 /*********************************************************************
  * CPPMIX
@@ -70,6 +71,15 @@ typedef enum
     EPD_CAP_MONOFAST = 1 << 2,  // 3.7 屏 MonoFast 差分局刷
     EPD_CAP_PARTIAL  = 1 << 3,  // 局部窗口刷新
 } epd_cap_t;
+
+/**
+ * @brief mono 差分基线重设模式（hal_epd_mono_rebase）
+ */
+typedef enum
+{
+    HAL_EPD_MONO_REBASE_SAME   = 0,  // 屏上当前内容就是这张位图（ColorFast 刚刷完同一帧）
+    HAL_EPD_MONO_REBASE_INVERT = 1,  // 屏上当前内容按"这张位图的反相"对待 → 下一帧整屏重绘
+} hal_epd_mono_rebase_mode_t;
 
 /*********************************************************************
  * CONSTANTS
@@ -243,6 +253,27 @@ esp_err_t hal_epd_display_abc9_rows(hal_epd_abc9_row_fn read_row, void *context)
  * @param mono_bitmap 1bpp 位图缓冲（720*480/8 字节）
  */
 void hal_epd_display_mono(const unsigned char *mono_bitmap);
+
+/**
+ * @brief 重设 mono 差分基线（假彩色页专用：ColorFast 彩底之后叠 mono 墨层）
+ *
+ * hal_epd_display_8bpp_mode() 之后驱动状态是 fast-color（state=3），直接调
+ * hal_epd_display_mono() 会先跑 prepare 的恢复波形（restore_after_fast_color），
+ * 把整屏拉回黑白 —— 彩底就没了。本函数把差分基线一次性对齐到调用方给出的位图，
+ * 并把状态机直接切到 mono（state=2）：
+ *   · SAME  ：屏上内容 = 该位图 → 之后 mono 只驱动两帧之间**变化**的像素，
+ *             未变像素（彩底 + 不变的墨迹）一个都不动，彩底因此保留；
+ *   · INVERT：屏上内容按该位图反相处理 → 下一帧每个像素都跳变，
+ *             一帧 mono 把整屏重绘成黑/黄（用于离开彩底页、没有硬复位清场时）。
+ *
+ * 前置条件：调用前屏上内容必须确实与位图一致（SAME）或由调用方按 INVERT 语义接管；
+ * 本函数不做任何面板通信，只改驱动内状态与基线缓冲（极快）。
+ *
+ * @param mono_bitmap 1bpp 位图（720x480/8 字节，1=黑、0=白），与 hal_epd_display_mono 同约定
+ * @param mode        HAL_EPD_MONO_REBASE_SAME / HAL_EPD_MONO_REBASE_INVERT
+ * @return 0 成功；非 0 失败（基线缓冲不可用）
+ */
+int hal_epd_mono_rebase(const unsigned char *mono_bitmap, hal_epd_mono_rebase_mode_t mode);
 
 /**
  * @brief 打开黑白快刷会话：会话内帧与帧之间保持面板上电

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""frame_film_ink 开机页吉祥物（小熊/考拉头像）彩底烘焙生成器
+"""frame_film_ark（Ink 皮肤）开机页吉祥物（小熊/考拉头像）彩底烘焙生成器
 
 把 120x120 透明底彩色头像直接合成进开机页彩底（ui_bg_boot）：
   - 透明处视为黄卡底色（palette[63] #DBC639），按 alpha 合成
@@ -9,8 +9,8 @@
   - 结果做行优先 RLE（每项 uint16：(色索引 << 10) | 游程，游程 1..1023）
 
 输出（相对仓库根）：
-  firmware/frame_film_ink/components/film_ui/inc/ui_boot_bear.h
-  firmware/frame_film_ink/components/film_ui/src/ui_boot_bear.c
+  firmware/frame_film_ark/components/film_ui/inc/ui_boot_bear.h
+  firmware/frame_film_ark/components/film_ui/src/ui_boot_bear.c
 
 源图：tools/ui-assets/png/ui_def_boot_bear_src.png（120x120 透明底 PNG）
 
@@ -29,8 +29,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "tools/ui-assets/png/ui_def_boot_bear_src.png"
 CONVERT_JS = ROOT / "tools/ForFilm/js/convert.js"
-OUT_INC = ROOT / "firmware/frame_film_ink/components/film_ui/inc/ui_boot_bear.h"
-OUT_SRC = ROOT / "firmware/frame_film_ink/components/film_ui/src/ui_boot_bear.c"
+OUT_INC = ROOT / "firmware/frame_film_ark/components/film_ui/inc/ui_boot_bear.h"
+OUT_SRC = ROOT / "firmware/frame_film_ark/components/film_ui/src/ui_boot_bear.c"
 
 W = 120
 H = 120

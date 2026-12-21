@@ -89,6 +89,23 @@ int ui_display_set_fast_card(const uint8_t *pixels, uint32_t size);
 int ui_display_set_compact_card(const uint8_t *body, uint32_t size,
                                 int x, int y, int abc9, int avatar);
 
+/* ---- frame_film_ark 假彩色页背景（背景 + mono 墨迹叠层） ----
+ *
+ * 用法（ui_task 上下文，页面 create 里）：
+ *   1. px = ui_display_bg_begin();  取整屏 8bpp 逻辑画布（480x720 竖屏，PSRAM）
+ *   2. 用 ui_bg_menu(px) / ui_bg_boot(px) / ui_bg_sleep(px, ...) 画彩底
+ *   3. ui_display_bg_commit();      下一帧 flush 先把 I1 墨迹合成进彩底并按面板
+ *                                   物理 720x480 转置（ui_bg_compose_native，映射与
+ *                                   mono 相同），再 ColorFast 刷彩底并重设 mono
+ *                                   差分基线；之后页面内的变化只走 mono 差分
+ *                                   （只允许落在黄卡活区）。
+ * 内部另持一块 720x480 物理 ColorFast 输出帧；离开页面（release /
+ * clear_color_card / bg_clear）时两块画布一起释放。 */
+uint8_t *ui_display_bg_begin(void);
+void ui_display_bg_commit(void);
+void ui_display_bg_clear(void);
+int ui_display_bg_active(void);
+
 #ifdef __cplusplus
 }
 #endif

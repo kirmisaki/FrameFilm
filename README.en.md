@@ -352,14 +352,16 @@ ForFilm's "Settings → Serial flash · full firmware" writes to flash directly 
 
 ```bash
 cd firmware/frame_film_ark   # Passport edition FRAMEFILMARK (3.70" 720×480; n16r8 = four buttons + NFC)
-idf.py build flash monitor               # Default n4r2: 4MB Flash / Quad PSRAM (no NFC)
-.\build.ps1 n16r8 flash COM15            # n16r8: 16MB Flash / Octal PSRAM (required for the NFC edition)
+.\build.ps1 ink n4r2                     # Ink fake-color UI + n4r2: 4MB Flash / Quad PSRAM (default)
+.\build.ps1 ink n16r8 flash COM15        # Ink fake-color UI + n16r8 (NFC)
+.\build.ps1 ark n4r2                     # Ark classic UI + n4r2
+.\build.ps1 ark n16r8 flash COM15        # Ark classic UI + n16r8 (NFC)
 
 cd firmware/frame_film_dock  # E-paper base FRAMEFILMDOCK (3.64" 760×568)
 idf.py build flash monitor
 ```
 
-> `frame_film_ark` ships two configs — `sdkconfig` (n4r2) and `sdkconfig_n16r8` — switched with `build.ps1` or VS Code's `ESP-IDF: Select project configuration`; `frame_film_dock` has a single `sdkconfig`. Neither requires model / panel macros. **NFC is compiled only in the n16r8 variant.**
+> `frame_film_ark` ships four configs — `sdkconfig_{ink,ark}_{n4r2,n16r8}` — switched with `build.ps1 <ink|ark> <n4r2|n16r8>` or VS Code's `ESP-IDF: Select project configuration` (presets `ink-n4r2` / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`); `ink` is the fake-color pass UI and `ark` the classic pass UI. `frame_film_dock` has a single `sdkconfig`. They require no model / panel macros. **NFC is compiled only in the n16r8 variant.**
 
 #### Using the VS Code ESP-IDF Extension
 
@@ -369,7 +371,7 @@ The repository includes `.vscode/settings.json` (IDF path already configured):
 2. Open the project: File → Open Folder → choose `firmware/frame_film` (or `firmware/frame_film_ark` for the passport edition, `firmware/frame_film_dock` for the Dock)
 3. Configure the model: same as the command line (swap `sdkconfig` + set the model macro in `sys_cfg.h`) — **only `frame_film` needs this; skip it for `frame_film_ark` / `frame_film_dock`**
 4. Select the target chip: click the chip icon in the status bar and choose **esp32s3**
-5. Passport edition hardware variant: Command Palette → **`ESP-IDF: Select project configuration`** → `n4r2` (4MB/Quad, default) or `n16r8` (16MB/Octal, required for the NFC edition); build directories are `build_n4r2` / `build_n16r8`
+5. Passport edition config: Command Palette → **`ESP-IDF: Select project configuration`** → `ink-n4r2` (default) / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`; build directories are `build_<ui>_<variant>`
 6. Select the serial port: click the **COM port** in the status bar
 7. Build: click the **build icon (flame)** in the status bar, or press `Ctrl+E` then `B`
 8. Flash: click the **flash icon**, or press `Ctrl+E` then `F`

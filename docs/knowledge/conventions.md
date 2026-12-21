@@ -95,10 +95,10 @@ if (m_mono == NULL) { /* 报错 + 放弃该功能，不要继续用 NULL */ }
 
 ```bash
 # 内部 RAM 余量 = _heap_start → DRAM 段尾（dram0_0_seg 的 origin + length）
-grep -n "_heap_start\|dram0_0_seg" build_n16r8/frame_film_ark.map
+grep -n "_heap_start\|dram0_0_seg" build_ink_n16r8/frame_film_ark.map
 
 # 某个源文件占了哪些 .bss/.data
-grep -E "^\s+\.(bss|data)" build_n16r8/frame_film_ark.map | grep "<name>.c.obj"
+grep -E "^\s+\.(bss|data)" build_ink_n16r8/frame_film_ark.map | grep "<name>.c.obj"
 ```
 
 基线（n16r8，2026-12）：内部 RAM 空闲约 **146 KB**；GB app 常驻 `.bss` 20.36 KB，运行期另从 PSRAM 取 96.7 KB + ROM 大小。

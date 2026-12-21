@@ -1,25 +1,36 @@
 ﻿<#
-  FrameFilm Ark 硬件变体构建脚本
+  FrameFilm 构建脚本（Ark 工程，四套编译配置）
 
-    n4r2  : 4MB Flash  + Quad  2MB PSRAM  -> sdkconfig + partitions.csv
-    n16r8 : 16MB Flash + Octal 8MB PSRAM  -> sdkconfig_n16r8 + partitions_16mb.csv
+    ink n4r2  : Ink 假彩通行证 UI + 4MB Flash / Quad 2MB PSRAM   -> sdkconfig_ink_n4r2
+    ink n16r8 : Ink 假彩通行证 UI + 16MB Flash / Octal 8MB PSRAM -> sdkconfig_ink_n16r8
+    ark n4r2  : Ark 经典通行证 UI + 4MB Flash / Quad 2MB PSRAM   -> sdkconfig_ark_n4r2
+    ark n16r8 : Ark 经典通行证 UI + 16MB Flash / Octal 8MB PSRAM -> sdkconfig_ark_n16r8
 
-  每个变体使用独立的 build_<variant> 目录，来回切换不会触发全量重编。
+  每套配置使用独立的 build_<ui>_<variant> 目录，来回切换不会触发全量重编。
 
   用法：
-    .\build.ps1                          # 编译 n4r2
-    .\build.ps1 n16r8                    # 编译 n16r8
-    .\build.ps1 n16r8 flash COM15        # 编译并烧录到 COM15
-    .\build.ps1 n4r2 monitor COM15       # 编译、烧录并打开串口监视
-    .\build.ps1 n16r8 menuconfig         # 修改该变体的配置
+    .\build.ps1 ink n4r2                 # 编译 Ink n4r2
+    .\build.ps1 ink n16r8                # 编译 Ink n16r8
+    .\build.ps1 ark n4r2                 # 编译 Ark n4r2
+    .\build.ps1 ark n16r8                # 编译 Ark n16r8
+    .\build.ps1 ink n16r8 flash COM15    # 编译并烧录到 COM15
+    .\build.ps1 ink n4r2 monitor COM15   # 编译、烧录并打开串口监视
+    .\build.ps1 ark n16r8 menuconfig     # 修改该配置的 sdkconfig
 #>
 param(
+    [Parameter(Position = 0)]
+    [ValidateSet('ink', 'ark')]
+    [string]$Ui = 'ink',
+
+    [Parameter(Position = 1)]
     [ValidateSet('n4r2', 'n16r8')]
     [string]$Variant = 'n4r2',
 
+    [Parameter(Position = 2)]
     [ValidateSet('build', 'flash', 'monitor', 'menuconfig', 'size', 'fullclean')]
     [string]$Action = 'build',
 
+    [Parameter(Position = 3)]
     [string]$Port = ''
 )
 
@@ -30,24 +41,20 @@ if (-not (Get-Command idf.py -ErrorAction SilentlyContinue)) {
     throw "未找到 idf.py，请先加载 ESP-IDF 环境（export.ps1 或 ESP-IDF 终端）"
 }
 
-# n4r2 沿用仓库根部的 sdkconfig，避免再复制一份 100KB 配置
-$sdkconfig = if ($Variant -eq 'n4r2') {
-    Join-Path $projectDir 'sdkconfig'
-} else {
-    Join-Path $projectDir "sdkconfig_$Variant"
-}
+# 四套配置各用一份 sdkconfig：sdkconfig_<ui>_<variant>
+$sdkconfig = Join-Path $projectDir "sdkconfig_${Ui}_${Variant}"
 if (-not (Test-Path $sdkconfig)) {
     throw "找不到配置文件：$sdkconfig"
 }
 
-$buildDir = Join-Path $projectDir "build_$Variant"
+$buildDir = Join-Path $projectDir "build_${Ui}_${Variant}"
 $idfArgs = @('-B', $buildDir, '-D', "SDKCONFIG=$sdkconfig")
 if ($Port) {
     $idfArgs += @('-p', $Port)
 }
 $idfArgs += $Action
 
-Write-Host "variant  : $Variant" -ForegroundColor Cyan
+Write-Host "config   : $Ui $Variant" -ForegroundColor Cyan
 Write-Host "sdkconfig: $sdkconfig" -ForegroundColor Cyan
 Write-Host "build dir: $buildDir" -ForegroundColor Cyan
 Write-Host "action   : $Action" -ForegroundColor Cyan

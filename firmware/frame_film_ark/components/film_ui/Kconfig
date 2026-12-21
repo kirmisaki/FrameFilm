@@ -1,0 +1,19 @@
+menu "FrameFilm UI"
+
+    choice FILM_UI
+        prompt "UI skin"
+        default FILM_UI_CLASSIC
+        help
+            Compile-time UI selection. Both skins share the same hardware,
+            services and apps; they differ only in the main menu, boot page
+            and sleep card. Ink is the fake-color pass UI for the 3.7" panel,
+            Classic is the original Ark mono pass UI.
+
+        config FILM_UI_CLASSIC
+            bool "Classic (Ark mono pass UI)"
+
+        config FILM_UI_INK
+            bool "Ink (fake-color pass UI)"
+    endchoice
+
+endmenu

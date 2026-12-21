@@ -289,12 +289,12 @@ jobs:
         variant:
           - name: n4r2
             suffix: ''
-            build_dir: build
-            sdkconfig: sdkconfig
+            build_dir: build_ark_n4r2
+            sdkconfig: sdkconfig_ark_n4r2
           - name: n16r8
             suffix: -n16r8
-            build_dir: build_n16r8
-            sdkconfig: sdkconfig_n16r8
+            build_dir: build_ark_n16r8
+            sdkconfig: sdkconfig_ark_n16r8
     defaults:
       run:
         shell: bash

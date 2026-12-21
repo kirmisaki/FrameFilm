@@ -73,8 +73,8 @@ app_main()
 | 输入设备 | 旋转编码器 | 三按键 | `hal_encoder` vs `hal_button` |
 | WiFi | 无 | STA + HTTP 下载 | `service_wifi.c` |
 | 播放模式 | 0:手动, 1:本地轮播 | 0:手动, 1:本地轮播, 2:WiFi轮播 | `service_film.c` |
-| Flash | 4MB | 16MB | `sdkconfig` |
-| PSRAM | Quad SPI | Octal SPI | `sdkconfig` |
+| Flash | 4MB | 16MB | `sdkconfig_{ink,ark}_{n4r2,n16r8}` |
+| PSRAM | Quad SPI | Octal SPI | `sdkconfig_{ink,ark}_{n4r2,n16r8}` |
 
 ## GPIO 引脚分配 (两版相同)
 

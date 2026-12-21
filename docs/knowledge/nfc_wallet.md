@@ -143,7 +143,7 @@ NFC 只存在于 n16r8。用 Kconfig 的 `ARK_HAS_NFC` 派生，避免在共享�
 #endif
 ```
 
-- `CONFIG_ARK_HAS_NFC` 在 `film_hal/Kconfig` 定义，默认 n；`sdkconfig_n16r8` 置 y，`sdkconfig`（n4r2）不置。
+- `CONFIG_ARK_HAS_NFC` 在 `film_hal/Kconfig` 定义，默认 n；`sdkconfig_{ink,ark}_n16r8` 置 y，`sdkconfig_{ink,ark}_n4r2` 不置。
 - n4r2 上 `SYS_NFC_ENABLE=0`：`hal_nfc.c` / `app_wallet*.c` 不编译、卡包不注册、菜单不出现。
 - 其它代码只判断 `SYS_NFC_ENABLE`，不再单独判断变体。
 
@@ -1079,7 +1079,7 @@ n16r8 硬件多一个 **GPIO18 返回键**，并且只有 n16r8 有 NFC；n4r2 �
 | 文件 | 改动 |
 |---|---|
 | `components/film_hal/Kconfig` | 新增 `config ARK_HAS_NFC`（bool，default n）与 `config ARK_INPUT_BACK_KEY`（bool，default n） |
-| `sdkconfig_n16r8` | 加 `CONFIG_ARK_HAS_NFC=y`、`CONFIG_ARK_INPUT_BACK_KEY=y`；`sdkconfig`（n4r2）两者都不置 |
+| `sdkconfig_{ink,ark}_n16r8` | 加 `CONFIG_ARK_HAS_NFC=y`、`CONFIG_ARK_INPUT_BACK_KEY=y`；`sdkconfig_{ink,ark}_n4r2` 两者都不置 |
 | `components/film_hal/inc/hal_input.h` | `input_press_type_t` 尾部、`INPUT_PRESS_MAX` 之前追加 `INPUT_PRESS_BACK`；导出 `HAL_INPUT_HAS_BACK_KEY` |
 | `components/film_hal/src/hal_button.c` | 条件创建第 4 个按键（GPIO18）；`buttons[3]` 与 deinit 循环按数量条件编译；**两个变体都保留确认键 `BUTTON_DOUBLE_CLICK` 与 350 ms 窗口** |
 | `components/film_app/inc/app_interface.h` | `app_entry_t` 尾部追加可选 `bool (*on_back)(void)` 与 `bool (*on_double)(void)` |
@@ -1146,7 +1146,7 @@ components/film_app/pages/app_menu.c           视觉表
 components/film_app/pages/app_settings.c       启动应用候选 / 返回提示
 components/film_app/apps/pass/app_pass.c       返回提示
 components/film_app/apps/clock/app_clock.c     返回提示
-sdkconfig_n16r8                                CONFIG_ARK_HAS_NFC / ARK_INPUT_BACK_KEY=y
+sdkconfig_{ink,ark}_n16r8                      CONFIG_ARK_HAS_NFC / ARK_INPUT_BACK_KEY=y
 components/film_ui/inc/ui_assets.h             图标枚举
 components/film_ui/src/ui_assets.c             图标槽位
 components/film_ui/inc/ui_defaults.h           生成
@@ -1274,7 +1274,7 @@ AGENTS.md                                      命令范围说明
 | 远程数据破坏标签结构 | 客户端可能发送错误 BCC/CC | 设备只采用页 4 起的内容，页 0~3 按 kind/uid 重建 |
 | 建卡与本地读卡并发 | 两个流程都动卡库/模拟 | 全部在 app_task 串行；扫描中 COMMIT 只落盘不重启模拟 |
 | GPIO18 被 NFC 占用 | 备选接线曾把 MOSI 放在 18 | NFC 固定 10/19/9/20；n16r8 的 GPIO18 只做返回键 |
-| n4r2 无 NFC | 3 键老硬件没有卡包；若误把 `CONFIG_ARK_HAS_NFC` 打开会编译出不存在的硬件功能 | Kconfig 默认 n，仅 `sdkconfig_n16r8` 置 y；CI 同时构建两变体 |
+| n4r2 无 NFC | 3 键老硬件没有卡包；若误把 `CONFIG_ARK_HAS_NFC` 打开会编译出不存在的硬件功能 | Kconfig 默认 n，仅 `sdkconfig_{ink,ark}_n16r8` 置 y；CI 同时构建两变体 |
 | 字库/图标漏更新 | 新中文/新图标会导致方块或缺图 | 合入前跑 `gen_fonts.py --check` 与 `gen_ui_assets.py` |
 
 ### 仍需确认

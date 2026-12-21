@@ -36,6 +36,9 @@
 
 #include "ui_conf.h"
 #include "ui_display.h"
+#if CONFIG_FILM_UI_INK
+#include "ui_bg.h"      /* ui_bg_compose_native：逻辑彩底 + I1 墨迹 → 物理 720×480 8bpp */
+#endif
 
 #if (SYS_UI_ENABLE == 0)
 
@@ -59,6 +62,10 @@ int ui_display_set_fast_card(const uint8_t *pixels, uint32_t size)
 { (void)pixels; (void)size; return -1; }
 int ui_display_set_compact_card(const uint8_t *body, uint32_t size, int x, int y, int abc9, int avatar)
 { (void)body; (void)size; (void)x; (void)y; (void)abc9; (void)avatar; return -1; }
+uint8_t *ui_display_bg_begin(void)          { return NULL; }
+void ui_display_bg_commit(void)             { }
+void ui_display_bg_clear(void)              { }
+int ui_display_bg_active(void)              { return 0; }
 
 #else /* SYS_UI_ENABLE */
 
@@ -104,6 +111,15 @@ static const uint8_t *m_fast_pixels;
 static uint8_t m_fast_dirty;
 static uint8_t m_compact_mode; /* 0 = old six-color; 1 = compact Fast; 2 = compact ABC9 */
 static uint8_t m_compact_avatar;
+
+#if CONFIG_FILM_UI_INK
+/* 假彩色背景页状态（见 ui_display.h 的 ui_display_bg_*）：
+ *   m_bg_pending：彩底已就绪、等待下一次 flush 走 ColorFast + 重设 mono 基线
+ *   m_bg_active ：当前屏面是"彩底 + mono 墨迹"，后续 flush 走 mono 差分 */
+static uint8_t m_bg_pending;
+static uint8_t m_bg_active;
+static uint8_t *m_bg_src;             /* 彩底逻辑帧（480×720，页面绘制用）；flush 时与 I1 合成并转置到 m_color_buf（720×480） */
+#endif
 
 /* 保护 m_mono_buf：ui_task 的 flush 写、app_task 的截图读 */
 static SemaphoreHandle_t m_fb_lock = NULL;
@@ -367,6 +383,16 @@ static void ui_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_m
         pal[4] = 0xFF; pal[5] = 0xFF; pal[6] = 0xFF; pal[7] = 0xFF;   /* 索引 1：白 */
 
         if(m_fb_lock != NULL) xSemaphoreTake(m_fb_lock, portMAX_DELAY);
+#if CONFIG_FILM_UI_INK
+        if(m_bg_pending && m_bg_src != NULL && m_color_buf != NULL)
+        {
+            /* 彩底页首帧：I1 墨迹合成进彩底并转置为面板物理 720×480；
+               mono 位图同时转好，作为差分基线 */
+            ui_bg_compose_native(px_map + UI_I1_PALETTE_BYTES, m_bg_src, m_color_buf);
+            ui_i1_to_mono(px_map + UI_I1_PALETTE_BYTES, m_mono_buf);
+        }
+        else
+#endif
         if(m_card_pixels != NULL)
         {
             if(m_compact_mode != 2)
@@ -382,6 +408,29 @@ static void ui_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_m
         /* 一次 flush 的多个驱动调用当作一个原子事务：期间不允许直绘层
            （图片/动图刷新）插进来复位面板或改写 RAM。 */
         hal_epd_lock();
+#if CONFIG_FILM_UI_INK
+        if(m_bg_pending)
+        {
+            /* 彩底页首帧：ColorFast 整屏（含清屏约 3~4.5s），随即把 mono 基线重设为
+               刚刷出的同一帧（SAME）——之后页面内变化直接走 mono 差分，不再清场。
+               ColorFast 相位 2 结束时已 POF，面板仍处唤醒态（不发 DSLP），
+               下一次 mono 刷新直接 PON 即可。 */
+            hal_epd_mono_session_end();
+            hal_epd_display_init();
+            hal_epd_display_8bpp_mode(m_color_buf, 0);
+            if(hal_epd_mono_rebase(m_mono_buf, HAL_EPD_MONO_REBASE_SAME) != 0)
+                sys_loge(UI_DISPLAY_TAG, "mono rebase failed after background host");
+            m_bg_pending = 0;
+            m_bg_active = 1;
+        }
+        else if(m_bg_active)
+        {
+            /* 彩底页后续帧：只在黄卡活区产生差分 */
+            hal_epd_mono_session_begin();
+            hal_epd_display_mono(m_mono_buf);
+        }
+        else
+#endif
         if(m_card_pixels != NULL)
         {
             hal_epd_mono_session_end();
@@ -456,6 +505,10 @@ int ui_display_acquire(void)
     }
     memset(m_i1_buf, UI_I1_WHITE_BYTE, UI_I1_ALLOC_BYTES);
     memset(m_mono_buf, UI_MONO_WHITE_BYTE, UI_MONO_BYTES);
+#if CONFIG_FILM_UI_INK
+    m_bg_pending = 0;
+    m_bg_active = 0;
+#endif
 
     m_disp = lv_display_create(UI_LOGICAL_W, UI_LOGICAL_H);
     if(m_disp == NULL)
@@ -508,6 +561,11 @@ int ui_display_set_color_card(const uint8_t *pixels, int x, int y, int w, int h)
         m_color_buf = ui_display_alloc((size_t)UI_MONO_W * UI_MONO_H, "ColorFast frame");
         if(m_color_buf == NULL) return -1;
     }
+#if CONFIG_FILM_UI_INK
+    m_bg_pending = 0;
+    m_bg_active = 0;
+    if(m_bg_src != NULL) { heap_caps_free(m_bg_src); m_bg_src = NULL; }
+#endif
     m_abc9_pixels = NULL;
     m_abc9_dirty = 0;
     m_fast_pixels = NULL;
@@ -559,9 +617,16 @@ int ui_display_set_compact_card(const uint8_t *body, uint32_t size,
         if(m_color_buf == NULL) return -1;
     }
     if(abc9) ui_display_clear_color_card();
-    m_abc9_pixels = NULL; m_abc9_dirty = 0;
-    m_fast_pixels = NULL; m_fast_dirty = 0;
+    m_abc9_pixels = NULL;
+    m_abc9_dirty = 0;
+    m_fast_pixels = NULL;
+    m_fast_dirty = 0;
     m_card_pixels = body;
+#if CONFIG_FILM_UI_INK
+    m_bg_pending = 0;
+    m_bg_active = 0;
+    if(m_bg_src != NULL) { heap_caps_free(m_bg_src); m_bg_src = NULL; }
+#endif
     m_compact_mode = abc9 ? 2 : 1;
     m_compact_avatar = avatar;
     m_card_x = x; m_card_y = y;
@@ -579,8 +644,90 @@ void ui_display_clear_color_card(void)
     m_abc9_pixels = NULL;
     m_abc9_dirty = 0;
     m_card_pixels = NULL;
+#if CONFIG_FILM_UI_INK
+    m_bg_pending = 0;
+    m_bg_active = 0;
+    if(m_bg_src != NULL) { heap_caps_free(m_bg_src); m_bg_src = NULL; }
+#endif
     if(m_color_buf != NULL) { heap_caps_free(m_color_buf); m_color_buf = NULL; }
 }
+
+#if CONFIG_FILM_UI_INK
+uint8_t *ui_display_bg_begin(void)
+{
+    if(m_disp == NULL)
+    {
+        return NULL;
+    }
+    /* 逻辑彩底帧（页面绘制用）与物理 ColorFast 输出帧（720×480，转置合成结果） */
+    if(m_bg_src == NULL)
+    {
+        m_bg_src = ui_display_alloc((size_t)UI_LOGICAL_W * UI_LOGICAL_H, "bg logical frame");
+        if(m_bg_src == NULL)
+        {
+            return NULL;
+        }
+    }
+    if(m_color_buf == NULL)
+    {
+        m_color_buf = ui_display_alloc((size_t)UI_MONO_W * UI_MONO_H, "ColorFast frame");
+        if(m_color_buf == NULL)
+        {
+            heap_caps_free(m_bg_src);
+            m_bg_src = NULL;
+            return NULL;
+        }
+    }
+    /* 彩底页独占 ColorFast 缓冲：清掉其它彩卡借用态 */
+    m_abc9_pixels = NULL;
+    m_abc9_dirty = 0;
+    m_fast_pixels = NULL;
+    m_fast_dirty = 0;
+    m_card_pixels = NULL;
+    m_compact_mode = 0;
+    m_compact_avatar = 0;
+    m_bg_pending = 0;
+    m_bg_active = 0;
+    return m_bg_src;
+}
+
+void ui_display_bg_commit(void)
+{
+    if(m_disp == NULL || m_bg_src == NULL || m_color_buf == NULL)
+    {
+        return;
+    }
+    m_bg_pending = 1;
+    m_bg_active = 0;
+}
+
+void ui_display_bg_clear(void)
+{
+    m_bg_pending = 0;
+    m_bg_active = 0;
+    if(m_bg_src != NULL)
+    {
+        heap_caps_free(m_bg_src);
+        m_bg_src = NULL;
+    }
+    if(m_color_buf != NULL && m_card_pixels == NULL && m_abc9_pixels == NULL
+       && m_fast_pixels == NULL)
+    {
+        heap_caps_free(m_color_buf);
+        m_color_buf = NULL;
+    }
+}
+
+int ui_display_bg_active(void)
+{
+    return (m_bg_pending || m_bg_active) ? 1 : 0;
+}
+#else /* !CONFIG_FILM_UI_INK */
+uint8_t *ui_display_bg_begin(void)          { return NULL; }
+void ui_display_bg_commit(void)             { }
+void ui_display_bg_clear(void)              { }
+int ui_display_bg_active(void)              { return 0; }
+#endif /* CONFIG_FILM_UI_INK */
 
 void ui_display_set_output(int enable)
 {
@@ -590,6 +737,11 @@ void ui_display_set_output(int enable)
         m_last_flush_us = 0;
         if(m_abc9_pixels != NULL) m_abc9_dirty = 1;
         if(m_fast_pixels != NULL) m_fast_dirty = 1;
+#if CONFIG_FILM_UI_INK
+        /* 彩底页恢复（暂停后重新开闸门/切回）：面板已被硬复位清场，
+           必须重新走一次 ColorFast 才能恢复彩底（见 ui_core.c 的 RESUME） */
+        if(m_bg_active) { m_bg_pending = 1; m_bg_active = 0; }
+#endif
     }
     m_output_enabled = enable ? 1 : 0;
 }
@@ -607,8 +759,12 @@ int ui_display_snapshot_mono(uint8_t *dst, uint32_t len)
     }
 
     if(m_fb_lock != NULL) xSemaphoreTake(m_fb_lock, portMAX_DELAY);
-    /* 彩色卡页面走的是 m_color_buf，m_mono_buf 里仍是上一张黑白画面 */
-    if(m_card_pixels != NULL || m_abc9_pixels != NULL || m_fast_pixels != NULL)
+    /* 彩色卡 / 彩底页走的是 m_color_buf，m_mono_buf 里不是当前完整画面 */
+    if(m_card_pixels != NULL || m_abc9_pixels != NULL || m_fast_pixels != NULL
+#if CONFIG_FILM_UI_INK
+       || m_bg_pending || m_bg_active
+#endif
+       )
     {
         if(m_fb_lock != NULL) xSemaphoreGive(m_fb_lock);
         return -2;
