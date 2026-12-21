@@ -33,24 +33,29 @@ Release/AOT APK 使用独立发行密钥，缺少配置时不会回退到 debug 
 
 ## Ark 固件
 
-使用 Espressif 官方 `espressif/idf:v5.5.4` 容器，按矩阵构建两个硬件变体，不执行 `set-target` 或重置配置：
+使用 Espressif 官方 `espressif/idf:v5.5.4` 容器，按「UI × 硬件」矩阵构建四套配置，不执行 `set-target` 或重置配置：
 
-- `n4r2`：`sdkconfig_ark_n4r2`（Ark 经典 UI；4MB Flash / Quad PSRAM，`partitions.csv`），构建目录 `build_ark_n4r2/`。
-- `n16r8`：`sdkconfig_ark_n16r8`（Ark 经典 UI；16MB Flash / Octal PSRAM，`partitions_16mb.csv`），构建目录 `build_ark_n16r8/`，产物名加 `-n16r8` 后缀。
-- Ink 假彩 UI 另有两份 `sdkconfig_ink_n4r2` / `sdkconfig_ink_n16r8` 供本地 `build.ps1` 使用，当前离线 CI 不发布。
+- `ark n4r2`：`sdkconfig_ark_n4r2`（Ark 经典 UI；4MB Flash / Quad PSRAM，`partitions.csv`），构建目录 `build_ark_n4r2/`。
+- `ark n16r8`：`sdkconfig_ark_n16r8`（Ark 经典 UI；16MB Flash / Octal PSRAM，`partitions_16mb.csv`），构建目录 `build_ark_n16r8/`。
+- `ink n4r2`：`sdkconfig_ink_n4r2`（Ink 假彩 UI；4MB Flash / Quad PSRAM，`partitions.csv`），构建目录 `build_ink_n4r2/`。
+- `ink n16r8`：`sdkconfig_ink_n16r8`（Ink 假彩 UI；16MB Flash / Octal PSRAM，`partitions_16mb.csv`），构建目录 `build_ink_n16r8/`。
 
-依赖按 `dependencies.lock` 从 Espressif registry 解析；不依赖本机 build/managed_components。
+工程名与构建产物名随 UI 切换：Ark 产物为 `frame_film_ark.bin/.elf/.map`，Ink 产物为 `frame_film_ink.bin/.elf/.map`。依赖按 `dependencies.lock` 从 Espressif registry 解析；不依赖本机 build/managed_components。
 
-| 硬件 | OTA Artifact | 完整镜像 Artifact | Release 完整镜像 |
+| UI / 硬件 | OTA Artifact | 完整镜像 Artifact | Release 完整镜像 |
 | --- | --- | --- | --- |
-| N4R2 | `ark-firmware-ota` | `ark-firmware-flash-n4r2` | `frame_film_ark-n4r2-flash.bin` |
-| N16R8 | `ark-firmware-ota-n16r8` | `ark-firmware-flash-n16r8` | `frame_film_ark-n16r8-flash.bin` |
+| Ark N4R2 | `ark-firmware-ota` | `ark-firmware-flash-n4r2` | `frame_film_ark-n4r2-flash.bin` |
+| Ark N16R8 | `ark-firmware-ota-n16r8` | `ark-firmware-flash-n16r8` | `frame_film_ark-n16r8-flash.bin` |
+| Ink N4R2 | `ink-firmware-ota` | `ink-firmware-flash-n4r2` | `frame_film_ink-n4r2-flash.bin` |
+| Ink N16R8 | `ink-firmware-ota-n16r8` | `ink-firmware-flash-n16r8` | `frame_film_ink-n16r8-flash.bin` |
 
-OTA Artifact 各含一份 `frame_film_ark.bin` 应用镜像。完整镜像含 bootloader、分区表、OTA 初始化数据和应用，从 `0x0` 串口写入。完整烧录会覆盖镜像范围内的现有数据，先备份设备设置。
+OTA Artifact 各含一份应用镜像：Ark 行为 `frame_film_ark.bin`，Ink 行为 `frame_film_ink.bin`。完整镜像含 bootloader、分区表、OTA 初始化数据和应用，从 `0x0` 串口写入。完整烧录会覆盖镜像范围内的现有数据，先备份设备设置。
 
-`ark-firmware-debug` / `ark-firmware-debug-n16r8` 提供分文件烧录所需的 bootloader、分区表、OTA 初始化镜像和 flash_args，以及 ELF、map、sdkconfig。`ark-firmware-build-logs` / `ark-firmware-build-logs-n16r8` 提供构建、merge-bin、大小报告及 IDF 日志。
+Ark 与 Ink 共用滚动 CI 预发布 `ark-ci-latest`，各自生成清单：`framefilm-ark-firmware.json` 与 `framefilm-ink-firmware.json`，并同时内嵌在 Release notes 中；正式 Release 也同时附带两套 OTA、完整镜像与清单。清单按应用内 `project` 字段（`frame_film_ark` / `frame_film_ink`）区分机型，资产分别为 `frame_film_ark-<variant>.bin` 与 `frame_film_ink-<variant>.bin`。`ForFilm Pages` 镜像目录包含 `arkFormal/arkCi/inkFormal/inkCi` 频道；旧发布缺少 Ink 资产时 Ink 频道留空。
 
-两个变体的固件不能互刷：4MB 设备不要使用 n16r8 产物，反之亦然。
+`ark-firmware-debug` / `ink-firmware-debug` 及各自 `-n16r8` 变体提供分文件烧录所需的 bootloader、分区表、OTA 初始化镜像和 flash_args，以及 ELF、map、sdkconfig。`ark-firmware-build-logs` / `ink-firmware-build-logs` 及各自 `-n16r8` 变体提供构建、merge-bin、大小报告及 IDF 日志。
+
+四套固件的 Flash / PSRAM 规格不能互刷：4MB 设备不要使用 n16r8 产物，反之亦然；Ink 与 Ark 的 UI 不同，Android 应用按固件工程名选择对应 OTA 清单，ForFilm 网页按设备 `0x56` 回包的工程名自动选择 Ink 或 Ark 清单与镜像。
 
 ## 经典固件 Pro 全屏幕 × 双硬件规格
 

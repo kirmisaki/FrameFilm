@@ -8,7 +8,7 @@ from pathlib import Path
 import ark_firmware_manifest as m
 
 
-def image(variant):
+def image(variant, project='frame_film_ark'):
     target, flash, psram, bus = m.TARGETS[variant]
     value = bytearray(512)
     value[0] = 0xe9
@@ -16,7 +16,7 @@ def image(variant):
     struct.pack_into('<I', value, 28, 320)
     struct.pack_into('<I', value, 32, 0xabcd5432)
     value[48:54] = b'3.2.5\0'
-    value[80:95] = b'frame_film_ark\0'
+    value[80:80+len(project)+1] = project.encode() + b'\0'
     value[176:208] = bytes(range(1, 33))
     value[288:296] = b'FFARKHW1'
     value[296:298] = bytes([1, 64])
@@ -40,6 +40,42 @@ class ManifestTest(unittest.TestCase):
             for item in first['firmwares']:
                 self.assertEqual(item, m.inspect_image(out/item['asset']))
             self.assertEqual(json.loads((out/'framefilm-ark-firmware.json').read_text()), first)
+
+    def test_ink_project_requires_matching_expected_project(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder) / 'ink.bin'
+            p.write_bytes(image('n4r2', 'frame_film_ink'))
+            item = m.inspect_image(p, 'frame_film_ink')
+            self.assertEqual(item['asset'], 'frame_film_ink-n4r2.bin')
+            self.assertEqual(item['targetId'], 'ark-esp32s3-n4r2')
+            with self.assertRaises(ValueError):
+                m.inspect_image(p)
+            p.write_bytes(image('n4r2'))
+            with self.assertRaises(ValueError):
+                m.inspect_image(p, 'frame_film_ink')
+            p.write_bytes(image('n4r2', 'frame_film_other'))
+            with self.assertRaises(ValueError):
+                m.inspect_image(p, 'frame_film_ink')
+
+    def test_generate_ink_manifest_and_assets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            paths = {}
+            for variant in m.TARGETS:
+                path = root / (variant + '.bin')
+                path.write_bytes(image(variant, 'frame_film_ink'))
+                paths[variant] = path
+            out = root / 'release'
+            manifest = m.generate(paths, out, 'frame_film_ink')
+            self.assertEqual(manifest['project'], 'frame_film_ink')
+            self.assertEqual([item['asset'] for item in manifest['firmwares']],
+                             ['frame_film_ink-n4r2.bin', 'frame_film_ink-n16r8.bin'])
+            self.assertEqual(json.loads((out / 'framefilm-ink-firmware.json').read_text()), manifest)
+            self.assertTrue((out / 'frame_film_ink-n4r2.bin').exists())
+            self.assertFalse((out / 'framefilm-ark-firmware.json').exists())
+            with self.assertRaises(ValueError):
+                m.generate(paths, root / 'wrong', 'frame_film_ark')
+            self.assertFalse((root / 'wrong').exists())
 
     def test_wrong_missing_truncated_and_conflicting_targets(self):
         with tempfile.TemporaryDirectory() as folder:

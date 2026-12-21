@@ -21,8 +21,10 @@ def release(tag, published, files, prerelease=False):
 
 class FirmwareMirrorTest(unittest.TestCase):
     def test_catalog_contains_the_matching_downloads_for_each_channel(self):
-        ark = release('ark-2026.11.09.1', '2026-11-09T00:00:00Z', mirror.ARK_FILES | {'app.apk'})
-        ci = release(mirror.ARK_CI_TAG, '2026-11-10T00:00:00Z', mirror.ARK_FILES, prerelease=True)
+        ark = release('ark-2026.11.09.1', '2026-11-09T00:00:00Z',
+                      mirror.ARK_FILES | mirror.INK_FILES | {'app.apk'})
+        ci = release(mirror.ARK_CI_TAG, '2026-11-10T00:00:00Z',
+                     mirror.ARK_FILES | mirror.INK_FILES, prerelease=True)
         flash = 'frame_film_pro_n4r2_e6-3.70-720x480-flash.bin'
         ota = flash.replace('-flash.bin', '-ota.bin')
         classic = release('frame-film-v2026.11.07.1', '2026-11-07T00:00:00Z',
@@ -41,6 +43,8 @@ class FirmwareMirrorTest(unittest.TestCase):
             output = Path(temporary)
             mirror.build_mirror(output)
             catalog = json.loads((output / 'catalog.json').read_text(encoding='utf-8'))
+            self.assertEqual(catalog['inkFormal']['tag_name'], ark['tag_name'])
+            self.assertEqual(catalog['inkCi']['tag_name'], ci['tag_name'])
             for key, expected in [('arkFormal', ark), ('arkCi', ci),
                                   ('classicFormal', classic), ('classicCi', classic_ci),
                                   ('bluinkFormal', bluink), ('bluinkCi', bluink_ci)]:
@@ -52,6 +56,22 @@ class FirmwareMirrorTest(unittest.TestCase):
                     else:
                         self.assertEqual(file.read_bytes(), asset['name'].encode())
             self.assertFalse((output / ark['tag_name'] / 'app.apk').exists())
+            for name in mirror.INK_FILES:
+                self.assertEqual((output / ark['tag_name'] / name).read_bytes(), name.encode())
+
+    def test_channels_without_ink_assets_are_skipped(self):
+        ark = release('ark-2026.11.09.1', '2026-11-09T00:00:00Z', mirror.ARK_FILES)
+        ci = release(mirror.ARK_CI_TAG, '2026-11-10T00:00:00Z', mirror.ARK_FILES, prerelease=True)
+        with TemporaryDirectory() as temporary, \
+                patch.object(mirror, 'get_release_json', side_effect=[[ci, ark], ci]), \
+                patch.object(mirror, 'get_release_by_tag', return_value=None), \
+                patch.object(mirror, 'download_asset', side_effect=lambda tag, asset: asset['name'].encode()):
+            output = Path(temporary)
+            mirror.build_mirror(output)
+            catalog = json.loads((output / 'catalog.json').read_text(encoding='utf-8'))
+            self.assertEqual(catalog['arkFormal']['tag_name'], ark['tag_name'])
+            self.assertIsNone(catalog['inkFormal'])
+            self.assertIsNone(catalog['inkCi'])
 
     def test_bad_bytes_prevent_new_catalog(self):
         ark = release('ark-2026.11.09.1', '2026-11-09T00:00:00Z', mirror.ARK_FILES)

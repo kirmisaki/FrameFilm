@@ -88,7 +88,10 @@ jobs:
               complete=true
               for asset in frame_film_ark-n4r2.bin frame_film_ark-n16r8.bin \
                 frame_film_ark-n4r2-flash.bin frame_film_ark-n16r8-flash.bin \
-                framefilm-ark-firmware.json framefilm-ark-flutter.apk framefilm-ark-flutter.json; do
+                frame_film_ink-n4r2.bin frame_film_ink-n16r8.bin \
+                frame_film_ink-n4r2-flash.bin frame_film_ink-n16r8-flash.bin \
+                framefilm-ark-firmware.json framefilm-ink-firmware.json \
+                framefilm-ark-flutter.apk framefilm-ark-flutter.json; do
                 if ! jq -e --arg name "$asset" \
                   'any(.assets[]; .name == $name and .state == "uploaded" and .size > 0)' \
                   "$RUNNER_TEMP/ark-release.json" >/dev/null; then
@@ -96,7 +99,7 @@ jobs:
                 fi
               done
               if [ "$complete" = true ]; then
-                echo "Release $TAG already has all Ark assets; build remains CI-only."
+                echo "Release $TAG already has all firmware assets; build remains CI-only."
                 exit 0
               fi
               echo "Release $TAG is incomplete; restoring assets."
@@ -278,7 +281,7 @@ jobs:
         shell: bash
         run: rm -f "$RUNNER_TEMP/ark-release.jks" app/flutter_app/android/key.properties
   firmware:
-    name: Ark ESP32-S3 firmware (${{ matrix.variant.name }})
+    name: ESP32-S3 firmware (${{ matrix.variant.ui }} ${{ matrix.variant.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     needs: plan
@@ -287,14 +290,30 @@ jobs:
       fail-fast: false
       matrix:
         variant:
-          - name: n4r2
+          - ui: ark
+            app: frame_film_ark
+            name: n4r2
             suffix: ''
             build_dir: build_ark_n4r2
             sdkconfig: sdkconfig_ark_n4r2
-          - name: n16r8
+          - ui: ark
+            app: frame_film_ark
+            name: n16r8
             suffix: -n16r8
             build_dir: build_ark_n16r8
             sdkconfig: sdkconfig_ark_n16r8
+          - ui: ink
+            app: frame_film_ink
+            name: n4r2
+            suffix: ''
+            build_dir: build_ink_n4r2
+            sdkconfig: sdkconfig_ink_n4r2
+          - ui: ink
+            app: frame_film_ink
+            name: n16r8
+            suffix: -n16r8
+            build_dir: build_ink_n16r8
+            sdkconfig: sdkconfig_ink_n16r8
     defaults:
       run:
         shell: bash
@@ -303,11 +322,12 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan.outputs.source_ref }}
-      - name: Build Ark ${{ matrix.variant.name }} and size report
+      - name: Build ${{ matrix.variant.ui }} ${{ matrix.variant.name }} and size report
         env:
           BUILD_DIR: ${{ matrix.variant.build_dir }}
           SDKCONFIG_FILE: ${{ matrix.variant.sdkconfig }}
-          FLASH_NAME: frame_film_ark-${{ matrix.variant.name }}-flash.bin
+          APP_NAME: ${{ matrix.variant.app }}
+          FLASH_NAME: ${{ matrix.variant.app }}-${{ matrix.variant.name }}-flash.bin
           VARIANT_NAME: ${{ matrix.variant.name }}
         run: |
           set -euo pipefail
@@ -316,24 +336,24 @@ jobs:
           idf.py --version 2>&1 | tee ci-logs/idf-version.log
           idf.py -B "$BUILD_DIR" -D "SDKCONFIG=$PWD/$SDKCONFIG_FILE" build 2>&1 | tee ci-logs/build.log
           idf.py -B "$BUILD_DIR" size 2>&1 | tee ci-logs/size.log
-          PYTHONPATH=../../tools/ci python -c 'import json,sys; from ark_firmware_manifest import inspect_image; m=inspect_image(sys.argv[1]); assert m["targetId"]=="ark-esp32s3-"+sys.argv[2]; print(json.dumps(m,indent=2))' "$BUILD_DIR/frame_film_ark.bin" "$VARIANT_NAME" | tee ci-logs/hardware.json
+          PYTHONPATH=../../tools/ci python -c 'import json,sys; from ark_firmware_manifest import inspect_image; m=inspect_image(sys.argv[1], sys.argv[3]); assert m["targetId"]=="ark-esp32s3-"+sys.argv[2]; print(json.dumps(m,indent=2))' "$BUILD_DIR/$APP_NAME.bin" "$VARIANT_NAME" "$APP_NAME" | tee ci-logs/hardware.json
           idf.py -B "$BUILD_DIR" merge-bin -f raw -o "$FLASH_NAME" 2>&1 | tee ci-logs/merge.log
-      - name: Upload Ark OTA image
+      - name: Upload ${{ matrix.variant.ui }} OTA image
         uses: actions/upload-artifact@v7
         with:
-          name: ark-firmware-ota${{ matrix.variant.suffix }}
+          name: ${{ matrix.variant.ui }}-firmware-ota${{ matrix.variant.suffix }}
           if-no-files-found: error
-          path: firmware/frame_film_ark/${{ matrix.variant.build_dir }}/frame_film_ark.bin
-      - name: Upload complete Ark serial flash image
+          path: firmware/frame_film_ark/${{ matrix.variant.build_dir }}/${{ matrix.variant.app }}.bin
+      - name: Upload ${{ matrix.variant.ui }} complete serial flash image
         uses: actions/upload-artifact@v7
         with:
-          name: ark-firmware-flash-${{ matrix.variant.name }}
+          name: ${{ matrix.variant.ui }}-firmware-flash-${{ matrix.variant.name }}
           if-no-files-found: error
-          path: firmware/frame_film_ark/${{ matrix.variant.build_dir }}/frame_film_ark-${{ matrix.variant.name }}-flash.bin
-      - name: Upload Ark debug files
+          path: firmware/frame_film_ark/${{ matrix.variant.build_dir }}/${{ matrix.variant.app }}-${{ matrix.variant.name }}-flash.bin
+      - name: Upload ${{ matrix.variant.ui }} debug files
         uses: actions/upload-artifact@v7
         with:
-          name: ark-firmware-debug${{ matrix.variant.suffix }}
+          name: ${{ matrix.variant.ui }}-firmware-debug${{ matrix.variant.suffix }}
           if-no-files-found: error
           path: |
             firmware/frame_film_ark/${{ matrix.variant.build_dir }}/bootloader/bootloader.bin
@@ -341,21 +361,21 @@ jobs:
             firmware/frame_film_ark/${{ matrix.variant.build_dir }}/ota_data_initial.bin
             firmware/frame_film_ark/${{ matrix.variant.build_dir }}/flasher_args.json
             firmware/frame_film_ark/${{ matrix.variant.build_dir }}/flash_args
-            firmware/frame_film_ark/${{ matrix.variant.build_dir }}/frame_film_ark.elf
-            firmware/frame_film_ark/${{ matrix.variant.build_dir }}/frame_film_ark.map
+            firmware/frame_film_ark/${{ matrix.variant.build_dir }}/${{ matrix.variant.app }}.elf
+            firmware/frame_film_ark/${{ matrix.variant.build_dir }}/${{ matrix.variant.app }}.map
             firmware/frame_film_ark/${{ matrix.variant.sdkconfig }}
-      - name: Upload Ark build logs
+      - name: Upload ${{ matrix.variant.ui }} build logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ark-firmware-build-logs${{ matrix.variant.suffix }}
+          name: ${{ matrix.variant.ui }}-firmware-build-logs${{ matrix.variant.suffix }}
           if-no-files-found: ignore
           path: |
             firmware/frame_film_ark/ci-logs/
             firmware/frame_film_ark/${{ matrix.variant.build_dir }}/log/
 
   ci_release:
-    name: Publish Ark CI prerelease
+    name: Publish FrameFilm CI prerelease
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [plan, firmware]
     runs-on: ubuntu-24.04
@@ -384,6 +404,26 @@ jobs:
         with:
           name: ark-firmware-flash-n16r8
           path: ci-input/flash-n16r8
+      - name: Download this run's Ink n4r2 OTA image
+        uses: actions/download-artifact@v8
+        with:
+          name: ink-firmware-ota
+          path: ci-input/ink-n4r2
+      - name: Download this run's Ink n16r8 OTA image
+        uses: actions/download-artifact@v8
+        with:
+          name: ink-firmware-ota-n16r8
+          path: ci-input/ink-n16r8
+      - name: Download this run's Ink n4r2 complete image
+        uses: actions/download-artifact@v8
+        with:
+          name: ink-firmware-flash-n4r2
+          path: ci-input/ink-flash-n4r2
+      - name: Download this run's Ink n16r8 complete image
+        uses: actions/download-artifact@v8
+        with:
+          name: ink-firmware-flash-n16r8
+          path: ci-input/ink-flash-n16r8
       - name: Prepare CI assets
         run: |
           set -euo pipefail
@@ -391,7 +431,13 @@ jobs:
             --n4r2 ci-input/n4r2/frame_film_ark.bin \
             --n16r8 ci-input/n16r8/frame_film_ark.bin \
             --output ci-firmware
-          cp ci-input/flash-n4r2/*.bin ci-input/flash-n16r8/*.bin ci-firmware/
+          python3 tools/ci/ark_firmware_manifest.py \
+            --project frame_film_ink \
+            --n4r2 ci-input/ink-n4r2/frame_film_ink.bin \
+            --n16r8 ci-input/ink-n16r8/frame_film_ink.bin \
+            --output ci-firmware
+          cp ci-input/flash-n4r2/*.bin ci-input/flash-n16r8/*.bin \
+             ci-input/ink-flash-n4r2/*.bin ci-input/ink-flash-n16r8/*.bin ci-firmware/
       - name: Publish rolling CI prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -402,21 +448,28 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo 'Ark CI build (development only; rebuilt on every main push).'
+            echo 'FrameFilm Ark / Ink CI build (development only; rebuilt on every main push).'
             echo
             echo "Source commit: $SHA"
             echo "Built at: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
             echo
-            echo 'OTA: use the hardware-matched frame_film_ark-n4r2.bin or frame_film_ark-n16r8.bin.'
+            echo 'ARK OTA: use the hardware-matched frame_film_ark-n4r2.bin or frame_film_ark-n16r8.bin.'
+            echo 'INK OTA: use the hardware-matched frame_film_ink-n4r2.bin or frame_film_ink-n16r8.bin.'
             echo 'USB serial: use the hardware-matched *-flash.bin as a merged image at 0x0.'
             echo
             echo '<!-- framefilm-ark-firmware:v1'
             cat ci-firmware/framefilm-ark-firmware.json
             echo '-->'
+            echo
+            echo '<!-- framefilm-ink-firmware:v1'
+            cat ci-firmware/framefilm-ink-firmware.json
+            echo '-->'
           } > ci-notes.md
           assets=(ci-firmware/frame_film_ark-n4r2.bin ci-firmware/frame_film_ark-n16r8.bin
                   ci-firmware/frame_film_ark-n4r2-flash.bin ci-firmware/frame_film_ark-n16r8-flash.bin
-                  ci-firmware/framefilm-ark-firmware.json)
+                  ci-firmware/frame_film_ink-n4r2.bin ci-firmware/frame_film_ink-n16r8.bin
+                  ci-firmware/frame_film_ink-n4r2-flash.bin ci-firmware/frame_film_ink-n16r8-flash.bin
+                  ci-firmware/framefilm-ark-firmware.json ci-firmware/framefilm-ink-firmware.json)
           release_status="$(curl --silent --show-error --location \
             --output "$RUNNER_TEMP/ark-ci-release.json" --write-out '%{http_code}' \
             --header "Authorization: Bearer $GH_TOKEN" \
@@ -425,25 +478,25 @@ jobs:
           case "$release_status" in
             200)
               gh release upload "$TAG" "${assets[@]}" --repo "$GH_REPO" --clobber
-              gh release edit "$TAG" --repo "$GH_REPO" --title 'Ark CI latest' --notes-file ci-notes.md
+              gh release edit "$TAG" --repo "$GH_REPO" --title 'FrameFilm CI latest' --notes-file ci-notes.md
               ;;
             404)
               existing="$(git ls-remote --tags --refs origin "refs/tags/$TAG" | cut -f1)"
               if [ -n "$existing" ]; then
                 gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
                   --prerelease --latest=false \
-                  --title 'Ark CI latest' --notes-file ci-notes.md
+                  --title 'FrameFilm CI latest' --notes-file ci-notes.md
               else
                 gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
                   --target "$SHA" --prerelease --latest=false \
-                  --title 'Ark CI latest' --notes-file ci-notes.md
+                  --title 'FrameFilm CI latest' --notes-file ci-notes.md
               fi
               ;;
             *) echo "::error::GitHub release lookup failed: HTTP $release_status"; exit 1 ;;
           esac
 
   release:
-    name: Publish Ark firmware and app
+    name: Publish FrameFilm firmware and app
     if: needs.plan.outputs.publish == 'true'
     needs: [plan, firmware, android]
     runs-on: ubuntu-24.04
@@ -474,6 +527,26 @@ jobs:
         with:
           name: ark-firmware-flash-n16r8
           path: release-firmware
+      - name: Download this run's Ink n4r2 firmware
+        uses: actions/download-artifact@v8
+        with:
+          name: ink-firmware-ota
+          path: release-input/ink-n4r2
+      - name: Download this run's Ink n16r8 firmware
+        uses: actions/download-artifact@v8
+        with:
+          name: ink-firmware-ota-n16r8
+          path: release-input/ink-n16r8
+      - name: Download this run's Ink n4r2 complete image
+        uses: actions/download-artifact@v8
+        with:
+          name: ink-firmware-flash-n4r2
+          path: release-firmware
+      - name: Download this run's Ink n16r8 complete image
+        uses: actions/download-artifact@v8
+        with:
+          name: ink-firmware-flash-n16r8
+          path: release-firmware
       - name: Download this run's app
         uses: actions/download-artifact@v8
         with:
@@ -494,14 +567,26 @@ jobs:
             --n4r2 release-input/n4r2/frame_film_ark.bin \
             --n16r8 release-input/n16r8/frame_film_ark.bin \
             --output release-firmware
+          python3 tools/ci/ark_firmware_manifest.py \
+            --project frame_film_ink \
+            --n4r2 release-input/ink-n4r2/frame_film_ink.bin \
+            --n16r8 release-input/ink-n16r8/frame_film_ink.bin \
+            --output release-firmware
           image_n4=release-firmware/frame_film_ark-n4r2.bin
           image_n16=release-firmware/frame_film_ark-n16r8.bin
           flash_n4=release-firmware/frame_film_ark-n4r2-flash.bin
           flash_n16=release-firmware/frame_film_ark-n16r8-flash.bin
           firmware_metadata=release-firmware/framefilm-ark-firmware.json
+          ink_image_n4=release-firmware/frame_film_ink-n4r2.bin
+          ink_image_n16=release-firmware/frame_film_ink-n16r8.bin
+          ink_flash_n4=release-firmware/frame_film_ink-n4r2-flash.bin
+          ink_flash_n16=release-firmware/frame_film_ink-n16r8-flash.bin
+          ink_metadata=release-firmware/framefilm-ink-firmware.json
           apk="$(find app-release-input -type f -name framefilm-ark-flutter.apk -print -quit)"
           metadata="$(find app-release-input -type f -name framefilm-ark-flutter.json -print -quit)"
-          assets=("$image_n4" "$image_n16" "$flash_n4" "$flash_n16" "$firmware_metadata" "$apk" "$metadata")
+          assets=("$image_n4" "$image_n16" "$flash_n4" "$flash_n16" "$firmware_metadata" \
+                  "$ink_image_n4" "$ink_image_n16" "$ink_flash_n4" "$ink_flash_n16" "$ink_metadata" \
+                  "$apk" "$metadata")
           for asset in "${assets[@]}"; do
             test -s "$asset" || { echo "::error::Missing release asset: $asset"; exit 1; }
           done
@@ -512,22 +597,34 @@ jobs:
           digest_n16="$(sha256sum "$image_n16" | cut -d ' ' -f 1)"
           digest_flash_n4="$(sha256sum "$flash_n4" | cut -d ' ' -f 1)"
           digest_flash_n16="$(sha256sum "$flash_n16" | cut -d ' ' -f 1)"
+          digest_ink_n4="$(sha256sum "$ink_image_n4" | cut -d ' ' -f 1)"
+          digest_ink_n16="$(sha256sum "$ink_image_n16" | cut -d ' ' -f 1)"
+          digest_ink_flash_n4="$(sha256sum "$ink_flash_n4" | cut -d ' ' -f 1)"
+          digest_ink_flash_n16="$(sha256sum "$ink_flash_n16" | cut -d ' ' -f 1)"
           cat >> release-notes.md <<EOF
 
           Source commit: $(git rev-parse HEAD)
-          N4R2 OTA SHA256: ${digest_n4}
-          N16R8 OTA SHA256: ${digest_n16}
-          N4R2 complete serial image SHA256: ${digest_flash_n4}
-          N16R8 complete serial image SHA256: ${digest_flash_n16}
+          Ark N4R2 OTA SHA256: ${digest_n4}
+          Ark N16R8 OTA SHA256: ${digest_n16}
+          Ark N4R2 complete serial image SHA256: ${digest_flash_n4}
+          Ark N16R8 complete serial image SHA256: ${digest_flash_n16}
+          Ink N4R2 OTA SHA256: ${digest_ink_n4}
+          Ink N16R8 OTA SHA256: ${digest_ink_n16}
+          Ink N4R2 complete serial image SHA256: ${digest_ink_flash_n4}
+          Ink N16R8 complete serial image SHA256: ${digest_ink_flash_n16}
 
-          OTA: use the hardware-matched frame_film_ark-n4r2.bin or frame_film_ark-n16r8.bin.
+          Ark OTA: use the hardware-matched frame_film_ark-n4r2.bin or frame_film_ark-n16r8.bin.
+          Ink OTA: use the hardware-matched frame_film_ink-n4r2.bin or frame_film_ink-n16r8.bin.
           USB serial: use the hardware-matched *-flash.bin as a merged image at 0x0.
-          framefilm-ark-firmware.json maps actual image hardware descriptors to their compatible device targets.
+          framefilm-ark-firmware.json / framefilm-ink-firmware.json map actual image hardware descriptors to their compatible device targets.
           The app checks framefilm-ark-flutter.json for versionCode; firmware updates use the ELF build fingerprint.
           EOF
           {
             printf '\n<!-- framefilm-ark-firmware:v1\n'
             cat "$firmware_metadata"
+            printf '%s\n' '-->'
+            printf '\n<!-- framefilm-ink-firmware:v1\n'
+            cat "$ink_metadata"
             printf '%s\n' '-->'
           } >> release-notes.md
           release_status="$(curl --silent --show-error --location \
@@ -543,14 +640,15 @@ jobs:
                   "$RUNNER_TEMP/ark-release.json" >/dev/null
               }
               core_complete=true
-              for asset in "$image_n4" "$image_n16" "$firmware_metadata" "$apk" "$metadata"; do
+              for asset in "$image_n4" "$image_n16" "$firmware_metadata" \
+                "$ink_image_n4" "$ink_image_n16" "$ink_metadata" "$apk" "$metadata"; do
                 if ! published_asset_exists "${asset##*/}"; then
                   core_complete=false
                 fi
               done
               if [ "$core_complete" = true ]; then
                 missing_flash=()
-                for asset in "$flash_n4" "$flash_n16"; do
+                for asset in "$flash_n4" "$flash_n16" "$ink_flash_n4" "$ink_flash_n16"; do
                   if ! published_asset_exists "${asset##*/}"; then
                     missing_flash+=("$asset")
                   fi

@@ -23,6 +23,13 @@ ARK_FILES = {
     'frame_film_ark-n16r8.bin',
     'frame_film_ark-n16r8-flash.bin',
 }
+INK_FILES = {
+    'framefilm-ink-firmware.json',
+    'frame_film_ink-n4r2.bin',
+    'frame_film_ink-n4r2-flash.bin',
+    'frame_film_ink-n16r8.bin',
+    'frame_film_ink-n16r8-flash.bin',
+}
 CLASSIC_MANIFEST = 'framefilm-classic-firmware.json'
 CLASSIC_IMAGE = re.compile(r'frame_film_pro_[a-z0-9_.-]+-(?:ota|flash)\.bin')
 BLUINK_MANIFEST = 'framefilm-bluink-firmware.json'
@@ -83,7 +90,7 @@ def download_asset(tag, asset):
         return response.read(asset['size'] + 1)
 
 
-def mirror_release(output, release, kind='ark'):
+def mirror_release(output, release, kind='ark', optional=False):
     if release is None:
         return None
 
@@ -97,6 +104,8 @@ def mirror_release(output, release, kind='ark'):
             relevant = name == CLASSIC_MANIFEST or CLASSIC_IMAGE.fullmatch(name)
         elif kind == 'bluink':
             relevant = name in (BLUINK_MANIFEST, BLUINK_OTA, BLUINK_FLASH)
+        elif kind == 'ink':
+            relevant = name in INK_FILES
         else:
             relevant = name in ARK_FILES
         if not relevant:
@@ -111,10 +120,16 @@ def mirror_release(output, release, kind='ark'):
     elif kind == 'bluink':
         required = {BLUINK_MANIFEST, BLUINK_OTA, BLUINK_FLASH}
         missing_flash = False
+    elif kind == 'ink':
+        required = INK_FILES
+        missing_flash = False
     else:
         required = ARK_FILES
         missing_flash = False
     if required - assets.keys() or missing_flash:
+        if optional:
+            print(f'{tag} has no complete {kind} firmware release; channel skipped', flush=True)
+            return None
         raise ValueError(f'{tag} does not have a complete firmware release')
 
     directory = output / tag
@@ -139,9 +154,13 @@ def mirror_release(output, release, kind='ark'):
 
 def build_mirror(output):
     releases = get_release_json('?per_page=100')
+    formal = latest_formal(releases, classic=False)
+    ci = get_ci_release()
     catalog = {
-        'arkFormal': mirror_release(output, latest_formal(releases, classic=False)),
-        'arkCi': mirror_release(output, get_ci_release()),
+        'arkFormal': mirror_release(output, formal),
+        'arkCi': mirror_release(output, ci),
+        'inkFormal': mirror_release(output, formal, kind='ink', optional=True),
+        'inkCi': mirror_release(output, ci, kind='ink', optional=True),
         'classicFormal': mirror_release(output, latest_formal(releases, classic=True), kind='classic'),
         'classicCi': mirror_release(output, get_release_by_tag(CLASSIC_CI_TAG), kind='classic'),
         'bluinkFormal': mirror_release(output, latest_bluink(releases), kind='bluink'),
