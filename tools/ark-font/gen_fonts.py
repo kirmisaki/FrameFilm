@@ -30,7 +30,7 @@ TITLE = ROOT / "assets/fonts/NotoSansCJKsc-Bold.otf"
 # 上屏时只会缺字形）。
 LARGE_TEXT = {
     24: " 图片通行证模板时钟动图设置卡包宠物游戏",
-    36: " 通行证已休眠",
+    36: " 通行证已休眠系统设置",
 }
 LARGE_TEXT_NFC = {
     24: "喂食正餐零食猜大小状态已离开得分第▲▼0123456789/喔Ink"

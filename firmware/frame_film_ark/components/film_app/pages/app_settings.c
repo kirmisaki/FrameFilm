@@ -50,6 +50,10 @@
 #include "ui_conf.h"    /* UI_CMD_DATA_MAX（快照尺寸断言） */
 #include "ui_ops.h"
 #include "ui_fonts.h"
+#if CONFIG_FILM_UI_INK
+#include "ui_display.h"     /* 彩底页：进入时刷一次 ColorFast 外框，卡内走 mono 差分 */
+#include "ui_bg.h"          /* ui_bg_menu：复用主菜单的纸板 / 白卡套 / 黄卡活区 */
+#endif
 #include "app_typography.h"
 #include "app_shell.h"
 #include "app_image.h"      /* 图片 app 参数 TAG / 取值范围（app 参数行用） */
@@ -76,6 +80,28 @@
 #define ROW_H               (28)     // 行高（19 行及以下，分节标题缩为 17px）
 #endif
 #define Y_LIST              (66)     // 列表起点（表头 + 分节标题之下）
+
+#if CONFIG_FILM_UI_INK
+/* ---- Ink 墨水屏冰箱贴：设置页复用主菜单的外框（ui_bg_menu）与黄卡活区 ----
+ * 黄卡局部坐标 CARD_X/Y = 24,76，432x588。所有动态控件都必须落在黄卡内：
+ * mono 差分擦墨会留下黄底残影，落在卡外（纸板底/白卡套）就是擦不掉的脏印。 */
+#define INK_CARD_X          (24)
+#define INK_CARD_Y          (76)
+#define INK_CARD_W          (432)
+#define INK_CARD_H          (588)
+#define INK_HEAD_Y          (10)     // 卡头
+#define INK_HEAD_H          (46)
+#define INK_PERF_Y          (58)     // 卡头下的齿孔点线
+#define INK_LIST_Y          (66)     // 列表起点（点线之下）
+#define INK_LIST_BOTTOM     (INK_CARD_H - 10)
+#define INK_LIST_H          (INK_LIST_BOTTOM - INK_LIST_Y)   // 512
+#define INK_ROW_H           (28)     // 行高：一页放不下的分节直接翻页
+#define INK_SEC_H           (20)
+#define INK_SEC_GAP         (4)
+#define INK_BAT_TRACK_W     (62)
+#define INK_BAT_TRACK_H     (12)
+#define INK_BAT_FILL_W      (INK_BAT_TRACK_W - 4)
+#endif
 
 /* BATTERY 行的电量条几何：外框 62 宽（含 1px 描边），填充按内宽 60 按比例给 */
 #define SET_BAR_TRACK_W     (62)
@@ -276,6 +302,27 @@ static lv_obj_t *m_row_idx_label = NULL;
 static lv_obj_t *m_head_label = NULL;
 static lv_obj_t *m_sec_label[3];
 
+#if CONFIG_FILM_UI_INK
+/** 分页结果：每页从第 first 行起连续显示 count 行（页首总带该节分节头） */
+typedef struct {
+    uint8_t first;
+    uint8_t count;
+} ink_page_t;
+
+static lv_obj_t *m_row_pill[SETTINGS_ROW_NUM];   // 入口行描边药丸（仅「关于」）
+static lv_obj_t *m_row_chev[SETTINGS_ROW_NUM];   // 循环取值行右箭头
+static lv_obj_t *m_ink_card = NULL;              // 黄卡容器（卡局部坐标）
+static lv_obj_t *m_ink_list = NULL;              // 当前页列表容器
+static lv_obj_t *m_ink_title = NULL;             // 卡头大标题
+static lv_obj_t *m_ink_idx = NULL;               // 行号 + 页码
+static lv_obj_t *m_ink_hint = NULL;              // 卡外底部提示（随语言重建彩底）
+static uint8_t m_ink_theme_live = 0;             // 彩底是否申请成功
+static uint8_t m_ink_lang = 0xFF;                // 上次上屏的语言（切语言要重刷彩底）
+static ink_page_t m_ink_pages[SETTINGS_ROW_NUM];
+static uint8_t m_ink_page_num = 1;
+static uint8_t m_ink_page = 0;
+#endif
+
 static app_shell_t m_shell;      // 顶部状态栏（数据复用设置快照，不额外往返）
 static settings_snapshot_t m_snap;
 /* 进页面时**不预选**：没有高亮条，第一次 UP/DOWN 才落到第一条可操作行 */
@@ -292,6 +339,10 @@ static lv_obj_t *m_upd_status;
 static lv_obj_t *m_upd_track;
 static lv_obj_t *m_upd_fill;
 static lv_obj_t *m_modal_hint;
+#if CONFIG_FILM_UI_INK
+static lv_obj_t *m_upd_tag;                   // 「CI / OK / ERR」小标（仅 Ink）
+static lv_obj_t *m_upd_tag_label;
+#endif
 static app_about_info_t m_about;
 static app_update_status_t m_upd;
 static atomic_uchar m_modal_active;
@@ -327,6 +378,17 @@ static void set_modal_open(void);
 static void set_modal_close(void);
 static void settings_about_push(void);
 static void settings_update_begin(void);
+#if CONFIG_FILM_UI_INK
+static void set_apply(void);
+static void set_ink_apply(void);
+static void set_ink_pages_build(void);
+static uint8_t set_ink_page_of(uint8_t row);
+static void set_ink_build_row(lv_obj_t *list, uint8_t idx, int32_t y);
+static void set_ink_build_list(void);
+static void set_ink_rebg(void);
+static void set_ink_ui_create(lv_obj_t *root);
+static void set_ink_modal_open(void);
+#endif
 
 static lv_obj_t *set_label(lv_obj_t *parent, const lv_font_t *font,
                            lv_color_t color, const char *txt)
@@ -1275,6 +1337,646 @@ static void settings_on_event(const app_event_t *e)
     }
 }
 
+#if CONFIG_FILM_UI_INK
+/*********************************************************************
+ * Ink 墨水屏冰箱贴：设置页（票根清单）
+ *
+ * 外框与主菜单共用 ui_bg_menu（纸板底 / 白卡套 / 黄卡活区），卡外只放
+ * 静态墨迹；黄卡内是可变的 mono 层。列表一页放不下时按分节边界翻页，
+ * 选中行跨页时自动翻到对应页。
+ *********************************************************************/
+
+static lv_obj_t *ink_box(lv_obj_t *parent, int x, int y, int w, int h)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+
+    lv_obj_remove_style_all(o);
+    lv_obj_set_scrollable(o, false);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, w, h);
+    return o;
+}
+
+static lv_obj_t *ink_fill_box(lv_obj_t *parent, int x, int y, int w, int h, int r)
+{
+    lv_obj_t *o = ink_box(parent, x, y, w, h);
+
+    lv_obj_set_style_bg_color(o, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(o, r, LV_PART_MAIN);
+    return o;
+}
+
+static lv_obj_t *ink_ring_box(lv_obj_t *parent, int x, int y, int w, int h, int r,
+                              int border_w)
+{
+    lv_obj_t *o = ink_box(parent, x, y, w, h);
+
+    lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(o, border_w, LV_PART_MAIN);
+    lv_obj_set_style_border_color(o, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_radius(o, r, LV_PART_MAIN);
+    return o;
+}
+
+static lv_obj_t *ink_pip(lv_obj_t *parent)
+{
+    lv_obj_t *p = ink_box(parent, 0, 0, 8, 8);
+
+    lv_obj_set_style_border_width(p, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(p, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(p, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(p, LV_OPA_TRANSP, LV_PART_MAIN);
+    return p;
+}
+
+/* 点线 / 齿孔线：`dash` 宽的点按 `gap` 间隔排开 */
+static void ink_dash_line(lv_obj_t *parent, int x, int y, int w, int h, int dash, int gap)
+{
+    int dx;
+
+    for(dx = 0; dx < w; dx += dash + gap)
+    {
+        int dw = dash;
+
+        if(dx + dw > w)
+        {
+            dw = w - dx;
+        }
+        if(dw < 2)
+        {
+            break;
+        }
+        (void)ink_fill_box(parent, x + dx, y, dw, h, (h > 2) ? (h / 2) : 1);
+    }
+}
+
+static lv_obj_t *ink_stat_label(lv_obj_t *parent, const char *txt)
+{
+    return set_label(parent, &lv_font_unscii_8, lv_color_black(), txt);
+}
+
+/* 黄卡右上角状态簇：WIFI / BT / NFC 指示 + 时间 + 电量（与主菜单同一套数据） */
+static void ink_build_status(lv_obj_t *card)
+{
+    /* 右边界与齿孔线右端对齐（418）；列距 2 让「三指示 + 时间 + 100%」共 ~182px 装进 192px */
+    lv_obj_t *row = ink_box(card, 226, 15, 192, 14);
+
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 2, LV_PART_MAIN);
+
+    memset(&m_shell, 0, sizeof(m_shell));
+    m_shell.wifi_label = ink_stat_label(row, "WIFI");
+    m_shell.wifi_pip = ink_pip(row);
+    m_shell.bt_label = ink_stat_label(row, "BT");
+    m_shell.bt_pip = ink_pip(row);
+    m_shell.nfc_label = ink_stat_label(row, "NFC");
+    m_shell.nfc_pip = ink_pip(row);
+    m_shell.time_label = ink_stat_label(row, "");
+    m_shell.bat_label = ink_stat_label(row, "--%");
+    app_shell_refresh_time(&m_shell);
+}
+
+/* 卡外静态墨迹：卡套/挂扣描边、FRIDGE TAG、底部操作提示（与主菜单一致） */
+static void ink_build_static(lv_obj_t *root)
+{
+    lv_obj_t *o;
+
+    (void)ink_ring_box(root, 12, 64, 456, 616, 44, 3);
+    (void)ink_ring_box(root, 193, 45, 46, 30, 11, 3);
+    (void)ink_ring_box(root, 210, 56, 12, 12, 6, 2);
+
+    o = set_label(root, &ui_font_14, lv_color_black(), "FRIDGE TAG");
+    lv_obj_set_style_text_letter_space(o, 3, LV_PART_MAIN);
+    lv_obj_set_pos(o, 22, 18);
+
+    m_ink_hint = set_label(root, &ui_font_18, lv_color_black(), "");
+    lv_obj_align(m_ink_hint, LV_ALIGN_BOTTOM_MID, 0, -8);
+}
+
+/* 卡头：SET 黑标 + 标题 + 状态簇 + 行号/页码 + 齿孔点线 */
+static void ink_build_header(lv_obj_t *card)
+{
+    lv_obj_t *chip = ink_fill_box(card, 14, 13, 54, 29, 9);
+    lv_obj_t *t = set_label(chip, &lv_font_unscii_16, lv_color_white(), "SET");
+
+    lv_obj_center(t);
+
+    m_ink_title = set_label(card, &ui_font_36, lv_color_black(), "");
+    lv_obj_set_pos(m_ink_title, 80, 8);
+
+    ink_build_status(card);
+
+    m_ink_idx = set_label(card, app_font_small(), lv_color_black(), "");
+    lv_obj_set_width(m_ink_idx, 192);
+    lv_obj_set_style_text_align(m_ink_idx, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+    lv_obj_set_pos(m_ink_idx, 226, 36);
+
+    ink_dash_line(card, 14, INK_PERF_Y, 404, 2, 8, 8);
+}
+
+/* 分节头：黑底编号 + 分节名 + 点线 + 小方点 */
+static void set_ink_build_section(lv_obj_t *list, uint8_t sec, int32_t y)
+{
+    lv_obj_t *sh = ink_box(list, 14, y, 404, INK_SEC_H);
+    lv_obj_t *no = ink_fill_box(sh, 0, 2, 26, 16, 4);
+    lv_obj_t *n = set_label(no, &lv_font_unscii_8, lv_color_white(), "");
+    lv_obj_t *name;
+    int dash_x = (app_language_get() == APP_LANGUAGE_EN) ? 116 : 100;
+
+    lv_label_set_text_fmt(n, "%02u", (unsigned)(sec + 1));
+    lv_obj_center(n);
+
+    name = set_label(sh, app_font_small(), lv_color_black(), "");
+    lv_obj_align(name, LV_ALIGN_LEFT_MID, 32, 0);
+    m_sec_label[sec] = name;
+
+    /* 英文分节名最长 10 字符（80px，止于 x=112），点线起点相应右移让开 */
+    ink_dash_line(sh, dash_x, 9, 382 - dash_x, 2, 6, 5);
+    (void)ink_fill_box(sh, 390, 7, 5, 5, 0);
+}
+
+/* 单行：电量条 / 开关 + 连接状态 / 循环取值 + 箭头 / 入口描边药丸 */
+static void set_ink_build_row(lv_obj_t *list, uint8_t idx, int32_t y)
+{
+    const settings_row_t *r = &ROWS[idx];
+    lv_obj_t *row = ink_box(list, 10, y, 412, INK_ROW_H);
+    lv_obj_t *k;
+    lv_obj_t *ptr;
+
+    lv_obj_set_style_radius(row, 6, LV_PART_MAIN);
+    m_rows[idx] = row;
+
+    ptr = set_label(row, &ui_font_14, lv_color_white(), "▶");
+    lv_obj_align(ptr, LV_ALIGN_LEFT_MID, 5, 0);
+    m_row_ptr[idx] = ptr;
+
+    k = set_label(row, app_font_small(), lv_color_black(),
+                  app_text(r->key, ROW_KEYS_EN[idx]));
+    lv_obj_align(k, LV_ALIGN_LEFT_MID, 20, 0);
+    m_row_key[idx] = k;
+
+    if(r->kind == SET_KIND_BAR)
+    {
+        lv_obj_t *track = ink_box(row, 0, 0, INK_BAT_TRACK_W, INK_BAT_TRACK_H);
+        lv_obj_t *fill;
+        lv_obj_t *v;
+
+        lv_obj_set_style_border_width(track, 1, LV_PART_MAIN);
+        lv_obj_set_style_border_color(track, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_radius(track, INK_BAT_TRACK_H / 2, LV_PART_MAIN);
+        lv_obj_align(track, LV_ALIGN_RIGHT_MID, -52, 0);
+
+        fill = ink_box(track, 0, 0, 0, INK_BAT_TRACK_H - 4);
+        lv_obj_set_style_radius(fill, (INK_BAT_TRACK_H - 4) / 2, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(fill, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_align(fill, LV_ALIGN_LEFT_MID, 1, 0);
+        m_row_fill[idx] = fill;
+
+        v = set_label(row, app_font_small(), lv_color_black(), "");
+        lv_obj_set_width(v, 38);
+        lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+        lv_obj_align(v, LV_ALIGN_RIGHT_MID, -8, 0);
+        m_row_val[idx] = v;
+    }
+    else if(r->kind == SET_KIND_TOGGLE)
+    {
+        lv_obj_t *tog = ink_box(row, 0, 0, 42, 20);
+        lv_obj_t *v;
+
+        lv_obj_set_style_border_width(tog, 1, LV_PART_MAIN);
+        lv_obj_set_style_border_color(tog, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_radius(tog, 10, LV_PART_MAIN);
+        lv_obj_align(tog, LV_ALIGN_RIGHT_MID, -8, 0);
+        m_row_tog[idx] = tog;
+
+        v = set_label(tog, app_font_small(), lv_color_black(), "");
+        lv_obj_center(v);
+        m_row_val[idx] = v;
+
+        if(r->field == F_WIFI_ON || r->field == F_BT_ON
+#if (SYS_NFC_ENABLE == 1)
+           || r->field == F_NFC
+#endif
+          )
+        {
+            lv_obj_t *st = set_label(row, app_font_small(), lv_color_black(), "");
+
+            lv_obj_align(st, LV_ALIGN_RIGHT_MID, -55, 0);
+            m_row_st[idx] = st;
+        }
+    }
+    else if(r->kind == SET_KIND_LINK)
+    {
+        lv_obj_t *pill = ink_box(row, 0, 0, 64, 22);
+        lv_obj_t *v;
+
+        lv_obj_set_style_border_width(pill, 1, LV_PART_MAIN);
+        lv_obj_set_style_border_color(pill, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_radius(pill, 11, LV_PART_MAIN);
+        lv_obj_align(pill, LV_ALIGN_RIGHT_MID, -8, 0);
+        m_row_pill[idx] = pill;
+
+        v = set_label(pill, app_font_small(), lv_color_black(), "");
+        lv_obj_center(v);
+        m_row_val[idx] = v;
+    }
+    else
+    {
+        lv_obj_t *v = set_label(row, app_font_small(), lv_color_black(), "");
+        lv_obj_t *chev;
+
+        lv_obj_set_width(v, 230);
+        lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+        lv_obj_align(v, LV_ALIGN_RIGHT_MID, -24, 0);
+        m_row_val[idx] = v;
+
+        chev = set_label(row, &ui_font_14, lv_color_black(), ">");
+        lv_obj_align(chev, LV_ALIGN_RIGHT_MID, -10, 0);
+        m_row_chev[idx] = chev;
+    }
+}
+
+/**
+ * @brief 计算分页：按分节边界整节翻页，页首自带所属分节头
+ *
+ * 行高放宽到 28px；一页装不下「整节 + 节内所有行」就整节翻到下一页，
+ * 不把同一分节拆到两页。满配 20 行时分成 15 + 5（第 2 / 3 节之间）；
+ * 17 行的精简配置分成 13 + 4（同样是第 2 / 3 节之间）。
+ */
+static void set_ink_pages_build(void)
+{
+    uint8_t i = 0;
+    uint8_t page = 0;
+
+    while(i < SETTINGS_ROW_NUM && page < SETTINGS_ROW_NUM)
+    {
+        uint8_t j = i;
+        int32_t h = 0;
+
+        while(j < SETTINGS_ROW_NUM)
+        {
+            uint8_t sec = ROWS[j].sec;
+            uint8_t k = j;
+            int32_t add = 0;
+
+            while(k < SETTINGS_ROW_NUM && ROWS[k].sec == sec)
+            {
+                k++;
+            }
+            /* 同一页里后续分节先留 4px 间隙，再算分节头 + 本节所有行 */
+            if(j != i)
+            {
+                add += INK_SEC_GAP;
+            }
+            add += INK_SEC_H + (int32_t)(k - j) * INK_ROW_H;
+            if(j > i && h + add > INK_LIST_H)
+            {
+                break;
+            }
+            h += add;
+            j = k;
+        }
+
+        m_ink_pages[page].first = i;
+        m_ink_pages[page].count = (uint8_t)(j - i);
+        page++;
+        i = j;
+    }
+
+    m_ink_page_num = page ? page : 1;
+    if(m_ink_page >= m_ink_page_num)
+    {
+        m_ink_page = (uint8_t)(m_ink_page_num - 1);
+    }
+}
+
+static uint8_t set_ink_page_of(uint8_t row)
+{
+    uint8_t p;
+
+    for(p = 0; p < m_ink_page_num; p++)
+    {
+        if(row >= m_ink_pages[p].first &&
+           row < (uint8_t)(m_ink_pages[p].first + m_ink_pages[p].count))
+        {
+            return p;
+        }
+    }
+    return m_ink_page;
+}
+
+/**
+ * @brief 重建当前页的列表控件（翻页时调用；旧页控件整棵删除）
+ */
+static void set_ink_build_list(void)
+{
+    uint8_t p = m_ink_page;
+    uint8_t cur_sec = 0xFF;
+    uint8_t first_sec = 1;
+    uint8_t n;
+    int32_t y = 0;
+
+    if(m_ink_list != NULL)
+    {
+        lv_obj_delete(m_ink_list);
+        m_ink_list = NULL;
+    }
+
+    memset(m_rows, 0, sizeof(m_rows));
+    memset(m_row_key, 0, sizeof(m_row_key));
+    memset(m_row_fill, 0, sizeof(m_row_fill));
+    memset(m_row_val, 0, sizeof(m_row_val));
+    memset(m_row_tog, 0, sizeof(m_row_tog));
+    memset(m_row_ptr, 0, sizeof(m_row_ptr));
+    memset(m_row_st, 0, sizeof(m_row_st));
+    memset(m_row_pill, 0, sizeof(m_row_pill));
+    memset(m_row_chev, 0, sizeof(m_row_chev));
+    memset(m_sec_label, 0, sizeof(m_sec_label));
+
+    m_ink_list = ink_box(m_ink_card, 0, INK_LIST_Y, INK_CARD_W, INK_LIST_H);
+
+    for(n = 0; n < m_ink_pages[p].count; n++)
+    {
+        uint8_t idx = (uint8_t)(m_ink_pages[p].first + n);
+        const settings_row_t *r = &ROWS[idx];
+
+        if(r->sec != cur_sec)
+        {
+            if(!first_sec)
+            {
+                y += INK_SEC_GAP;
+            }
+            first_sec = 0;
+            set_ink_build_section(m_ink_list, r->sec, y);
+            y += INK_SEC_H;
+            cur_sec = r->sec;
+        }
+        set_ink_build_row(m_ink_list, idx, y);
+        y += INK_ROW_H;
+    }
+}
+
+/* 重新生成并提交彩底：切语言后卡外静态提示变了，必须再走一次 ColorFast */
+static void set_ink_rebg(void)
+{
+    uint8_t *frame;
+
+    if(!m_ink_theme_live)
+    {
+        return;
+    }
+    frame = ui_display_bg_begin();
+    if(frame != NULL)
+    {
+        ui_bg_menu(frame);
+        ui_display_bg_commit();
+    }
+}
+
+/**
+ * @brief 按快照与当前选择刷新 Ink 页（只改黄卡内控件；卡外仅底部提示）
+ */
+static void set_ink_apply(void)
+{
+    uint8_t i;
+    uint8_t en = (app_language_get() == APP_LANGUAGE_EN);
+    uint8_t lang = app_language_get();
+
+    /* 语言切换：列表依赖当前语言（分节头点线起点、字体、键名/取值），整页重建一次 */
+    if(lang != m_ink_lang)
+    {
+        m_ink_lang = lang;
+        set_ink_build_list();
+        set_ink_rebg();
+    }
+
+    for(i = 0; i < SETTINGS_ROW_NUM; i++)
+    {
+        const settings_row_t *r = &ROWS[i];
+        int sel;
+        lv_color_t fg;
+
+        if(m_rows[i] == NULL)
+        {
+            continue;
+        }
+        sel = (i == m_sel);
+        fg = sel ? lv_color_white() : lv_color_black();
+
+        lv_obj_set_style_bg_opa(m_rows[i], sel ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(m_rows[i], lv_color_black(), LV_PART_MAIN);
+
+        if(m_row_ptr[i] != NULL)
+        {
+            lv_obj_set_hidden(m_row_ptr[i], !(sel && !row_is_ro(i)));
+        }
+        if(m_row_key[i] != NULL)
+        {
+            lv_obj_set_style_text_color(m_row_key[i], fg, LV_PART_MAIN);
+            lv_obj_set_style_text_font(m_row_key[i], app_font_small(), LV_PART_MAIN);
+            lv_label_set_text(m_row_key[i], app_text(r->key, ROW_KEYS_EN[i]));
+            lv_obj_align(m_row_key[i], LV_ALIGN_LEFT_MID, 20, 0);
+        }
+
+        if(r->kind == SET_KIND_BAR)
+        {
+            const char *txt = row_text(i);
+
+            if(m_row_fill[i] != NULL)
+            {
+                lv_obj_set_style_bg_color(m_row_fill[i], lv_color_black(), LV_PART_MAIN);
+                lv_obj_set_width(m_row_fill[i], (int32_t)(INK_BAT_FILL_W * m_snap.bat_pct / 100));
+            }
+            if(m_row_val[i] != NULL)
+            {
+                lv_obj_set_style_text_color(m_row_val[i], lv_color_black(), LV_PART_MAIN);
+                lv_obj_set_style_text_font(m_row_val[i], app_font_small_text(txt), LV_PART_MAIN);
+                lv_label_set_text(m_row_val[i], txt);
+            }
+        }
+        else if(r->kind == SET_KIND_TOGGLE)
+        {
+            uint8_t on = row_on(i);
+            const char *tog_txt = on ? app_text("开", "ON") : app_text("关", "OFF");
+
+            if(m_row_tog[i] != NULL)
+            {
+                lv_obj_set_style_border_color(m_row_tog[i], fg, LV_PART_MAIN);
+                lv_obj_set_style_bg_color(m_row_tog[i], fg, LV_PART_MAIN);
+                lv_obj_set_style_bg_opa(m_row_tog[i], on ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+            }
+            if(m_row_val[i] != NULL)
+            {
+                lv_label_set_text(m_row_val[i], tog_txt);
+                lv_obj_set_style_text_font(m_row_val[i], app_font_small_text(tog_txt), LV_PART_MAIN);
+                lv_obj_set_style_text_color(m_row_val[i],
+                                            on ? (sel ? lv_color_black() : lv_color_white()) : fg,
+                                            LV_PART_MAIN);
+            }
+            if(m_row_st[i] != NULL)
+            {
+                const char *st = row_text(i);
+
+                lv_obj_set_style_text_color(m_row_st[i], fg, LV_PART_MAIN);
+                lv_obj_set_style_text_font(m_row_st[i], app_font_small_text(st), LV_PART_MAIN);
+                lv_label_set_text(m_row_st[i], st);
+            }
+        }
+        else if(r->kind == SET_KIND_LINK)
+        {
+            const char *txt = app_text("查看 >", "OPEN >");
+
+            if(m_row_pill[i] != NULL)
+            {
+                lv_obj_set_style_border_color(m_row_pill[i], fg, LV_PART_MAIN);
+            }
+            if(m_row_val[i] != NULL)
+            {
+                lv_obj_set_style_text_color(m_row_val[i], fg, LV_PART_MAIN);
+                lv_obj_set_style_text_font(m_row_val[i], app_font_small_text(txt), LV_PART_MAIN);
+                lv_label_set_text(m_row_val[i], txt);
+            }
+        }
+        else
+        {
+            const char *txt = row_text(i);
+
+            if(m_row_val[i] != NULL)
+            {
+                lv_obj_set_style_text_color(m_row_val[i], fg, LV_PART_MAIN);
+                lv_obj_set_style_text_font(m_row_val[i], app_font_small_text(txt), LV_PART_MAIN);
+                lv_label_set_text(m_row_val[i], txt);
+            }
+            if(m_row_chev[i] != NULL)
+            {
+                lv_obj_set_style_text_color(m_row_chev[i], fg, LV_PART_MAIN);
+            }
+        }
+    }
+
+    if(m_ink_title != NULL)
+    {
+        lv_label_set_text(m_ink_title, app_text("系统设置", "SETTINGS"));
+        lv_obj_set_style_text_font(m_ink_title,
+                                   en ? &lv_font_montserrat_24 : &ui_font_36,
+                                   LV_PART_MAIN);
+        lv_obj_set_pos(m_ink_title, 80, en ? 14 : 8);
+    }
+
+    for(i = 0; i < 3; i++)
+    {
+        if(m_sec_label[i] != NULL)
+        {
+            lv_label_set_text(m_sec_label[i], app_text(SEC_TITLES[i], SEC_EN[i]));
+            lv_obj_set_style_text_font(m_sec_label[i], app_font_small(), LV_PART_MAIN);
+            lv_obj_align(m_sec_label[i], LV_ALIGN_LEFT_MID, 32, 0);
+        }
+    }
+
+    if(m_ink_idx != NULL)
+    {
+        lv_obj_set_style_text_font(m_ink_idx, app_font_small(), LV_PART_MAIN);
+        if(m_sel < SETTINGS_ROW_NUM)
+        {
+            if(m_ink_page_num > 1)
+            {
+                lv_label_set_text_fmt(m_ink_idx,
+                                      app_text("第 %02u / %02u 项 · %u/%u 页", "ROW %02u / %02u  P%u/%u"),
+                                      (unsigned)(m_sel + 1), (unsigned)SETTINGS_ROW_NUM,
+                                      (unsigned)(m_ink_page + 1), (unsigned)m_ink_page_num);
+            }
+            else
+            {
+                lv_label_set_text_fmt(m_ink_idx, app_text("第 %02u / %02u 项", "ROW %02u / %02u"),
+                                      (unsigned)(m_sel + 1), (unsigned)SETTINGS_ROW_NUM);
+            }
+        }
+        else
+        {
+            if(m_ink_page_num > 1)
+            {
+                lv_label_set_text_fmt(m_ink_idx,
+                                      app_text("未选 / %02u 项 · %u/%u 页", "ROW -- / %02u  P%u/%u"),
+                                      (unsigned)SETTINGS_ROW_NUM,
+                                      (unsigned)(m_ink_page + 1), (unsigned)m_ink_page_num);
+            }
+            else
+            {
+                lv_label_set_text_fmt(m_ink_idx, app_text("未选 / %02u 项", "ROW -- / %02u"),
+                                      (unsigned)SETTINGS_ROW_NUM);
+            }
+        }
+    }
+
+    if(m_ink_hint != NULL)
+    {
+        const char *hint = app_text("上下选择 · 确认修改 · 双击返回 · 长按休眠",
+                                    "UP/DOWN  ENTER TOGGLE  DBL EXIT  HOLD SLEEP");
+
+        lv_obj_set_style_text_font(m_ink_hint, en ? &lv_font_unscii_8 : &ui_font_18, LV_PART_MAIN);
+        lv_label_set_text(m_ink_hint, hint);
+        lv_obj_align(m_ink_hint, LV_ALIGN_BOTTOM_MID, 0, en ? -14 : -8);
+    }
+
+}
+
+static void set_ink_ui_create(lv_obj_t *root)
+{
+    uint8_t *frame;
+
+    sys_logi(APP_SET_TAG, "create ink settings page");
+
+    m_page_root = root;
+    m_sel = SET_SEL_NONE;
+    m_ink_page = 0;
+    m_ink_lang = app_language_get();
+    m_ink_theme_live = 0;
+    m_ink_card = NULL;
+    m_ink_list = NULL;
+    m_ink_title = NULL;
+    m_ink_idx = NULL;
+    m_ink_hint = NULL;
+    memset(m_rows, 0, sizeof(m_rows));
+    memset(m_row_key, 0, sizeof(m_row_key));
+    memset(m_row_fill, 0, sizeof(m_row_fill));
+    memset(m_row_val, 0, sizeof(m_row_val));
+    memset(m_row_tog, 0, sizeof(m_row_tog));
+    memset(m_row_ptr, 0, sizeof(m_row_ptr));
+    memset(m_row_st, 0, sizeof(m_row_st));
+    memset(m_row_pill, 0, sizeof(m_row_pill));
+    memset(m_row_chev, 0, sizeof(m_row_chev));
+    memset(m_sec_label, 0, sizeof(m_sec_label));
+
+    frame = ui_display_bg_begin();
+    if(frame != NULL)
+    {
+        ui_bg_menu(frame);
+        ui_display_bg_commit();
+        m_ink_theme_live = 1;
+    }
+    else
+    {
+        sys_loge(APP_SET_TAG, "background canvas unavailable, fallback to mono page");
+    }
+
+    ink_build_static(root);
+
+    m_ink_card = ink_box(root, INK_CARD_X, INK_CARD_Y, INK_CARD_W, INK_CARD_H);
+    ink_build_header(m_ink_card);
+
+    set_ink_pages_build();
+    set_ink_build_list();
+    set_apply();
+
+    (void)app_manager_post_ui_msg(APP_UI_REQ_SETTINGS_SYNC, NULL, 0);
+    app_shell_start_tick(&m_shell, settings_tick_request);
+}
+#endif /* CONFIG_FILM_UI_INK */
+
 /**
  * @brief 按快照与当前选择刷新整页
  *
@@ -1283,6 +1985,9 @@ static void settings_on_event(const app_event_t *e)
  */
 static void set_apply(void)
 {
+#if CONFIG_FILM_UI_INK
+    set_ink_apply();
+#else
     uint8_t i;
 
     for(i = 0; i < SETTINGS_ROW_NUM; i++)
@@ -1385,6 +2090,7 @@ static void set_apply(void)
     app_shell_set_text(&m_shell,
                        app_text("上下选择  确认修改  双击返回  长按休眠", "UP/DOWN  ENTER TOGGLE  DBL EXIT  HOLD SLEEP"),
                        app_text("设置", "SETTINGS"));
+#endif
 }
 
 /**
@@ -1412,6 +2118,17 @@ static void set_move(int delta)
         if(!row_is_ro(i))
         {
             m_sel = i;
+#if CONFIG_FILM_UI_INK
+            {
+                uint8_t pg = set_ink_page_of(i);
+
+                if(pg != m_ink_page)
+                {
+                    m_ink_page = pg;
+                    set_ink_build_list();
+                }
+            }
+#endif
             set_apply();
             return;
         }
@@ -1485,6 +2202,9 @@ static void set_toggle(void)
 
 static void set_ui_create(lv_obj_t *root)
 {
+#if CONFIG_FILM_UI_INK
+    set_ink_ui_create(root);
+#else
     lv_obj_t *body;
     lv_obj_t *head;
     lv_obj_t *list;
@@ -1679,11 +2399,27 @@ static void set_ui_create(lv_obj_t *root)
        "再要一份快照"而不是默认的 app_shell_request_status()。app 任务侧对快照做了
        去重，值没变不会回投，也就不会白刷屏。 */
     app_shell_start_tick(&m_shell, settings_tick_request);
+#endif
 }
 
 static void set_ui_destroy(void)
 {
     memset(m_rows, 0, sizeof(m_rows));
+#if CONFIG_FILM_UI_INK
+    memset(m_row_pill, 0, sizeof(m_row_pill));
+    memset(m_row_chev, 0, sizeof(m_row_chev));
+    m_ink_card = NULL;
+    m_ink_list = NULL;
+    m_ink_title = NULL;
+    m_ink_idx = NULL;
+    m_ink_hint = NULL;
+    m_ink_lang = 0xFF;
+    if(m_ink_theme_live)
+    {
+        ui_display_bg_clear();
+        m_ink_theme_live = 0;
+    }
+#endif
     memset(m_row_key, 0, sizeof(m_row_key));
     memset(m_row_fill, 0, sizeof(m_row_fill));
     memset(m_row_val, 0, sizeof(m_row_val));
@@ -1708,6 +2444,10 @@ static void set_ui_destroy(void)
     m_upd_track = NULL;
     m_upd_fill = NULL;
     m_modal_hint = NULL;
+#if CONFIG_FILM_UI_INK
+    m_upd_tag = NULL;
+    m_upd_tag_label = NULL;
+#endif
     memset(m_about_val, 0, sizeof(m_about_val));
     m_page_root = NULL;
     atomic_store(&m_modal_active, 0);
@@ -1810,6 +2550,71 @@ static void set_modal_refresh_update(void)
             m_upd.state == SERVICE_UPDATE_DOWNLOADING ||
             m_upd.state == SERVICE_UPDATE_APPLYING);
 
+#if CONFIG_FILM_UI_INK
+    if(m_upd_btn_label != NULL)
+    {
+        if(m_upd.state == SERVICE_UPDATE_APPLYING)
+        {
+            lv_label_set_text(m_upd_btn_label, app_text("即将重启", "RESTARTING"));
+        }
+        else
+        {
+            lv_label_set_text(m_upd_btn_label,
+                              busy ? app_text("处理中…", "WORKING...")
+                                   : app_text("检查更新", "CHECK UPDATE"));
+        }
+    }
+    if(m_upd_btn != NULL)
+    {
+        /* 空闲：实心黑按钮（黄字）；Busy：描边按钮（黑字） */
+        lv_obj_set_style_bg_opa(m_upd_btn, busy ? LV_OPA_TRANSP : LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(m_upd_btn, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_border_color(m_upd_btn, lv_color_black(), LV_PART_MAIN);
+    }
+    if(m_upd_btn_label != NULL)
+    {
+        lv_obj_set_style_text_color(m_upd_btn_label,
+                                    busy ? lv_color_black() : lv_color_white(), LV_PART_MAIN);
+    }
+    if(m_upd_tag != NULL && m_upd_tag_label != NULL)
+    {
+        const char *tag = "";
+
+        if(m_upd.state == SERVICE_UPDATE_CHECKING || m_upd.state == SERVICE_UPDATE_DOWNLOADING)
+        {
+            tag = "CI";
+        }
+        else if(m_upd.state == SERVICE_UPDATE_UP_TO_DATE || m_upd.state == SERVICE_UPDATE_APPLYING)
+        {
+            tag = "OK";
+        }
+        else if(m_upd.state == SERVICE_UPDATE_ERROR)
+        {
+            tag = "ERR";
+        }
+        lv_obj_set_hidden(m_upd_tag, tag[0] == '\0');
+        lv_label_set_text(m_upd_tag_label, tag);
+    }
+    if(m_upd_status != NULL)
+    {
+        lv_label_set_text(m_upd_status, modal_update_text());
+    }
+    if(m_upd_track != NULL)
+    {
+        lv_obj_set_hidden(m_upd_track, m_upd.state != SERVICE_UPDATE_DOWNLOADING);
+    }
+    if(m_upd_fill != NULL)
+    {
+        fill_w = 0;
+        if(m_upd.state == SERVICE_UPDATE_DOWNLOADING)
+        {
+            fill_w = (m_upd.progress > 100 ? 100 : m_upd.progress);
+        }
+        lv_obj_set_width(m_upd_fill, (int32_t)(380 * fill_w / 100));
+    }
+    return;
+#endif
+
     if(m_upd_btn_label != NULL)
     {
         if(m_upd.state == SERVICE_UPDATE_APPLYING)
@@ -1842,8 +2647,159 @@ static void set_modal_refresh_update(void)
     }
 }
 
+#if CONFIG_FILM_UI_INK
+/**
+ * @brief Ink「关于」弹窗：收进黄卡内的卡片背面（白=透出黄卡底，黑=墨迹）
+ */
+static void set_ink_modal_open(void)
+{
+    lv_obj_t *panel;
+    lv_obj_t *o;
+    lv_obj_t *outer;
+    uint8_t en = (app_language_get() == APP_LANGUAGE_EN);
+    uint8_t i;
+
+    if(m_modal != NULL || m_page_root == NULL)
+    {
+        return;
+    }
+
+    /* 覆盖整张黄卡：不透明“白”在 I1 层不落墨，等于露出黄卡底色并把列表盖住 */
+    m_modal = ink_box(m_page_root, INK_CARD_X, INK_CARD_Y, INK_CARD_W, INK_CARD_H);
+    lv_obj_set_style_bg_opa(m_modal, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(m_modal, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_radius(m_modal, 28, LV_PART_MAIN);
+
+    (void)ink_ring_box(m_modal, 5, 5, INK_CARD_W - 10, INK_CARD_H - 10, 25, 3);
+
+    /* 卡头：ABT 黑标 + 标题 + 版本药丸 + 点线 */
+    panel = ink_fill_box(m_modal, 22, 26, 50, 29, 9);
+    o = set_label(panel, &lv_font_unscii_16, lv_color_white(), "ABT");
+    lv_obj_center(o);
+
+    o = set_label(m_modal, app_font_hero(), lv_color_black(), app_text("关于", "ABOUT"));
+    lv_obj_set_pos(o, 82, en ? 23 : 16);
+
+    panel = ink_fill_box(m_modal, 340, 29, 70, 20, 10);
+    o = set_label(panel, &lv_font_unscii_8, lv_color_white(), "v" SYS_FIRMWARE_VERSION);
+    lv_obj_center(o);
+
+    ink_dash_line(m_modal, 22, 65, 388, 2, 6, 6);
+
+    /* 设备信息账目：6 行 + 虚线分隔 */
+    for(i = 0; i < ABOUT_ROW_NUM; i++)
+    {
+        int32_t y = 72 + (int32_t)i * 29;
+        const char *key = app_text(ABOUT_KEYS_ZH[i], ABOUT_KEYS_EN[i]);
+        lv_obj_t *k = set_label(m_modal, app_font_small_text(key), lv_color_black(), key);
+        lv_obj_t *v;
+
+        lv_obj_align(k, LV_ALIGN_TOP_LEFT, 22, y + 6);
+        v = set_label(m_modal, app_font_small(), lv_color_black(), "--");
+        lv_obj_set_width(v, 250);
+        lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+        lv_obj_align(v, LV_ALIGN_TOP_RIGHT, -22, y + 6);
+        m_about_val[i] = v;
+
+        if(i + 1 < ABOUT_ROW_NUM)
+        {
+            ink_dash_line(m_modal, 22, y + 29, 388, 1, 10, 8);
+        }
+    }
+
+    /* 检查更新按钮：状态决定实心/描边，样式交给 set_modal_refresh_update */
+    m_upd_btn = ink_box(m_modal, 22, 258, 388, 42);
+    lv_obj_set_style_radius(m_upd_btn, 12, LV_PART_MAIN);
+    lv_obj_set_style_border_width(m_upd_btn, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(m_upd_btn, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(m_upd_btn, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(m_upd_btn, LV_OPA_COVER, LV_PART_MAIN);
+    m_upd_btn_label = set_label(m_upd_btn,
+                                en ? &lv_font_unscii_16 : &ui_font_18,
+                                lv_color_white(), "");
+    lv_obj_center(m_upd_btn_label);
+
+    /* 状态行：小标（CI / OK / ERR）+ 文案，水平居中 */
+    panel = ink_box(m_modal, 22, 310, 388, 24);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(panel, 6, LV_PART_MAIN);
+    m_upd_tag = ink_fill_box(panel, 0, 0, 24, 16, 3);
+    m_upd_tag_label = set_label(m_upd_tag, &lv_font_unscii_8, lv_color_white(), "CI");
+    lv_obj_center(m_upd_tag_label);
+    m_upd_status = set_label(panel, app_font_small(), lv_color_black(), "");
+
+    /* 进度条（仅下载中显示） */
+    m_upd_track = ink_box(m_modal, 22, 344, 388, 14);
+    lv_obj_set_style_border_width(m_upd_track, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(m_upd_track, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_radius(m_upd_track, 7, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(m_upd_track, 2, LV_PART_MAIN);
+    m_upd_fill = ink_box(m_upd_track, 0, 0, 0, 6);
+    lv_obj_set_style_bg_color(m_upd_fill, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(m_upd_fill, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(m_upd_fill, 3, LV_PART_MAIN);
+    lv_obj_align(m_upd_fill, LV_ALIGN_LEFT_MID, 0, 0);
+
+    /* 条码（装饰） */
+    {
+        static const uint8_t pat[22] = {
+            3, 6, 3, 3, 9, 3, 6, 3, 3, 9, 6, 3, 3, 6, 3, 9, 3, 3, 6, 3, 3, 9,
+        };
+        int x = 24;
+
+        for(unsigned k = 0; k < (sizeof(pat) / sizeof(pat[0])) && x <= 172; k++)
+        {
+            int w = pat[(k * 3u + 0u) % (sizeof(pat) / sizeof(pat[0]))];
+
+            if(x + w > 172)
+            {
+                break;
+            }
+            if((k % 2u) == 0u)
+            {
+                (void)ink_fill_box(m_modal, x, 524, w, 26, 0);
+            }
+            x += w + 2;
+        }
+    }
+
+    /* 圆章：双圈 + 两行小字 */
+    outer = ink_ring_box(m_modal, 312, 468, 86, 86, 43, 3);
+    (void)ink_ring_box(m_modal, 318, 474, 74, 74, 37, 1);
+    o = set_label(outer, en ? &lv_font_unscii_16 : &ui_font_18, lv_color_black(),
+                  app_text("CI\n更新", "CI\nBUILD"));
+    lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_center(o);
+
+    /* 弹窗内提示（外框底部页面级提示保持常驻） */
+    m_modal_hint = set_label(m_modal, en ? &lv_font_unscii_8 : &ui_font_14, lv_color_black(),
+                             app_text("确认键：检查更新    双击：返回",
+                                      "ENTER: UPDATE    DBL: BACK"));
+    lv_obj_set_width(m_modal_hint, 388);
+    lv_obj_set_style_text_align(m_modal_hint, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_align(m_modal_hint, LV_ALIGN_BOTTOM_MID, 0, -19);
+
+    m_upd.state = SERVICE_UPDATE_IDLE;
+    m_upd.progress = 0;
+    m_upd.error = SERVICE_UPDATE_ERR_NONE;
+    m_upd.version[0] = '\0';
+
+    atomic_store(&m_modal_active, 1);
+    set_modal_refresh_about();
+    set_modal_refresh_update();
+    lv_obj_move_foreground(m_modal);
+
+    (void)app_manager_post_ui_msg(APP_UI_REQ_ABOUT_SYNC, NULL, 0);
+}
+#endif /* CONFIG_FILM_UI_INK */
+
 static void set_modal_open(void)
 {
+#if CONFIG_FILM_UI_INK
+    set_ink_modal_open();
+#else
     lv_obj_t *panel;
     lv_obj_t *title;
     lv_obj_t *ver;
@@ -1954,6 +2910,7 @@ static void set_modal_open(void)
 
     /* 页面（ui_task）不读服务层，信息由 app 任务采集后回投 */
     (void)app_manager_post_ui_msg(APP_UI_REQ_ABOUT_SYNC, NULL, 0);
+#endif /* CONFIG_FILM_UI_INK */
 }
 
 static void set_modal_close(void)
@@ -1977,6 +2934,10 @@ static void set_modal_close(void)
     m_upd_track = NULL;
     m_upd_fill = NULL;
     m_modal_hint = NULL;
+#if CONFIG_FILM_UI_INK
+    m_upd_tag = NULL;
+    m_upd_tag_label = NULL;
+#endif
     memset(m_about_val, 0, sizeof(m_about_val));
     atomic_store(&m_modal_active, 0);
 }
