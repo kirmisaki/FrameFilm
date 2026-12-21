@@ -52,6 +52,19 @@ function batchRefreshCount() {
     });
 }
 
+/* ---------- 横竖识别 ---------- */
+
+// 照片长宽方向与设备屏幕不一致时需要旋转 90°；方图不转
+function batchNeedsRotation(width, height) {
+    if (!width || !height || width === height) return false;
+    return isPortraitDevice() ? (width > height) : (height > width);
+}
+
+function batchOrientationLabel(width, height) {
+    if (!width || !height || width === height) return '';
+    return width > height ? '横图' : '竖图';
+}
+
 /* ---------- 列表渲染 ---------- */
 
 function batchRenderList() {
@@ -66,9 +79,13 @@ function batchRenderList() {
 
     var html = '';
     batchQueue.forEach(function (item) {
+        var meta = item.size;
+        if (item.orient) {
+            meta += ' · ' + item.orient + (item.rotate ? ' · 自动旋转' : '');
+        }
         html += '<div class="batch-row" data-id="' + item.id + '" data-state="' + item.state + '">'
             + '<img class="batch-thumb" src="' + item.url + '" alt="' + batchEscape(item.name) + '">'
-            + '<span class="batch-meta"><b>' + batchEscape(item.name) + '</b><small>' + item.size + '</small></span>'
+            + '<span class="batch-meta"><b>' + batchEscape(item.name) + '</b><small>' + meta + '</small></span>'
             + '<span class="batch-state">' + item.label + '</span>'
             + '<button type="button" class="batch-remove" data-id="' + item.id + '" aria-label="移除 ' + batchEscape(item.name) + '">'
             + '<svg class="ic" viewBox="0 0 24 24"><use href="#i-trash"/></svg></button>'
@@ -91,16 +108,30 @@ function batchAddFiles(files) {
     files.forEach(function (file) {
         if (!file.type || file.type.indexOf('image/') !== 0) return;
         batchSeq++;
-        batchQueue.push({
+        var item = {
             id: batchSeq,
             file: file,
             url: URL.createObjectURL(file),
             name: file.name,
             size: formatFileSize(file.size),
             state: 'idle',
-            label: '等待'
-        });
+            label: '等待',
+            orient: '',
+            rotate: false
+        };
+        batchQueue.push(item);
         added++;
+
+        // 读一次缩略图尺寸，提前在片单里标出横图/竖图与是否需要自动旋转
+        var probe = new Image();
+        probe.onload = function () {
+            var w = probe.naturalWidth || probe.width;
+            var h = probe.naturalHeight || probe.height;
+            item.orient = batchOrientationLabel(w, h);
+            item.rotate = batchNeedsRotation(w, h);
+            batchRenderList();
+        };
+        probe.src = item.url;
     });
     if (added === 0 && files.length > 0) {
         showMessage('请选择图片文件', 'error');
@@ -132,9 +163,7 @@ function batchConvertImage(img) {
     var ctx = canvas.getContext('2d');
 
     // 竖屏设备（Max）：横图旋转 90°，竖图直接显示；横向设备：竖图旋转
-    var rotation = isPortraitDevice()
-        ? (img.width > img.height ? 1 : 0)
-        : (img.height > img.width ? 1 : 0);
+    var rotation = batchNeedsRotation(img.width, img.height) ? 1 : 0;
 
     var effWidth = rotation ? ch : cw;
     var effHeight = rotation ? cw : ch;

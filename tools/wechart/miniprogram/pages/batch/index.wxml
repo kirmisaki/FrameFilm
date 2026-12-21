@@ -15,7 +15,7 @@
       <view class="card__title">选择照片</view>
     </view>
     <button class="btn btn--primary btn--block" bindtap="onSelect" disabled="{{running}}">一次选多张</button>
-    <view class="field__hint">可多选，按顺序逐张转换并写入设备</view>
+    <view class="field__hint">可多选，横图/竖图自动识别并旋转适配设备</view>
   </view>
 
   <view class="card rise">
@@ -31,6 +31,7 @@
       <view class="file-item" wx:for="{{list}}" wx:key="index">
         <view class="file-id">{{item.index}}</view>
         <view class="file-name">{{item.name}}</view>
+        <text class="orient-tag" wx:if="{{item.orient}}">{{item.orient}}{{item.rotate ? '·旋转' : ''}}</text>
         <text class="small">{{item.status}}</text>
       </view>
     </scroll-view>

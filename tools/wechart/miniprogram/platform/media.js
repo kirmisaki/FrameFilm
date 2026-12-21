@@ -7,7 +7,10 @@ function normalizeImage(file) {
     const item = {
       path: file.tempFilePath,
       size: file.size,
-      name: file.name || ''
+      name: file.name || '',
+      /* 横竖状态：chooseMedia 已带回宽高，getImageInfo 再兜底补齐 */
+      width: file.width || 0,
+      height: file.height || 0
     };
 
     const compress = function () {
@@ -36,6 +39,10 @@ function normalizeImage(file) {
     wx.getImageInfo({
       src: item.path,
       success: function (info) {
+        if (info && info.width && info.height) {
+          item.width = info.width;
+          item.height = info.height;
+        }
         if (info && info.type && /heic|heif/i.test(String(info.type))) {
           compress();
           return;

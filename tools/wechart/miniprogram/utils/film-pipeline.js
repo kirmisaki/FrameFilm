@@ -64,11 +64,24 @@ function paintPreview(portraitCtx, preview, canvasWidth, canvasHeight) {
   }
 }
 
-function loadImageToCanvas(path, canvas, fillMode) {
+/* 照片横竖状态：landscape 横图 / portrait 竖图 / square 方图 */
+function imageOrientation(width, height) {
+  if (!width || !height || width === height) return 'square';
+  return width > height ? 'landscape' : 'portrait';
+}
+
+/* 照片与画布长宽方向不一致时需要旋转 90°；方图不转 */
+function needsRotation(imgWidth, imgHeight, canvasWidth, canvasHeight) {
+  if (!imgWidth || !imgHeight || imgWidth === imgHeight) return false;
+  return (imgWidth > imgHeight) !== (canvasWidth > canvasHeight);
+}
+
+function loadImageToCanvas(path, canvas, fillMode, opts) {
   return new Promise(function (resolve, reject) {
     const ctx = canvas.getContext('2d');
     const img = canvas.createImage();
     let settled = false;
+    const autoRotate = !!(opts && opts.autoRotate);
     /* iOS 上偶发 onload/onerror 都不触发（离屏画布解码卡住），加超时避免静默空白 */
     const timer = setTimeout(function () {
       if (settled) return;
@@ -84,19 +97,40 @@ function loadImageToCanvas(path, canvas, fillMode) {
     img.onload = function () {
       if (settled) return;
       try {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const cw = canvas.width;
+        const ch = canvas.height;
+        /* 批量上传：按图片与画布的长宽方向自动决定是否转 90°，避免横图被裁成一条竖条 */
+        const rotation = autoRotate && needsRotation(img.width, img.height, cw, ch);
+        const effW = rotation ? ch : cw;
+        const effH = rotation ? cw : ch;
+
+        ctx.clearRect(0, 0, cw, ch);
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.save();
+        if (rotation) {
+          /* 顺时针转 90°：与 ForFilm 经典横向画布设备（CSS rotate(90deg) 显示）及
+             高级编辑「旋转 90°」按钮方向一致，转完铺进整块竖屏画布 */
+          ctx.translate(cw, 0);
+          ctx.rotate(Math.PI / 2);
+        }
         const scale = fillMode === 'contain'
-          ? Math.min(canvas.width / img.width, canvas.height / img.height)
-          : Math.max(canvas.width / img.width, canvas.height / img.height);
+          ? Math.min(effW / img.width, effH / img.height)
+          : Math.max(effW / img.width, effH / img.height);
         const dw = img.width * scale;
         const dh = img.height * scale;
         ctx.imageSmoothingEnabled = true;
-        ctx.drawImage(img, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+        ctx.drawImage(img, (effW - dw) / 2, (effH - dh) / 2, dw, dh);
+        ctx.restore();
         settled = true;
         clearTimeout(timer);
-        resolve(img);
+        resolve({
+          image: img,
+          width: img.width,
+          height: img.height,
+          orientation: imageOrientation(img.width, img.height),
+          rotation: rotation ? 90 : 0
+        });
       } catch (e) {
         fail(e);
       }
@@ -106,4 +140,11 @@ function loadImageToCanvas(path, canvas, fillMode) {
   });
 }
 
-module.exports = { buildFromImageData, buildFromCanvas, paintPreview, loadImageToCanvas };
+module.exports = {
+  buildFromImageData,
+  buildFromCanvas,
+  paintPreview,
+  loadImageToCanvas,
+  imageOrientation,
+  needsRotation
+};

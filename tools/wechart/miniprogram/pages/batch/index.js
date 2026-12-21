@@ -11,6 +11,12 @@ function baseOf(path, fallback) {
   return name.replace(/\.[^.]+$/, '');
 }
 
+function orientText(orientation) {
+  if (orientation === 'landscape') return '横图';
+  if (orientation === 'portrait') return '竖图';
+  return '';
+}
+
 Page({
   data: {
     statusBarHeight: 24,
@@ -32,7 +38,9 @@ Page({
     try {
       info = typeof wx.getWindowInfo === 'function' ? wx.getWindowInfo() : wx.getSystemInfoSync();
     } catch (e) {}
-    this._paths = (store.get().batchPaths || []).slice();
+    this._items = (store.get().batchPaths || []).map(function (path) {
+      return { path: path, width: 0, height: 0 };
+    });
     this.setData({
       statusBarHeight: info.statusBarHeight || 24,
       list: this._buildList()
@@ -51,11 +59,16 @@ Page({
   },
 
   _buildList: function () {
-    return this._paths.map(function (path, index) {
+    const cfg = filmUtils.getDeviceConfig();
+    return this._items.map(function (item, index) {
+      const orientation = filmPipeline.imageOrientation(item.width, item.height);
       return {
         index: index + 1,
-        path: path,
-        name: baseOf(path, 'image' + (index + 1)),
+        path: item.path,
+        name: baseOf(item.path, 'image' + (index + 1)),
+        orient: orientText(orientation),
+        rotate: orientation !== 'square' &&
+          filmPipeline.needsRotation(item.width, item.height, cfg.canvasWidth, cfg.canvasHeight),
         status: '待上传'
       };
     });
@@ -69,9 +82,9 @@ Page({
     if (this.data.running) return;
     media.chooseImages({ sourceType: ['album'], count: 9 }).then(function (files) {
       const additions = files.map(function (f) {
-        return f.path;
+        return { path: f.path, width: f.width || 0, height: f.height || 0 };
       });
-      this._paths = this._paths.concat(additions);
+      this._items = this._items.concat(additions);
       this.setData({ list: this._buildList(), finished: false, done: 0, failed: 0, overall: 0 });
     }.bind(this)).catch(function () {});
   },
@@ -92,13 +105,23 @@ Page({
     this.setData({ list: list });
   },
 
+  /* 以实际解码尺寸校正列表里的横竖标签：选图阶段拿不到尺寸时也能补上 */
+  _applyOrient: function (index, info) {
+    if (!info || !info.width) return;
+    const list = this.data.list.slice();
+    if (!list[index]) return;
+    list[index].orient = orientText(info.orientation);
+    list[index].rotate = info.rotation > 0;
+    this.setData({ list: list });
+  },
+
   onStart: function () {
     if (this.data.running) return;
     if (!this.data.connected) {
       toast.show('请先连接设备', 'warn');
       return;
     }
-    if (!this._paths || !this._paths.length) {
+    if (!this._items || !this._items.length) {
       toast.show('没有待上传的图片', 'warn');
       return;
     }
@@ -112,7 +135,14 @@ Page({
       progress: 0,
       overall: 0,
       list: this.data.list.map(function (item) {
-        return { index: item.index, path: item.path, name: item.name, status: '待上传' };
+        return {
+          index: item.index,
+          path: item.path,
+          name: item.name,
+          orient: item.orient,
+          rotate: item.rotate,
+          status: '待上传'
+        };
       })
     });
     this._run(0);
@@ -127,14 +157,15 @@ Page({
 
   _run: function (index) {
     if (this._cancelled) return;
-    if (index >= this._paths.length) {
+    if (index >= this._items.length) {
       this.setData({ running: false, finished: true, overall: 100, currentName: '' });
       toast.show('批量上传完成', 'ok');
       ble.refreshFileList().catch(function () {});
       return;
     }
 
-    const path = this._paths[index];
+    const item = this._items[index];
+    const path = item.path;
     const cfg = filmUtils.getDeviceConfig();
     const canvas = wx.createOffscreenCanvas({
       type: '2d',
@@ -148,10 +179,12 @@ Page({
       index: index + 1,
       currentName: name,
       progress: 0,
-      overall: Math.round(index / this._paths.length * 100)
+      overall: Math.round(index / this._items.length * 100)
     });
 
-    filmPipeline.loadImageToCanvas(path, canvas, 'cover').then(function () {
+    /* autoRotate：横图/竖图与设备画布方向不一致时自动转 90° 铺满 */
+    filmPipeline.loadImageToCanvas(path, canvas, 'cover', { autoRotate: true }).then(function (info) {
+      this._applyOrient(index, info);
       const result = filmPipeline.buildFromCanvas(canvas, {
         ditherType: this._algo(),
         ditherEnabled: true,
@@ -161,7 +194,7 @@ Page({
       return ble.uploadFilm(result.fileData, name, function (p) {
         this.setData({
           progress: p,
-          overall: Math.round((index + p / 100) / this._paths.length * 100)
+          overall: Math.round((index + p / 100) / this._items.length * 100)
         });
       }.bind(this));
     }.bind(this)).then(function () {
