@@ -109,14 +109,14 @@ function runtime(detectedSize, options = {}) {
 }
 
 // Small valid app with the same ESP image / FFARKHW1 headers as the real builds.
-function mergedImage(hardware) {
+function mergedImage(hardware, project = 'frame_film_ark') {
     const app = new Uint8Array(368), view = new DataView(app.buffer);
     app[0] = 0xe9; app[1] = 1;
     view.setUint16(12, 9, true);
     view.setUint32(28, 320, true);
     view.setUint32(32, 0xabcd5432, true);
     const text = (s, offset) => app.set(new TextEncoder().encode(s), offset);
-    text('3.2.5', 48); text('frame_film_ark', 80);
+    text('3.2.5', 48); text(project, 80);
     app.set(new Uint8Array(32).fill(17), 176);
     text('FFARKHW1', 288); app[296] = 1; app[297] = 64;
     view.setUint16(298, 9, true);
@@ -172,6 +172,65 @@ test('Ark N16R8 image is refused on the detected 4MB device before write', async
     assert.equal(run.disconnected, true);
     assert.match(run.messages.at(-1).message, /4MB.*Ark N16R8.*16MB/);
     assert.doesNotMatch(run.messages.at(-1).message, /NaN|undefined/);
+});
+
+test('Ink complete image selects Ink family and rejects cross-project images', async () => {
+    const run = runtime('4MB');
+    const fw = run.context.ArkFirmware;
+    const hardware = fw.target('ark-esp32s3-n4r2', 'ink');
+    assert.equal(hardware.label, 'Ink N4R2');
+    assert.equal(hardware.flashName, 'frame_film_ink-n4r2-flash.bin');
+    const bytes = mergedImage(hardware, 'frame_film_ink');
+    const digest = 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex');
+    const item = fw.selectFlash({ tag_name: 'ark-test', assets: [{ id: 1,
+        name: hardware.flashName, size: bytes.length, digest }] }, hardware);
+    assert.equal(item.family, 'ink');
+    assert.equal(item.project, 'frame_film_ink');
+    await run.context.fwStageOnline(bytes, item);
+    await run.context.startSerialFlash();
+    assert.equal(run.writes.length, 1);
+    assert.deepEqual(run.writes[0].fileArray[0].data, bytes);
+    assert.match(run.prompts[0], /Ink N4R2/);
+    assert.equal(run.messages.at(-1).kind, 'success');
+
+    const arkHardware = fw.target('ark-esp32s3-n4r2');
+    const arkBytes = mergedImage(arkHardware, 'frame_film_ark');
+    const arkItem = fw.selectFlash({ tag_name: 'ark-test', assets: [{ id: 2,
+        name: arkHardware.flashName, size: arkBytes.length,
+        digest: 'sha256:' + crypto.createHash('sha256').update(arkBytes).digest('hex') }] }, arkHardware);
+    await assert.rejects(fw.verifyFlash(bytes, { ...arkItem, size: bytes.length, sha256: digest.slice(7) }), /项目/);
+    await assert.rejects(fw.verifyFlash(arkBytes, { ...item, size: arkBytes.length,
+        sha256: crypto.createHash('sha256').update(arkBytes).digest('hex') }), /项目/);
+});
+
+test('Ink connection preselects Ink family and target options', () => {
+    const run = runtime('4MB');
+    run.context.currentDeviceType = 'FRAMEFILMINK';
+    run.document.getElementById('fw-online-target').options.length = 0;
+    run.context.fwSyncOnlineDevice();
+    assert.equal(run.document.getElementById('fw-online-family').value, 'ink');
+    assert.deepEqual(run.document.getElementById('fw-online-target').options.map(o => o.textContent),
+        ['Ink N4R2', 'Ink N16R8']);
+});
+
+test('Ink online fetch uses the inkCi mirror channel and verifies the image', async () => {
+    const run = runtime('4MB');
+    const fw = run.context.ArkFirmware;
+    const hardware = fw.target('ark-esp32s3-n4r2', 'ink');
+    const bytes = mergedImage(hardware, 'frame_film_ink');
+    const digest = 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex');
+    const release = { tag_name: 'ark-ci-latest', draft: false, prerelease: true, body: '',
+        assets: [{ id: 1, name: hardware.flashName, size: bytes.length, digest }], mirrored: true };
+    const channels = [];
+    run.context.FirmwareMirror = {
+        release: async channel => { channels.push(channel); return release; },
+        download: async item => { assert.equal(item.name, hardware.flashName); return bytes; }
+    };
+    const file = await run.context.fwFetchOnline(hardware, 'ink', 'ci');
+    assert.deepEqual(channels, ['inkCi']);
+    assert.equal(file.name, 'frame_film_ink-n4r2-flash.bin');
+    assert.equal(file.onlineFlash.family, 'ink');
+    assert.equal(file.onlineFlash.project, 'frame_film_ink');
 });
 
 test('incomplete online hardware reports a configuration error without opening serial', async () => {

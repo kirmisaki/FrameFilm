@@ -1,4 +1,4 @@
-/* Ark OTA selection. The existing BLE transfer runs after these checks. */
+/* Ark / Ink OTA selection. The existing BLE transfer runs after these checks. */
 (function (root) {
     'use strict';
     const fw = root.ArkFirmware;
@@ -12,6 +12,29 @@
     const connected = () => root.ArkDevice.connected();
     const note = message => { el('ark-ota-online-status').textContent = message; };
     const channel = () => (el('ark-ota-channel').value === 'ci' ? 'ci' : 'formal');
+    const currentFamily = () => (typeof currentDeviceType !== 'undefined' && currentDeviceType === 'FRAMEFILMINK')
+        ? 'ink' : 'ark';
+
+    /* 旧固件下拉按设备家族只显示对应选项（value 带 ink: 前缀区分同名硬件目标） */
+    function syncLegacyOptions(familyKey) {
+        const select = el('ark-ota-legacy-target');
+        if (!select || !select.options) return;
+        Array.from(select.options).forEach(opt => {
+            if (!opt.dataset || !opt.dataset.family) return;
+            const match = opt.dataset.family === familyKey;
+            opt.hidden = !match;
+            opt.disabled = !match;
+        });
+        const chosen = select.options[select.selectedIndex];
+        if (chosen && chosen.disabled) select.value = '';
+    }
+
+    function legacyExpected() {
+        const raw = el('ark-ota-legacy-target').value || '';
+        if (!raw) return null;
+        if (raw.indexOf('ink:') === 0) return fw.target(raw.slice(4), 'ink');
+        return fw.target(raw, 'ark');
+    }
 
     function clearRelease() {
         release = null;
@@ -36,7 +59,8 @@
             if (selected) clearSelection();
             el('ark-ota-legacy').hidden = true;
             el('ark-ota-legacy-target').value = '';
-            note(classic ? '可检查冰箱贴固件更新。' : '连接 Ark 后可选择更新通道并开始升级。');
+            syncLegacyOptions(currentFamily());
+            note(classic ? '可检查冰箱贴固件更新。' : '连接 Ark / Ink 后可选择更新通道并开始升级。');
         }
         const waiting = busy || root.ArkDevice.busy();
         el('ark-ota-check').disabled = waiting || (!connected() && !classic);
@@ -68,9 +92,11 @@
             identity?.length === 1 && identity[0] === 2;
         const hardware = identity && !legacyNfcReply ? fw.parseHardware(identity) : null;
         const build = fw.parseBuild(await ctx.request(0x56, new Uint8Array()));
+        const family = build.family || currentFamily();
         el('ark-ota-legacy').hidden = !!hardware;
-        const expected = hardware || fw.target(el('ark-ota-legacy-target').value);
-        return { build, expected, legacy: !hardware };
+        if (!hardware) syncLegacyOptions(family);
+        const expected = hardware ? fw.target(hardware.targetId, family) : legacyExpected();
+        return { build, expected, legacy: !hardware, family };
     }
 
     function requireSession(session) {
@@ -78,7 +104,8 @@
     }
 
     function checkCandidate(item, state) {
-        if (!state.expected || item.targetId !== state.expected.targetId) {
+        if (!state.expected || item.targetId !== state.expected.targetId ||
+            (item.project && item.project !== state.expected.project)) {
             throw new Error('固件目标与当前设备硬件不匹配');
         }
         if (item.size > state.build.otaMax) throw new Error('固件超出当前设备的 OTA 分区容量');
@@ -86,14 +113,16 @@
     }
 
     async function findCandidate(state) {
-        const current = await fw.latestFor(channel());
-        return fw.selectOta(current, await fw.readManifest(current), state.expected);
+        const family = state.family || currentFamily();
+        const current = await fw.latestFor(channel(), family);
+        return fw.selectOta(current, await fw.readManifest(current, family), state.expected);
     }
 
     async function inspectCandidate(bytes, item) {
         if (item) await fw.verifyBytes(bytes, item);
         const image = await fw.inspectApp(bytes);
-        if (item && (image.targetId !== item.targetId || image.elfSha256 !== item.elfSha256)) {
+        if (item && (image.targetId !== item.targetId || image.elfSha256 !== item.elfSha256 ||
+            (item.project && image.project !== item.project))) {
             throw new Error('镜像硬件描述或 ELF 指纹与发布清单不一致');
         }
         return image;
@@ -105,7 +134,7 @@
         requireSession(session);
         root.selectedOtaData = bytes;
         selected = { bytes, item };
-        el('ota-file-size').textContent = fw.target(image.targetId).label + ' · ' + bytes.length + ' 字节';
+        el('ota-file-size').textContent = fw.target(image.targetId, image.family).label + ' · ' + bytes.length + ' 字节';
     }
 
     async function check() {
@@ -116,7 +145,8 @@
         refresh();
         note('正在读取硬件和构建指纹…');
         try {
-            const state = await root.ArkDevice.run('读取 Ark 固件信息', readDevice);
+            const state = await root.ArkDevice.run(
+                (typeof deviceFamilyLabel === 'function' ? deviceFamilyLabel() : 'Ark') + ' 固件信息', readDevice);
             requireSession(session);
             const id = device.id;
             const verification = pendingBoot && pendingBoot.id === id;
@@ -161,7 +191,7 @@
         const item = onlineImport ? release : null;
         const fromRelease = onlineImport;
         onlineImport = false;
-        if (!connected()) { note('请先连接 Ark，再导入 OTA 文件。'); return; }
+        if (!connected()) { note('请先连接 Ark / Ink，再导入 OTA 文件。'); return; }
         if (fromRelease && !item) { note('请重新检查更新后再导入附件。'); return; }
         const session = connectionEpoch;
         let staged = false;

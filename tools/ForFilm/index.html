@@ -1494,8 +1494,10 @@
                     <label class="fw-option" id="ark-ota-legacy" hidden>旧固件 · 实物规格
                         <select id="ark-ota-legacy-target">
                             <option value="">请选择</option>
-                            <option value="ark-esp32s3-n4r2">Ark N4R2 · 4 MB Flash / 2 MB PSRAM</option>
-                            <option value="ark-esp32s3-n16r8">Ark N16R8 · 16 MB Flash / 8 MB PSRAM</option>
+                            <option value="ark-esp32s3-n4r2" data-family="ark">Ark N4R2 · 4 MB Flash / 2 MB PSRAM</option>
+                            <option value="ark-esp32s3-n16r8" data-family="ark">Ark N16R8 · 16 MB Flash / 8 MB PSRAM</option>
+                            <option value="ink:ark-esp32s3-n4r2" data-family="ink">Ink N4R2 · 4 MB Flash / 2 MB PSRAM</option>
+                            <option value="ink:ark-esp32s3-n16r8" data-family="ink">Ink N16R8 · 16 MB Flash / 8 MB PSRAM</option>
                         </select>
                     </label>
                     <label class="fw-option">更新通道
@@ -1619,6 +1621,7 @@
                             <label for="fw-online-family">设备机型</label>
                             <select id="fw-online-family" onchange="fwSyncOnlineOptions()">
                                 <option value="ark">FrameFilm Ark（通行证版）</option>
+                                <option value="ink">FrameFilm Ink（假彩色通行证）</option>
                                 <option value="classic">FrameFilm Pro（经典）</option>
                                 <option value="bluink">FrameFilm Blu-Ink（第三方板）</option>
                             </select>
@@ -1862,10 +1865,10 @@
 <script src="js/ark-device.js?rev=ink-support-1"></script>
 <script src="js/ark-files.js?rev=ink-support-1"></script>
 <script src="js/firmware-mirror.js"></script>
-<script src="js/ark-firmware.js?rev=online-firmware-1"></script>
+<script src="js/ark-firmware.js?rev=ink-firmware-1"></script>
 <script src="js/classic-firmware.js?rev=ci-channel-1"></script>
 <script src="js/bluink-firmware.js?rev=bluink-ota-1"></script>
-<script src="js/ark-ota.js?rev=ark-ota-6"></script>
+<script src="js/ark-ota.js?rev=ink-ota-1"></script>
 <script src="js/classic-ota.js?rev=ink-support-1"></script>
 <script src="js/bluink-ota.js?rev=bluink-ota-1"></script>
 <script src="js/usb.js"></script>
@@ -1885,7 +1888,7 @@
 <script src="js/animation.js?v=ink-support-1"></script>
 <!-- 串口烧录：esptool-js（内嵌，官方 bundle 转经典脚本，挂 window.ESPTOOL）+ 本仓库的烧录流程 -->
 <script src="js/esptool-js.js"></script>
-<script src="js/serial-flash.js?rev=ci-channel-1"></script>
+<script src="js/serial-flash.js?rev=ink-flash-1"></script>
 <script src="js/main.js?rev=fold-1"></script>
 <script src="js/ark-theme.js?v=prts-3"></script>
 <script src="js/ark-controls.js?v=ink-support-1"></script>

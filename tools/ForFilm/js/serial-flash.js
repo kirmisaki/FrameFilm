@@ -265,11 +265,11 @@ function resetOnlineFlash() {
     fwOnlineStatus('');
 }
 
-/** 当前选择的设备家族：Ark 通行证版 / FrameFilm 经典 Pro / blu-ink */
+/** 当前选择的设备家族：Ark 通行证版 / Ink 假彩色通行证 / FrameFilm 经典 Pro / blu-ink */
 function fwOnlineFamily() {
     const el = document.getElementById('fw-online-family');
     const value = el ? el.value : 'ark';
-    return value === 'classic' || value === 'bluink' ? value : 'ark';
+    return value === 'classic' || value === 'bluink' || value === 'ink' ? value : 'ark';
 }
 
 /** 按设备家族重建硬件规格下拉；经典固件再显示屏幕面板 */
@@ -284,7 +284,7 @@ function fwSyncOnlineOptions() {
     } else if (family === 'bluink') {
         options = BluInkFirmware.targets.map(item => ({ value: item.targetId, label: item.label }));
     } else {
-        options = ArkFirmware.targets.map(item => ({ value: item.targetId, label: item.label }));
+        options = ArkFirmware.targetsFor(family).map(item => ({ value: item.targetId, label: item.label }));
     }
     target.innerHTML = '';
     options.forEach(function (item) {
@@ -320,6 +320,8 @@ function fwSyncOnlineDevice() {
     if (!family || !type) return;
     if (type === 'FRAMEFILMBLUINK') {
         family.value = 'bluink';
+    } else if (type === 'FRAMEFILMINK') {
+        family.value = 'ink';
     } else if (type === 'FRAMEFILMARK') {
         family.value = 'ark';
     } else if (/^FRAMEFILM(?:STD|PRO|MAX)?$/.test(type)) {
@@ -355,10 +357,11 @@ async function fwFetchOnline(hardware, family, channel) {
     const firmware = family === 'classic' ? ClassicFirmware
         : family === 'bluink' ? BluInkFirmware : ArkFirmware;
     fwSetStatus('正在查找 ' + hardware.label + ' 的完整镜像…');
-    const release = family === 'ark'
-        ? await firmware.latestFor(channel)
+    const appFamily = family === 'ark' || family === 'ink';
+    const release = appFamily
+        ? await firmware.latestFor(channel, family)
         : await firmware.latest(channel);
-    const item = family === 'ark'
+    const item = appFamily
         ? firmware.selectFlash(release, hardware)
         : firmware.selectFlash(release, await firmware.readManifest(release), hardware);
     fwOnlineCandidate = item;
@@ -745,7 +748,7 @@ async function startSerialFlash() {
             ? ClassicFirmware.target(targetId, document.getElementById('fw-online-screen').value)
             : family === 'bluink'
                 ? BluInkFirmware.target(targetId)
-                : ArkFirmware.target(targetId);
+                : ArkFirmware.target(targetId, family);
         if (!hardware) {
             showMessage('请按设备实物选择硬件规格' + (classic ? '与屏幕面板' : ''), 'warning');
             return;
