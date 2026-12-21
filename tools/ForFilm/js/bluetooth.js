@@ -34,7 +34,7 @@ function scheduleConnectionTask(ms, callback) {
     const connectedCharacteristic = characteristic;
     const timer = setTimeout(() => {
         if (epoch === connectionEpoch && characteristic === connectedCharacteristic &&
-            (currentDeviceType !== 'FRAMEFILMARK' || (window.ArkDevice && window.ArkDevice.connected()))) callback();
+            (!isAppDevice() || (window.ArkDevice && window.ArkDevice.connected()))) callback();
     }, ms);
     connectionTimers.push(timer);
 }
@@ -56,7 +56,7 @@ function arkBulkWriteSupported() {
 function bindArkDevice() {
     if (!window.ArkDevice) return;
     window.ArkDevice.bind({
-        connected: () => currentDeviceType === 'FRAMEFILMARK' && !!device && !!device.gatt && device.gatt.connected && !!characteristic,
+        connected: () => isAppDevice() && !!device && !!device.gatt && device.gatt.connected && !!characteristic,
         canRun: () => !legacyFilmTransferActive,
         write: bytes => characteristic.writeValue(bytes),
         /* 批量数据（文件 0x02 / OTA 0x11）优先无响应写，失败退回带响应写；
@@ -75,7 +75,7 @@ function syncPhotoModeAvailability() {
     const modeButton = document.querySelector('#config-page .modes [data-mode="manual"]');
     const modes = modeButton && modeButton.parentElement;
     if (!modes) return;
-    const ark = currentDeviceType === 'FRAMEFILMARK';
+    const ark = isAppDevice();
     modes.style.display = ark ? 'none' : '';
     if (modes.previousElementSibling) modes.previousElementSibling.style.display = ark ? 'none' : '';
     let hint = document.getElementById('ark-photo-mode-hint');
@@ -83,7 +83,7 @@ function syncPhotoModeAvailability() {
         hint = document.createElement('p');
         hint.id = 'ark-photo-mode-hint';
         hint.className = 'field-hint';
-        hint.textContent = 'Ark 图片轮播请在设备的图片应用设置中调整。';
+        hint.textContent = '图片轮播请在设备的图片应用设置中调整。';
         modes.insertAdjacentElement('afterend', hint);
     }
     if (hint) hint.style.display = ark ? '' : 'none';
@@ -92,10 +92,10 @@ function syncPhotoModeAvailability() {
 async function reconnectAuthorizedArk() {
     if ((!device || !device.gatt) && navigator.bluetooth && navigator.bluetooth.getDevices) {
         const authorized = await navigator.bluetooth.getDevices();
-        device = authorized.find(item => (item.name || '').toUpperCase().indexOf('FRAMEFILMARK') === 0) || null;
+        device = authorized.find(item => isAppDeviceName(item.name)) || null;
     }
-    if (!device || !device.gatt || (device.name || '').toUpperCase().indexOf('FRAMEFILMARK') !== 0)
-        throw new Error('没有已授权的 Ark 设备，请先扫描并选择设备');
+    if (!device || !device.gatt || !isAppDeviceName(device.name))
+        throw new Error('没有已授权的 Ark / Ink 设备，请先扫描并选择设备');
     if (!device.gatt.connected) await device.gatt.connect();
     server = device.gatt;
     service = await server.getPrimaryService(BLE_SERVICE_UUID);
@@ -122,7 +122,7 @@ function toggleDebugLog() {
     }
 }
 
-// ---------- 设备终端（蓝牙实时日志，仅 Ark） ----------
+// ---------- 设备终端（蓝牙实时日志，仅 app 框架设备 Ark / Ink） ----------
 let deviceLogEnabled = false;
 let deviceLogPendingText = '';
 const DEVICE_LOG_MAX_ENTRIES = 800;
@@ -379,7 +379,7 @@ const BLE_FILM_TRANS_CH_LOG_STREAM_DATA = 0x5F;
 let arkNamePending = null;
 let classicPending = null;
 
-// App 控制通道（仅通行证版 / FRAMEFILMARK 实现）：
+// App 控制通道（通行证版 FRAMEFILMARK / Ink FRAMEFILMINK 实现）：
 // 0x4B 切换 app（1 字节 app_id，设备不回包）；0x4C 查询当前 app
 const BLE_FILM_TRANS_CH_CTRL_APP_SWITCH = 0x4B;
 const BLE_FILM_TRANS_CH_CTRL_APP_CURRENT_GET = 0x4C;
@@ -461,7 +461,7 @@ async function queueBleCmd(fn) {
 
 async function processQueue() {
     while (bleCmdQueue.length > 0) {
-        while (currentDeviceType === 'FRAMEFILMARK' && window.ArkDevice && window.ArkDevice.busy()) {
+        while (isAppDevice() && window.ArkDevice && window.ArkDevice.busy()) {
             await delay(50);
         }
         const fn = bleCmdQueue[0];
@@ -492,6 +492,9 @@ async function onDeviceConnected(deviceName) {
     } else if (upperName.indexOf('FRAMEFILMBLUINK') === 0) {
         // blu-ink：独立固件，720×480 六色；与 Pro 同屏但引脚/存储不同，必须按名字区分
         setDeviceType('FRAMEFILMBLUINK');
+    } else if (upperName.indexOf('FRAMEFILMINK') === 0) {
+        // Ink（FRAMEFILMINK）：与通行证版共用 app 框架，屏固定 720×480；靠名字与 Ark 区分
+        setDeviceType('FRAMEFILMINK');
     } else if (upperName.indexOf('FRAMEFILMARK') === 0) {
         // 通行证版（FRAMEFILMARK）：单机型，屏固定 720×480；与 PRO 同屏但功能集不同
         setDeviceType('FRAMEFILMARK');
@@ -541,8 +544,8 @@ async function onDeviceConnected(deviceName) {
     scheduleConnectionTask(1000, () => {
         debugLog('开始发送初始化命令...');
         sendBleScreenResolutionGet();
-        if (currentDeviceType === 'FRAMEFILMARK') {
-            sendBleCmd(0x59).catch(error => console.info('Ark 能力未确认', error.message));
+        if (isAppDevice()) {
+            sendBleCmd(0x59).catch(error => console.info('设备能力未确认', error.message));
         }
         sendBlePwrRead();
     });
@@ -761,8 +764,8 @@ function uploadToDevice() {
 function assertFilmTransferIdle() {
     if (filmTransState === BLE_FILM_TRANS_STATE_STARTED || legacyFilmTransferActive)
         throw new Error('已有文件传输进行中，请等待完成或断开重连');
-    if (currentDeviceType === 'FRAMEFILMARK' && window.ArkDevice && window.ArkDevice.busy())
-        throw new Error('Ark 正在执行其他操作，请稍候');
+    if (isAppDevice() && window.ArkDevice && window.ArkDevice.busy())
+        throw new Error('设备正在执行其他操作，请稍候');
 }
 
 async function uploadFilmFileViaBle(fileName, fileData) {
@@ -778,7 +781,7 @@ async function uploadFilmFileViaBle(fileName, fileData) {
     assertFilmTransferIdle();
     if(window.Ark512 && window.Ark512.isExperimental(fileData)) ark512ExperimentalFiles.add(fileName);
 
-    if (currentDeviceType === 'FRAMEFILMARK' && window.ArkDevice) {
+    if (isAppDevice() && window.ArkDevice) {
         lastArkFilmUpload = { fileName, fileData: fileData.slice() };
         const transferContainer = document.getElementById('transfer-container');
         const cancel = document.getElementById('ark-upload-cancel');
@@ -903,7 +906,7 @@ async function prepareCompressedUpload(fileData) {
 async function transferFilmFile(fileName, fileData, onProgress, runLabel) {
     const report = typeof onProgress === 'function' ? onProgress : function() {};
 
-    if (currentDeviceType === 'FRAMEFILMARK' && window.ArkDevice) {
+    if (isAppDevice() && window.ArkDevice) {
         await window.ArkDevice.run(runLabel || 'BLE 图片上传', async ctx => {
             await ctx.uploadFile(fileName, fileData, report);
         });
@@ -967,8 +970,8 @@ function calculateChecksum(data, len) {
 }
 
 async function sendBleFileStart() {
-    if (currentDeviceType === 'FRAMEFILMARK' && window.ArkDevice && window.ArkDevice.busy())
-        throw new Error('Ark 正在执行其他操作');
+    if (isAppDevice() && window.ArkDevice && window.ArkDevice.busy())
+        throw new Error('设备正在执行其他操作');
     legacyFilmTransferActive = true;
     const packet = new Uint8Array(4);
     packet[0] = BLE_CMD_HEAD;
@@ -1134,8 +1137,8 @@ async function sendBleOtaStart() {
 }
 
 async function sendBleOtaLen(fileSize) {
-    if (currentDeviceType === 'FRAMEFILMARK' && window.ArkDevice && window.ArkDevice.busy())
-        throw new Error('Ark 正在执行其他操作');
+    if (isAppDevice() && window.ArkDevice && window.ArkDevice.busy())
+        throw new Error('设备正在执行其他操作');
     const packet = new Uint8Array(8);
     packet[0] = BLE_CMD_HEAD;
     packet[1] = BLE_FILM_TRANS_CH_OTA_LEN;
@@ -1207,16 +1210,16 @@ async function uploadOtaFileViaBle(fileData) {
         return;
     }
 
-    if (currentDeviceType === 'FRAMEFILMARK') {
+    if (isAppDevice()) {
         if (!window.ArkOta || !window.ArkDevice || (fileData && fileData.length < 352)) {
-            showMessage('请选择带硬件标识的 Ark OTA 应用镜像', 'error');
+            showMessage('请选择带硬件标识的 ' + deviceFamilyLabel() + ' OTA 应用镜像', 'error');
             return;
         }
         const transferContainer = document.getElementById('ota-transfer-container');
         if (transferContainer) transferContainer.style.display = 'block';
         let started = false, stopIssued = false;
         try {
-            await window.ArkDevice.run('Ark OTA', async ctx => {
+            await window.ArkDevice.run(deviceFamilyLabel() + ' OTA', async ctx => {
                 updateOtaTransferStatus('正在核对设备和固件…', 0);
                 const { bytes, image } = await window.ArkOta.prepare(ctx, fileData);
                 started = true;
@@ -1321,7 +1324,7 @@ function arkU32(value) {
 }
 
 function selectOtaFile() {
-    if (currentDeviceType === 'FRAMEFILMARK' && window.ArkOta) {
+    if (isAppDevice() && window.ArkOta) {
         window.ArkOta.choose(false);
         return;
     }
@@ -1334,7 +1337,7 @@ function selectOtaFile() {
 function handleOtaFileSelect(event) {
     const file = event.target.files[0];
     if (!file) return;
-    if (currentDeviceType === 'FRAMEFILMARK' && window.ArkOta) {
+    if (isAppDevice() && window.ArkOta) {
         event.target.value = '';
         void window.ArkOta.importFile(file);
         return;
@@ -1363,7 +1366,7 @@ function startOtaUpgrade() {
         return;
     }
 
-    if (currentDeviceType === 'FRAMEFILMARK' && window.ArkOta) {
+    if (isAppDevice() && window.ArkOta) {
         return uploadOtaFileViaBle();
     }
     if (!window.selectedOtaData) {
@@ -1606,12 +1609,12 @@ async function onTimeSync() {
     }
 }
 
-// 时间同步（0x4D）只有通行证版（FRAMEFILMARK，app 框架主线）实现；
-// 三机型固件与 Dock 底座的命令表都没有该命令 → 默认隐藏，仅 ARK 连上后显示
+// 时间同步（0x4D）只有 app 框架设备（FRAMEFILMARK / FRAMEFILMINK）实现；
+// 三机型固件与 Dock 底座的命令表都没有该命令 → 默认隐藏，仅 Ark / Ink 连上后显示
 function syncTimeSyncAvailability() {
     const section = document.getElementById('time-sync-section');
     if (section) {
-        section.style.display = (currentDeviceType === 'FRAMEFILMARK') ? '' : 'none';
+        section.style.display = isAppDevice() ? '' : 'none';
     }
 }
 
@@ -1852,12 +1855,12 @@ async function loadClassicDeviceInfo() {
 // 有 RGB 指示灯、且支持 0x2C/0x2D 的机型：经典三机型 + 通行证版（blu-ink 无 LED）
 function supportsLedControls() {
     return (typeof isClassicFilmDevice === 'function' && isClassicFilmDevice()) ||
-           currentDeviceType === 'FRAMEFILMARK';
+           isAppDevice();
 }
 
-// 支持系统设置 TLV（0x62/0x6F）的机型：经典三机型、blu-ink 与通行证版
+// 支持系统设置 TLV（0x62/0x6F）的机型：经典三机型、blu-ink 与通行证版 / Ink
 function supportsDeviceSettings() {
-    return currentDeviceType === 'FRAMEFILMARK' ||
+    return isAppDevice() ||
            currentDeviceType === 'FRAMEFILMBLUINK' ||
            (typeof isClassicFilmDevice === 'function' && isClassicFilmDevice());
 }
@@ -2513,22 +2516,22 @@ async function onRemoteKeyPress(key) {
     }
 }
 
-// 遥控（0x4E 按键注入）只有通行证版（FRAMEFILMARK）可用：
-// Dock 的按键是 PC 键盘（USB HID）、三机型固件没有该命令 → 默认隐藏，仅 ARK 连上后显示
+// 遥控（0x4E 按键注入）只有 app 框架设备（FRAMEFILMARK / FRAMEFILMINK）可用：
+// Dock 的按键是 PC 键盘（USB HID）、三机型固件没有该命令 → 默认隐藏，仅 Ark / Ink 连上后显示
 function syncRemoteAvailability() {
     const section = document.getElementById('remote-section');
     if (section) {
-        section.style.display = (currentDeviceType === 'FRAMEFILMARK') ? '' : 'none';
+        section.style.display = isAppDevice() ? '' : 'none';
     }
     /* 「读卡」= 卡包内双击确认键；只有 NFC 机型（n16r8）的固件才宣告 bit7，
        n4r2 的双击仍是"退回主菜单"，不显示该按钮避免误解 */
     const doubleBtn = document.getElementById('remote-double-btn');
     if (doubleBtn) {
-        doubleBtn.style.display = (currentDeviceType === 'FRAMEFILMARK' && remoteWalletCapable) ? '' : 'none';
+        doubleBtn.style.display = (isAppDevice() && remoteWalletCapable) ? '' : 'none';
     }
-    /* 手柄（0x75）同样是 Ark 专属：设备断连或换机型时退出遮挡层，
+    /* 手柄（0x75）同样是 app 框架设备专属：设备断连或换机型时退出遮挡层，
        避免对着已断开的设备继续按 */
-    if (currentDeviceType !== 'FRAMEFILMARK' && typeof closeGamepad === 'function') closeGamepad();
+    if (!isAppDevice() && typeof closeGamepad === 'function') closeGamepad();
 }
 
 // ==================== 游戏手柄输入（0x75） ====================
@@ -2662,8 +2665,8 @@ async function sendBleSleepTimeGet() {
 }
 
 async function sendBleModeSet(mode) {
-    if (currentDeviceType === 'FRAMEFILMARK') {
-        showMessage('Ark 图片轮播请在设备的图片应用设置中调整', 'info');
+    if (isAppDevice()) {
+        showMessage('图片轮播请在设备的图片应用设置中调整', 'info');
         return;
     }
     if (!device || !server || !characteristic) {
@@ -2680,7 +2683,7 @@ async function sendBleModeSet(mode) {
 }
 
 async function sendBleModeGet() {
-    if (currentDeviceType === 'FRAMEFILMARK') return;
+    if (isAppDevice()) return;
     if (!device || !server || !characteristic) {
         return;
     }
@@ -2910,7 +2913,7 @@ async function setupBluetoothListener() {
     }).catch(err => {
         console.error('开启蓝牙通知失败:', err);
         bluetoothListenerCharacteristic = null;
-        if (currentDeviceType === 'FRAMEFILMARK') throw err;
+        if (isAppDevice()) throw err;
     });
 }
 
@@ -3777,7 +3780,7 @@ async function deleteSelectedFiles() {
     let failure = null;
     try {
         await queueFilmFileTask(async write => {
-            if (currentDeviceType !== 'FRAMEFILMARK' || !window.ArkDevice) {
+            if (!isAppDevice() || !window.ArkDevice) {
                 return deleteFromList(write, () => {});
             }
             return window.ArkDevice.run('批量删除图片', ctx => deleteFromList(
@@ -3815,7 +3818,7 @@ function selectDisplayFile() {
     if (!selected) { showMessage('文件列表已变化，请刷新后重选', 'error'); return; }
     var atomic = false;
     var work;
-    if (currentDeviceType === 'FRAMEFILMARK' && window.ArkDevice) {
+    if (isAppDevice() && window.ArkDevice) {
         work = window.ArkDevice.run('确认文件显示应用', async function (ctx) {
             var page = await ctx.request(0x4C, new Uint8Array());
             if (page.length !== 1) throw new Error('当前应用响应无效');

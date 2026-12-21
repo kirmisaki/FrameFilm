@@ -1,4 +1,4 @@
-/* ForFilm · NFC 卡包（仅 Ark n16r8）
+/* ForFilm · NFC 卡包（仅 NFC 机型：Ark / Ink n16r8）
  * 协议：0x63~0x65 建卡，0x66 管理，0x67~0x69 封面。
  */
 (function () {
@@ -183,7 +183,7 @@
     }
 
     async function refresh() {
-        if (!connected()) { setConnection('请先连接 Ark（n16r8）。'); return; }
+        if (!connected()) { setConnection('请先连接 Ark / Ink（NFC 机型 n16r8）。'); return; }
         setConnection('正在读取卡包…');
         try {
             await run('刷新 NFC 卡包', async function (ctx) {
@@ -739,7 +739,7 @@
     }
 
     async function createCard() {
-        if (!connected()) { setConnection('请先连接 Ark（n16r8）。'); return; }
+        if (!connected()) { setConnection('请先连接 Ark / Ink（NFC 机型 n16r8）。'); return; }
         var kind = parseInt($('wallet-kind').value, 10);
         var uid;
         try {

@@ -760,7 +760,7 @@
         return !!(root.ArkDevice && root.ArkDevice.connected());
     }
 
-    /** 只有 NFC 版（n16r8）Ark 才显示入口卡片 */
+    /** 只有 NFC 版（n16r8）的 app 框架设备（Ark / Ink）才显示入口卡片 */
     function syncAvailability() {
         var tab = document.querySelector('.frame-tab[data-frame-tab="frame-woink"]');
         if (!tab) {

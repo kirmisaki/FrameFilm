@@ -28,6 +28,11 @@
 
     function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
     function connected() { return !!(root.ArkDevice && root.ArkDevice.connected()); }
+    function appDevice() {
+        if (typeof isAppDevice === 'function') return isAppDevice();
+        var t = typeof currentDeviceType !== 'undefined' ? currentDeviceType : root.currentDeviceType;
+        return t === 'FRAMEFILMARK' || t === 'FRAMEFILMINK';
+    }
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
@@ -65,7 +70,7 @@
     async function requireCap(ctx, bit, label) {
         var caps = await ctx.request(CH_CAPS, new Uint8Array(), 3500).catch(function () { return null; });
         if (capsFlags(caps) < 0) throw new Error('设备未返回能力信息，请重连后重试');
-        if (!hasCap(caps, bit)) throw new Error('当前固件不支持' + label + '，请升级 Ark 固件');
+        if (!hasCap(caps, bit)) throw new Error('当前固件不支持' + label + '，请升级设备固件');
         return caps;
     }
 
@@ -222,7 +227,7 @@
     function syncShotVisibility() {
         var card = document.getElementById('screenshot-card');
         if (!card) return;
-        var ark = typeof currentDeviceType !== 'undefined' && currentDeviceType === 'FRAMEFILMARK';
+        var ark = appDevice();
         /* 只有固件宣告 bit9（截图能力）才显示管理卡片：n4r2 已关闭截图 */
         card.hidden = !(connected() && ark && hasScreenshot(m_caps));
         if (card.hidden) m_shotLoadedFor = false;
@@ -254,7 +259,7 @@
 
     async function refreshShots() {
         if (m_shotBusy) return;
-        if (!connected()) { shotStatus('请先连接 Ark（通行证版）。', true); return; }
+        if (!connected()) { shotStatus('请先连接 Ark / Ink（通行证版）。', true); return; }
 
         m_shotBusy = true;
         shotStatus('正在读取截图…');

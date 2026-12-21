@@ -46,7 +46,7 @@
             locks.clear();
         }
         wasBusy = busy;
-        // 通行证 / 卡包只对 Ark 设备开放：连接后显示入口，断开时隐藏并退回 Film 页
+        // 通行证 / 卡包对 app 框架设备（Ark FRAMEFILMARK / Ink FRAMEFILMINK）开放：连接后显示入口，断开时隐藏并退回 Film 页
         document.body.classList.toggle('show-ark-tabs', connected);
         if (!connected) {
             const activeNav = document.querySelector('.nav-item.active');
@@ -61,13 +61,17 @@
         document.querySelectorAll('[data-ark-connected]').forEach(el => {
             el.disabled = !connected || busy;
         });
-        $('ark-system-section').hidden = !sawArk || (typeof currentDeviceType !== 'undefined' && currentDeviceType !== 'FRAMEFILMARK' && !!server?.connected);
-        $('ark-reconnect-button').disabled = busy || connected || typeof device === 'undefined' || !device?.gatt || !/^FRAMEFILMARK/i.test(device.name || '');
+        $('ark-system-section').hidden = !sawArk || (typeof currentDeviceType !== 'undefined' &&
+            currentDeviceType !== 'FRAMEFILMARK' && currentDeviceType !== 'FRAMEFILMINK' && !!server?.connected);
+        $('ark-reconnect-button').disabled = busy || connected || typeof device === 'undefined' || !device?.gatt || !/^FRAMEFILM(?:ARK|INK)/i.test(device.name || '');
         $('ark-operation-cancel').hidden = !busy;
+        const family = typeof deviceFamilyLabel === 'function' ? deviceFamilyLabel() : 'Ark';
+        const systemTitle = $('ark-system-title');
+        if (systemTitle) systemTitle.textContent = family;
         $('ark-pass-connection').textContent = connected
-            ? (busy ? '设备正在处理操作；草稿会保留。' : '已共享 ForFilm 的 Ark 蓝牙连接，可读取或发送资料。')
-            : '离线可编辑、预览和导出；读取或发送前请先连接 Ark。';
-        if (!busy) status(connected ? 'Ark 已连接。通行证、照片发送和设备设置共用此连接。' : 'Ark 未连接，通行证编辑草稿仍会保留。');
+            ? (busy ? '设备正在处理操作；草稿会保留。' : '已共享 ForFilm 的 ' + family + ' 蓝牙连接，可读取或发送资料。')
+            : '离线可编辑、预览和导出；读取或发送前请先连接 Ark / Ink。';
+        if (!busy) status(connected ? family + ' 已连接。通行证、照片发送和设备设置共用此连接。' : family + ' 未连接，通行证编辑草稿仍会保留。');
     }
 
     async function action(task) {

@@ -31,6 +31,14 @@ var DEVICE_CONFIGS = {
         displayName: 'FrameFilm Ark',
         pixelLayout: 'rotated-180' // 与同屏的 PRO 一致
     },
+    // 假彩色通行证 UI（Ink）：与 Ark 同工程、同 E6 3.70" 720×480 屏和 app 通道，
+    // 仅 UI 皮肤与固件 project（frame_film_ink）不同；能力仍按 0x59 / 0x5D 实际回包判定。
+    FRAMEFILMINK: {
+        screenWidth: 720,
+        screenHeight: 480,
+        displayName: 'FrameFilm Ink',
+        pixelLayout: 'rotated-180'
+    },
     // blu-ink（ESP32-S3FH4R2 第三方板）：独立固件，屏同为 E6 3.70" 720×480；
     // 引脚、电池分压、W25Q64 存储与经典/Ark 都不同，只共用 BLE 协议与 4bpp .film。
     FRAMEFILMBLUINK: {
@@ -56,9 +64,26 @@ function getDeviceConfig() {
 }
 
 // 支持扩展 BLE 命令（设备名 0x54/0x55、构建信息 0x56、能力 0x59、硬件识别 0x5D、实时日志 0x5E/0x5F）的机型
-var EXTENDED_BLE_TYPES = { FRAMEFILM: 1, FRAMEFILMPRO: 1, FRAMEFILMMAX: 1, FRAMEFILMBLUINK: 1, FRAMEFILMARK: 1 };
+var EXTENDED_BLE_TYPES = { FRAMEFILM: 1, FRAMEFILMPRO: 1, FRAMEFILMMAX: 1, FRAMEFILMBLUINK: 1, FRAMEFILMARK: 1, FRAMEFILMINK: 1 };
 function supportsExtendedBle() {
     return !!EXTENDED_BLE_TYPES[currentDeviceType];
+}
+
+// app 框架设备：通行证版 Ark（FRAMEFILMARK）与假彩色通行证 Ink（FRAMEFILMINK）。
+// 两者由 frame_film_ark 单工程的 app 框架编译，共用 app 通道、0x59 能力位与 BLE 协议；
+// 页面/功能是否开放以设备实际宣告的能力位（0x59）、硬件身份（0x5D）与固件能力为准。
+function isAppDeviceType(type) {
+    return type === 'FRAMEFILMARK' || type === 'FRAMEFILMINK';
+}
+function isAppDevice() {
+    return isAppDeviceType(currentDeviceType);
+}
+function isAppDeviceName(name) {
+    var upper = String(name || '').toUpperCase();
+    return upper.indexOf('FRAMEFILMARK') === 0 || upper.indexOf('FRAMEFILMINK') === 0;
+}
+function deviceFamilyLabel(type) {
+    return (type || currentDeviceType) === 'FRAMEFILMINK' ? 'Ink' : 'Ark';
 }
 
 // 经典三机型（非 Ark / 非 blu-ink）：额外支持 LED 模式 0x2C/0x2D
@@ -99,13 +124,13 @@ function is8bppPanelSupported() {
     return cfg.screenWidth === 720 && cfg.screenHeight === 480;
 }
 
-// 可用性 = 屏幕条件 + 机型条件。**目前只对通行证版（FRAMEFILMARK）开放**：
-// 只有 frame_film_ark 的 EPD 驱动实现了 8bpp 播放；frame_film（三机型）会按 v1 4bpp
+// 可用性 = 屏幕条件 + 机型条件。**目前只对通行证版（FRAMEFILMARK / FRAMEFILMINK）开放**：
+// 只有 frame_film_ark 工程（Ark 与 Ink）的 EPD 驱动实现了 8bpp 播放；frame_film（三机型）会按 v1 4bpp
 // 解读 8bpp 数据，屏上是乱码且不报错。
 // 等 frame_film 也移植 film 2.0 后，把本函数改成直接 `return is8bppPanelSupported();`
 // （纯按屏幕判定）即可放开。
 function is8bppAvailable() {
-    return currentDeviceType === 'FRAMEFILMARK' && is8bppPanelSupported();
+    return isAppDevice() && is8bppPanelSupported();
 }
 
 function setDeviceType(type) {
@@ -161,15 +186,15 @@ function onDeviceTypeChanged() {
     if (typeof syncKeyboardAvailability === 'function') {
         syncKeyboardAvailability();
     }
-    // 时间同步（0x4D）仅通行证版（ARK）支持
+    // 时间同步（0x4D）仅通行证版（Ark / Ink）支持
     if (typeof syncTimeSyncAvailability === 'function') {
         syncTimeSyncAvailability();
     }
-    // 蓝牙遥控（0x4E）仅通行证版（ARK）支持
+    // 蓝牙遥控（0x4E）仅通行证版（Ark / Ink）支持
     if (typeof syncRemoteAvailability === 'function') {
         syncRemoteAvailability();
     }
-    // 设备终端（0x5E/0x5F 实时日志）仅通行证版（ARK）支持
+    // 设备终端（0x5E/0x5F 实时日志）仅通行证版（Ark / Ink）支持
     if (typeof syncDeviceLogAvailability === 'function') {
         syncDeviceLogAvailability();
     }
@@ -225,7 +250,7 @@ function applyScreenParams(panelId, width, height) {
     currentPanelId = panelId;
     // 面板 ID 不足以区分机型：0x02（3.70" 720×480）在 Pro、通行证版（ARK）与 blu-ink 上是同一块屏。
     // 名字已判定为这些机型时以名字为准，只更新尺寸/排布，不覆盖机型。
-    if (currentDeviceType !== 'FRAMEFILMARK' &&
+    if (!isAppDeviceType(currentDeviceType) &&
         currentDeviceType !== 'FRAMEFILMC3' &&
         currentDeviceType !== 'FRAMEFILMBLUINK') {
         setDeviceType(panel.deviceType);
@@ -252,7 +277,7 @@ function syncSzEnhancedAvailability() {
     }
     var option = select.querySelector('option[value="szEnhanced"]');
     var option2 = select.querySelector('option[value="atkinsonSzCalib"]');
-    var supportsSz = (currentDeviceType === 'FRAMEFILMPRO' || currentDeviceType === 'FRAMEFILMARK')
+    var supportsSz = (currentDeviceType === 'FRAMEFILMPRO' || isAppDevice())
                      && !is4ColorMode();
     if (option) {
         option.disabled = !supportsSz;

@@ -159,13 +159,14 @@ function animEscape(str) {
     });
 }
 
-// 能力判定：多帧 .film 只有通行证版（Ark）在 3.7 寸（720×480）屏上能播。
+// 能力判定：多帧 .film 只有 app 框架设备（Ark / Ink）在 3.7 寸（720×480）屏上能播。
 // 两个条件缺一不可 —— 三机型的 Pro 也是这块屏（面板 ID 0x02），但固件里没有动画 app，
-// 所以"检测到同款屏"也不放行；反之 Ark 若报了别的分辨率同样不放行。
+// 所以"检测到同款屏"也不放行；反之 Ark / Ink 若报了别的分辨率同样不放行。
 function animDeviceSupported() {
     var cfg = (typeof getDeviceConfig === 'function') ? getDeviceConfig() : null;
     var panelOk = !!cfg && cfg.screenWidth === 720 && cfg.screenHeight === 480;
-    var modelOk = (typeof currentDeviceType !== 'undefined' && currentDeviceType === 'FRAMEFILMARK');
+    var modelOk = (typeof currentDeviceType !== 'undefined' &&
+        (currentDeviceType === 'FRAMEFILMARK' || currentDeviceType === 'FRAMEFILMINK'));
     return panelOk && modelOk;
 }
 
@@ -1662,7 +1663,7 @@ async function animUpload() {
         return;
     }
     if (!animDeviceSupported()) {
-        showMessage('动画（多帧 .film）仅通行证版（Ark）的 3.7 寸屏可播放，当前设备不支持', 'error');
+        showMessage('动画（多帧 .film）仅通行证版（Ark / Ink）的 3.7 寸屏可播放，当前设备不支持', 'error');
         return;
     }
 
@@ -1760,7 +1761,7 @@ async function animPlayOnDevice(silentParams) {
         return false;
     }
     if (!animDeviceSupported()) {
-        if (!silentParams) showMessage('动画播放仅支持通行证版（Ark）的 3.7 寸屏', 'warning');
+        if (!silentParams) showMessage('动画播放仅支持通行证版（Ark / Ink）的 3.7 寸屏', 'warning');
         return false;
     }
     try {
@@ -1817,7 +1818,7 @@ function animRefreshDeviceList(force) {
     if (!animDeviceReady() || !window.ArkFiles) {
         animDeviceNames = [];
         animRenderDeviceList();
-        animSetDeviceListHint('连接 Ark 后读取 /sdcard/animation');
+        animSetDeviceListHint('连接 Ark / Ink 后读取 /sdcard/animation');
         animDeviceListLoaded = false;
         return Promise.resolve();
     }
@@ -1846,7 +1847,7 @@ function animPlayDeviceFile(index) {
     var name = animDeviceNames[index];
     if (!name) return;
     if (!animDeviceReady() || !window.ArkFiles) {
-        showMessage('请先连接 Ark', 'error');
+        showMessage('请先连接 Ark / Ink', 'error');
         return;
     }
     window.ArkFiles.run('播放设备动图', function (ctx) {
@@ -1930,7 +1931,7 @@ function animSyncLoopLabel() {
    13. 设备可用性联动
    ============================================================ */
 
-// 导航项可见性：动画页默认不出现，只有连上能播动画的通行证版（Ark 3.7"）才亮出来。
+// 导航项可见性：动画页默认不出现，只有连上能播动画的通行证版（Ark / Ink 3.7"）才亮出来。
 // 断开时若正停在动画页，退回 Film 页 —— 否则会停在一个已经隐藏的页面上。
 function animSyncNavVisibility() {
     var item = document.querySelector('.nav-item[data-page="anim-page"]');
@@ -1957,14 +1958,14 @@ function animSyncDeviceAvailability() {
     if (hint) {
         hint.textContent = ready
             ? '下发播放模式 / 速度后会切到设备「动画」页立即播放'
-            : '动画播放仅通行证版（Ark）的 3.7 寸（720×480）屏支持：连接后可一键在设备上播放（仍可下载 .film）';
+            : '动画播放仅通行证版（Ark / Ink）的 3.7 寸（720×480）屏支持：连接后可一键在设备上播放（仍可下载 .film）';
     }
     // 连着设备但不能播动画（比如同屏的 Pro）→ 在输出区给一条明确提示，别让人传完才发现屏上没反应
     var warn = document.getElementById('animWarn');
     if (warn) {
         if (connected && !animDeviceSupported()) {
             warn.style.display = '';
-            warn.textContent = '当前设备不支持动画：多帧 .film 需要通行证版（Ark）的 3.7 寸（720×480）屏才能播放，本机无法显示（仍可下载文件）。';
+            warn.textContent = '当前设备不支持动画：多帧 .film 需要通行证版（Ark / Ink）的 3.7 寸（720×480）屏才能播放，本机无法显示（仍可下载文件）。';
         } else {
             warn.style.display = 'none';
         }

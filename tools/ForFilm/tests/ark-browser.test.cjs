@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-async function mockBluetooth() {
+async function mockBluetooth(deviceName) {
+    const name = typeof deviceName === 'string' && deviceName ? deviceName : 'FRAMEFILMARK-测试';
     const profile = { version: 3, kind: 'operator', output: 'i006', codename: '设备档案', codenameUnset: false,
         number: 'ARK-001', numberUnset: false, affiliation: '罗德岛', signature: '测试资料', avatar: null };
     const mock = window.mockArk = { packets: [], holdProfile: false, badProfile: false, direct: 3, restoring: 0, app: 5, files: [] };
@@ -23,7 +24,7 @@ async function mockBluetooth() {
             else if (ch === 0x23) payload = [82];
             else if ([0x26, 0x28, 0x31, 0x3A].includes(ch)) payload = [0];
             else if (ch === 0x2A) payload = [0, 30];
-            else if (ch === 0x54 || ch === 0x55) payload = [0, ...encode('FRAMEFILMARK-测试'), 0];
+            else if (ch === 0x54 || ch === 0x55) payload = [0, ...encode(name), 0];
             else if (ch === 0x4B) mock.app = bytes[3];
             else if (ch === 0x4C) payload = [mock.app];
             else if (ch === 0x59) payload = [1, 0, 0, 128, 0]; // compact I006 + ColorFast (bit15)
@@ -49,7 +50,7 @@ async function mockBluetooth() {
     }
     const characteristic = new Characteristic();
     const peripheral = new EventTarget();
-    peripheral.name = 'FRAMEFILMARK-测试';
+    peripheral.name = name;
     peripheral.id = 'mock-ark';
     peripheral.gatt = {
         connected: false,

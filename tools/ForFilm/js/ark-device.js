@@ -75,7 +75,7 @@
     }
     function check(task) {
         if (task.controller.signal.aborted) throw new Error('操作已取消');
-        if (!connected()) throw new Error('Ark 未连接');
+        if (!connected()) throw new Error('设备未连接');
     }
     /* 只有大块数据走无响应写；控制命令仍用带响应写，保证可靠与顺序 */
     function bulkChannel(channel) { return channel === 0x02 || channel === 0x11; }
@@ -232,7 +232,7 @@
     }
     async function run(label, operation) {
         if (active) throw new Error('已有 Ark 操作进行中：' + active.label);
-        if (!connected()) throw new Error('请先连接 Ark');
+        if (!connected()) throw new Error('请先连接 Ark / Ink');
         if (transport.canRun && !transport.canRun()) throw new Error('已有文件传输进行中，请完成或重新连接后再试');
         var task = { label: String(label || 'Ark 操作'), controller: new AbortController(), uploadOpen: false, otaOpen: false };
         active = task;
@@ -268,7 +268,7 @@
         return run('按文件名打开图片', async function (ctx) {
             var capabilities = await ctx.request(0x59, new Uint8Array());
             if (capabilities.length !== 5 || capabilities[0] !== 1 || (capabilities[4] & 8) === 0)
-                throw new Error('此固件不支持按文件名打开图片，请升级 Ark 固件');
+                throw new Error('此固件不支持按文件名打开图片，请升级设备固件');
             var payload = new Uint8Array(encoded.length + 2);
             payload[0] = 0;
             payload.set(encoded, 1);
@@ -284,7 +284,7 @@
     }
     async function reconnect() {
         if (active) throw new Error('操作进行中，不能重连');
-        if (!transport || !transport.reconnect) throw new Error('当前浏览器没有已授权 Ark 设备');
+        if (!transport || !transport.reconnect) throw new Error('当前浏览器没有已授权 Ark / Ink 设备');
         await transport.reconnect();
         emit();
         return connected();

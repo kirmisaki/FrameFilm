@@ -220,8 +220,8 @@ async function gmHandleFiles(files) {
 }
 
 function openGameManager() {
-    if (typeof currentDeviceType !== 'undefined' && currentDeviceType !== 'FRAMEFILMARK') {
-        showMessage('游戏管理仅通行证版（FRAMEFILMARK）支持', 'warning');
+    if (typeof currentDeviceType !== 'undefined' && currentDeviceType !== 'FRAMEFILMARK' && currentDeviceType !== 'FRAMEFILMINK') {
+        showMessage('游戏管理仅通行证版（Ark / Ink）支持', 'warning');
         return;
     }
     if (!gmConnected()) {

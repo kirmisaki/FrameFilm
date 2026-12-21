@@ -191,8 +191,8 @@ function applyCurrentSourceFit(imageData) {
         Number(document.getElementById('warmChroma').value), getSourceFitProfile());
 }
 
-// 8bpp 索引色（ColorFast 55 色 / ColorQual 46 色）当前**只对通行证版（ARK）开放**，
-// 判据见 is8bppAvailable()（屏幕 720×480 + 机型 FRAMEFILMARK）；
+// 8bpp 索引色（ColorFast 55 色 / ColorQual 46 色）当前**只对通行证版（Ark / Ink）开放**，
+// 判据见 is8bppAvailable()（屏幕 720×480 + 机型 FRAMEFILMARK / FRAMEFILMINK）；
 // 不支持时禁用这两个选项并回退到 Floyd-Steinberg。
 function sync8bppAvailability() {
     var select = document.getElementById('ditherType');
@@ -215,7 +215,7 @@ function sync8bppAvailability() {
     var profile = CF_PROFILES[select.value];
     if (hint) {
         hint.textContent = profile
-            ? '输出 ' + profile.label + ' 单帧，仅通行证版（Ark，3.7 寸 720×480）可渲染'
+            ? '输出 ' + profile.label + ' 单帧，仅通行证版（Ark / Ink，3.7 寸 720×480）可渲染'
             : '';
         hint.style.display = profile ? '' : 'none';
     }
@@ -2253,8 +2253,12 @@ function ditherImage(imageData) {
             // 关闭抖动时退化为逐像素最近色量化，输出仍是 8bpp 索引色
             return cfQuantize(imageData, ditherStrength, isDitheringEnabled, CF_PROFILES[ditherType]);
         case 'szEnhanced':
-            // 依赖 8bpp 的 3.7" 720×480 屏：三机型固件的 Pro 与通行证版（ARK）同屏同驱动
-            if (currentDeviceType !== 'FRAMEFILMPRO' && currentDeviceType !== 'FRAMEFILMARK') {
+            // 依赖 8bpp 的 3.7" 720×480 屏：三机型固件的 Pro 与通行证版（Ark / Ink）同屏同驱动
+            var szAppDevice = typeof isAppDevice === 'function'
+                ? isAppDevice()
+                : (typeof currentDeviceType !== 'undefined' &&
+                    (currentDeviceType === 'FRAMEFILMARK' || currentDeviceType === 'FRAMEFILMINK'));
+            if (typeof currentDeviceType !== 'undefined' && currentDeviceType !== 'FRAMEFILMPRO' && !szAppDevice) {
                 showMessage('SZ 增强仅支持 FrameFilm Pro / 通行证版', 'warning');
                 return floydSteinbergDither(imageData, ditherStrength);
             }

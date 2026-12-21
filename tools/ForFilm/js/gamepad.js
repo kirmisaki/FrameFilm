@@ -224,8 +224,8 @@ function toggleGamepadOrientation() {
 }
 
 function openGamepad() {
-    if (typeof currentDeviceType !== 'undefined' && currentDeviceType !== 'FRAMEFILMARK') {
-        showMessage('全屏手柄仅通行证版（FRAMEFILMARK）支持', 'warning');
+    if (typeof currentDeviceType !== 'undefined' && currentDeviceType !== 'FRAMEFILMARK' && currentDeviceType !== 'FRAMEFILMINK') {
+        showMessage('全屏手柄仅通行证版（Ark / Ink）支持', 'warning');
         return;
     }
     if (!device || !device.gatt || !device.gatt.connected || !characteristic) {

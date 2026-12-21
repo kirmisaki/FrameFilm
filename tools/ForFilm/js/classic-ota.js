@@ -140,9 +140,10 @@
 
     root.ClassicOta = { check: check };
 
-    /* OTA 检查按钮统一入口：Ark 走 0x56 + 校验 OTA，经典固件走本地清单对比 */
+    /* OTA 检查按钮统一入口：Ark / Ink 走 0x56 + 校验 OTA，经典固件走本地清单对比 */
     root.otaCheck = function () {
-        if (typeof currentDeviceType !== 'undefined' && currentDeviceType === 'FRAMEFILMARK' &&
+        if (typeof currentDeviceType !== 'undefined' &&
+            (currentDeviceType === 'FRAMEFILMARK' || currentDeviceType === 'FRAMEFILMINK') &&
             root.ArkOta) {
             return root.ArkOta.check();
         }

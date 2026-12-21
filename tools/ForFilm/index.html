@@ -1012,7 +1012,7 @@
                             <svg class="ic" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>
                         </button>
                     </div>
-                    <div id="animDeviceListHint" class="field-hint">连接 Ark 后读取 /sdcard/animation</div>
+                    <div id="animDeviceListHint" class="field-hint">连接 Ark / Ink 后读取 /sdcard/animation</div>
                     <div id="animDeviceList" class="wallet-list">
                         <p class="field-hint">尚未读取</p>
                     </div>
@@ -1023,7 +1023,7 @@
         <div id="pass-page" class="page">
             <div class="card" id="ark-pass-card">
                 <div class="card__title"><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24"><use href="#i-photo"/></svg></span>档案编辑与预览</div>
-                <p id="ark-pass-connection" class="field-hint" role="status">离线可编辑、预览和导出；读取或发送前请先连接 Ark。</p>
+                <p id="ark-pass-connection" class="field-hint" role="status">离线可编辑、预览和导出；读取或发送前请先连接 Ark / Ink。</p>
                 <div class="btn-row">
                     <button type="button" class="secondary-button" id="ark-pass-connect">前往设备连接</button>
                     <button type="button" class="secondary-button" id="ark-pass-open" data-ark-connected disabled>在设备打开通行证</button>
@@ -1043,7 +1043,7 @@
                         <svg class="ic" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>
                     </button>
                 </div>
-                <p id="wallet-connection" class="field-hint" role="status">连接 Ark 后读取设备卡包。</p>
+                <p id="wallet-connection" class="field-hint" role="status">连接 Ark / Ink 后读取设备卡包。</p>
                 <div class="btn-row wallet-connect-row">
                     <button type="button" class="secondary-button" id="wallet-connect">前往设备连接</button>
                 </div>
@@ -1099,7 +1099,7 @@
         <!-- ================= 设置 ================= -->
         <div id="config-page" class="page">
             <div class="card" id="ark-system-section" hidden>
-                <div class="card__title">Ark · 系统与传输</div>
+                <div class="card__title"><span id="ark-system-title">Ark</span> · 系统与传输</div>
                 <p class="field-hint">固定 720 × 480 彩色电子纸，界面纵向显示为 480 × 720。个人资料保存于设备 SD 卡。</p>
                 <div class="btn-row">
                     <button class="secondary-button" type="button" id="ark-open-settings" data-ark-connected disabled>打开设备系统设置</button>
@@ -1854,40 +1854,40 @@
     <p class="gm-hint">单文件上限 4MB（n4r2 仅支持 1.5MB 以内）；中文文件名原样保留，n16r8 可直接显示，n4r2 列表可能显示空白但游戏可正常运行。删除后设备「游戏」里将不再显示该游戏。</p>
 </div>
 
-<script src="js/utils.js?v=settings-tlv-1"></script>
+<script src="js/utils.js?v=ink-support-1"></script>
 <script src="js/atkinson_enhanced_lut.js"></script>
 <script src="js/sz_enhanced.js"></script>
-<script src="js/bluetooth.js?rev=zlib-upload-1"></script>
+<script src="js/bluetooth.js?rev=ink-support-1"></script>
 <script src="js/serial-log.js?rev=serial-log-2"></script>
-<script src="js/ark-device.js?rev=zlib-upload-1"></script>
-<script src="js/ark-files.js?rev=ark-files-6"></script>
+<script src="js/ark-device.js?rev=ink-support-1"></script>
+<script src="js/ark-files.js?rev=ink-support-1"></script>
 <script src="js/firmware-mirror.js"></script>
 <script src="js/ark-firmware.js?rev=online-firmware-1"></script>
 <script src="js/classic-firmware.js?rev=ci-channel-1"></script>
 <script src="js/bluink-firmware.js?rev=bluink-ota-1"></script>
 <script src="js/ark-ota.js?rev=ark-ota-6"></script>
-<script src="js/classic-ota.js?rev=classic-ota-2"></script>
+<script src="js/classic-ota.js?rev=ink-support-1"></script>
 <script src="js/bluink-ota.js?rev=bluink-ota-1"></script>
 <script src="js/usb.js"></script>
 <script src="js/keyboard.js"></script>
-<script src="js/gamepad.js?v=gamepad-5"></script>
-<script src="js/game-manager.js?v=gm-1"></script>
+<script src="js/gamepad.js?v=ink-support-1"></script>
+<script src="js/game-manager.js?v=ink-support-1"></script>
 <script src="js/source-fit.js"></script>
 <script src="js/ark-512-profile.js"></script>
 <script src="js/ark-512.js"></script>
-<script src="js/convert.js?v=e4panel-2"></script>
+<script src="js/convert.js?v=ink-support-1"></script>
 <script src="js/frame.js?v=fast-upload-1"></script>
-<script src="js/woink.js?v=woink-9"></script>
+<script src="js/woink.js?v=ink-support-1"></script>
 <script src="js/frame-nav.js"></script>
-<script src="js/nfc-wallet.js?v=nfc-11"></script>
+<script src="js/nfc-wallet.js?v=ink-support-1"></script>
 <script src="js/batch.js?v=zlib-upload-1"></script>
 <script src="js/gif-decoder.js"></script>
-<script src="js/animation.js?v=zlib-upload-1"></script>
+<script src="js/animation.js?v=ink-support-1"></script>
 <!-- 串口烧录：esptool-js（内嵌，官方 bundle 转经典脚本，挂 window.ESPTOOL）+ 本仓库的烧录流程 -->
 <script src="js/esptool-js.js"></script>
 <script src="js/serial-flash.js?rev=ci-channel-1"></script>
 <script src="js/main.js?rev=fold-1"></script>
 <script src="js/ark-theme.js?v=prts-3"></script>
-<script src="js/ark-controls.js?v=classic-ext-2"></script>
+<script src="js/ark-controls.js?v=ink-support-1"></script>
 </body>
 </html>
