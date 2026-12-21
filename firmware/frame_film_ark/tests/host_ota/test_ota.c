@@ -13,6 +13,7 @@ typedef struct { int chip_id; } esp_image_header_t;
 typedef struct { char project_name[32]; } esp_app_desc_t;
 typedef struct { unsigned sum; } mbedtls_sha256_context;
 #define sys_logi(...) ((void)0)
+#define SYS_PROJECT_NAME "frame_film_ark"
 #define ESP_OK 0
 #define ESP_FAIL -1
 #define ESP_ERR_INVALID_STATE -2

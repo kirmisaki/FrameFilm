@@ -113,7 +113,7 @@ frame_film/
 
 | 项 | 固定值 |
 |----|--------|
-| 设备名 | `FRAMEFILMARK`（Ark 经典 UI）/ `FRAMEFILM`（Ink 假彩 UI） |
+| 设备名 | `FRAMEFILMARK`（Ark 经典 UI）/ `FRAMEFILMINK`（Ink 假彩 UI） |
 | 屏幕 | E6 3.70" 720×480（面板 ID `0x02`，驱动 `hal_epd_370.c`） |
 | 输入 | 三按键：上 GPIO6 / 下 GPIO4 / 确认 GPIO5（**低电平有效**） |
 | LED / 电池 / SD | 有 WS2812（呼吸灯：白=未连接、绿=已连、红=低电）、有电池检测、SD 有检测脚 |

@@ -37,6 +37,7 @@
 #include "lwip/inet.h"
 
 #include "sys_log.h"
+#include "sys_cfg.h"
 #include "sys_hw.h"
 
 #include "service_ota.h"
@@ -321,7 +322,7 @@ static uint8_t update_pick(const char *json, update_candidate_t *out)
     firmwares = cJSON_GetObjectItemCaseSensitive(root, "firmwares");
 
     if(!cJSON_IsNumber(schema) || schema->valueint != 1 ||
-       project == NULL || strcmp(project, "frame_film_ark") != 0 ||
+       project == NULL || strcmp(project, SYS_PROJECT_NAME) != 0 ||
        !cJSON_IsArray(firmwares))
     {
         cJSON_Delete(root);

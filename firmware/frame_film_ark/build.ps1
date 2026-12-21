@@ -7,6 +7,7 @@
     ark n16r8 : Ark 经典通行证 UI + 16MB Flash / Octal 8MB PSRAM -> sdkconfig_ark_n16r8
 
   每套配置使用独立的 build_<ui>_<variant> 目录，来回切换不会触发全量重编。
+  产物名随 UI 切换：build_<ui>_<variant>/frame_film_<ui>.bin（.elf / .map 同名）。
 
   用法：
     .\build.ps1 ink n4r2                 # 编译 Ink n4r2

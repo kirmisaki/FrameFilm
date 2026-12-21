@@ -81,12 +81,8 @@ typedef struct
 
 /* 蓝牙名后缀缓冲（不含 SYS_DEVICE_NAME "-" 前缀）：1..N 字节 UTF-8 + NUL。
    前缀 + 后缀 = 29B，与 service_ble.h 的 BLE_DEVICE_NAME_MAX_BYTES 对齐：
-   Classic 前缀 "FRAMEFILMARK-" 13B → 后缀 16B；Ink 前缀 "FRAMEFILM-" 10B → 后缀 19B。 */
-#if CONFIG_FILM_UI_INK
-#define SERVICE_BLE_NAME_SUFFIX_MAX                                (19)
-#else
+   Classic 前缀 "FRAMEFILMARK-" 13B、Ink 前缀 "FRAMEFILMINK-" 13B → 后缀均为 16B。 */
 #define SERVICE_BLE_NAME_SUFFIX_MAX                                (16)
-#endif
 
 typedef struct
 {

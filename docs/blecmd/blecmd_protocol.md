@@ -302,7 +302,7 @@
 | 0x54 | DEVICE_NAME_GET | 空 | status(1) + 已配置完整名称 UTF-8 + NUL |
 | 0x55 | DEVICE_NAME_SET | 名称后缀 UTF-8 + NUL | status(1) + 已配置完整名称 UTF-8 + NUL |
 
-Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前缀为 `FRAMEFILM` / `FRAMEFILMPRO` / `FRAMEFILMMAX`，后缀同样为 1..16 字节 UTF-8。
+Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前缀为 `FRAMEFILM` / `FRAMEFILMPRO` / `FRAMEFILMMAX`，Ark 为 `FRAMEFILMARK`，Ink 为 `FRAMEFILMINK`，后缀同样为 1..16 字节 UTF-8。
 
 ### 3.14 Ark WiFi OTA 通道（0x56~0x58）
 
@@ -1687,7 +1687,7 @@ SUM  = (0x55 + 0x4E + 0x01 + 0x02) & 0xFF = 0xA6
 
 ### 4.13 Ark 设备名称（0x54 / 0x55）
 
-完整蓝牙名称为 `FRAMEFILMARK-<后缀>`，固定前缀用于机型识别。默认后缀是完整蓝牙 MAC 的 12 位大写十六进制字符（不含冒号），使不同设备具有不同默认名称。用户可以修改后缀，但自定义同名不会被全局查重；客户端仍按蓝牙设备地址/标识区分实体设备。
+完整蓝牙名称为 `FRAMEFILMARK-<后缀>`（Ark 经典 UI）或 `FRAMEFILMINK-<后缀>`（Ink 假彩 UI），固定前缀用于机型识别。默认后缀是完整蓝牙 MAC 的 12 位大写十六进制字符（不含冒号），使不同设备具有不同默认名称。用户可以修改后缀，但自定义同名不会被全局查重；客户端仍按蓝牙设备地址/标识区分实体设备。
 
 `DEVICE_NAME_SET` 只传后缀，长度为 **1–16 个 UTF-8 字节**，另加一个 NUL；不是 16 个汉字。固件拒绝非法 UTF-8、控制字符、嵌入 NUL、空后缀和超长输入。完整名称最长 29 字节；scan response 仅含完整名称 AD，连同 AD 头最多 31 字节。广播包保留服务 UUID 和设备 MAC，客户端使用 `FRAMEFILMARK` 名称前缀扫描，兼容旧的无后缀名称。
 

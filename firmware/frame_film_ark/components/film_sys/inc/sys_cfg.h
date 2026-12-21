@@ -18,7 +18,7 @@ extern "C" {
 // 本固件为**单机型**（3.70" 720×480、三按键 + n16r8 的 GPIO18 返回键/NFC），
 // 由编译配置选择硬件变体（ARK_HAS_NFC 等）与 UI 皮肤（CONFIG_FILM_UI_INK）：
 //   · Classic（Ark）：蓝牙名 FRAMEFILMARK-、Model M1.0、固件 3.2.5
-//   · Ink：假彩色通行证 UI，蓝牙名 FRAMEFILM-、Model INK1.0、固件 1.0.0
+//   · Ink：假彩色通行证 UI，蓝牙名 FRAMEFILMINK-、Model INK1.0、固件 1.0.0
 // 有电池检测 / SD 卡检测 / WS2812 LED、唤醒脚 GPIO5（低电平）。
 // 老的三机型（STD/PRO/MAX）与屏幕切换分支已删除，代码里不再出现 FRAMEFILM_*_MODEL 宏。
 // 需要多机型请用 firmware/frame_film/（保留了三机型支持的那套）。
@@ -55,11 +55,13 @@ extern "C" {
 #define SYS_UI_ENABLE                  1
 
 #if CONFIG_FILM_UI_INK
-#define SYS_DEVICE_NAME                "FRAMEFILM"
-#define SYS_MANUFACTURER_NAME          "FRAMEFILM"
+#define SYS_PROJECT_NAME               "frame_film_ink"           // 工程名（esp_app_desc.project_name）
+#define SYS_DEVICE_NAME                "FRAMEFILMINK"
+#define SYS_MANUFACTURER_NAME          "FRAMEFILMINK"
 #define SYS_MODEL_NUMBER               "INK1.0"
 #define SYS_FIRMWARE_VERSION           "1.0.0"                  //固件版本号
 #else
+#define SYS_PROJECT_NAME               "frame_film_ark"           // 工程名（esp_app_desc.project_name）
 #define SYS_DEVICE_NAME                "FRAMEFILMARK"
 #define SYS_MANUFACTURER_NAME          "FRAMEFILMARK"
 #define SYS_MODEL_NUMBER               "M1.0"
