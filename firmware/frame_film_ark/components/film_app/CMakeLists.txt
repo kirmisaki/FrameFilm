@@ -6,9 +6,13 @@
 # 开机 / 主菜单 / 休眠三个页面有两套皮肤：Classic 在原目录，Ink 在 pages/ink。
 # 共用页面 app_settings.c 不区分皮肤；这里按 UI 开关只编其中一套。
 if(CONFIG_FILM_UI_INK)
-    set(page_srcs "pages/ink/app_boot.c" "pages/ink/app_menu.c" "pages/ink/app_sleep.c")
+    set(page_srcs "pages/ink/app_boot.c" "pages/ink/app_menu.c" "pages/ink/app_sleep.c"
+                  "pages/ink/app_clock.c")
+    # Ink 时钟页自带钟面海报（不编 Ark 的计时仪表页与其 60px 数字字库，省 Flash）
+    set(clock_srcs "")
 else()
     set(page_srcs "pages/app_boot.c" "pages/app_menu.c" "pages/app_sleep.c")
+    set(clock_srcs "apps/clock/app_clock.c" "apps/clock/font_clock_hero.c")
 endif()
 
 set(srcs "core/app_init.c"
@@ -21,8 +25,7 @@ set(srcs "core/app_init.c"
          "pages/app_settings.c"
          "apps/image/app_image.c"
          "apps/template/app_template.c"
-         "apps/clock/app_clock.c"
-         "apps/clock/font_clock_hero.c"
+         ${clock_srcs}
          "apps/animation/app_animation.c"
          "apps/pass/app_pass.c"
          )

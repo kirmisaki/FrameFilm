@@ -2,10 +2,10 @@
 #define __UI_INK_TEXT_H__
 
 /*********************************************************************
- * 1bpp 点阵文字（休眠卡烘焙文字：晚安 / 日期 / 打烊 / zzz）
+ * 1bpp 点阵文字（休眠卡烘焙文字 + 时钟页黄卡海报）
  *
  * 由 tools/ark-font/gen_ink_text.py 生成；纯 C、不依赖 LVGL / IDF，
- * 供 ui_bg.c 把文字直接画进 8bpp 彩底层（color 填墨水索引）。
+ * 供 ui_bg.c（8bpp 彩底）与 ui_draw1.c（1bpp 画布）把文字直接画进位图。
  *********************************************************************/
 
 /*********************************************************************
@@ -46,6 +46,14 @@ extern const ui_ink_font_t ui_ink_f_date;    /* 22px 日期 / 星期 */
 extern const ui_ink_font_t ui_ink_f_z30;     /* 30px z */
 extern const ui_ink_font_t ui_ink_f_z40;     /* 40px z */
 extern const ui_ink_font_t ui_ink_f_z50;     /* 50px z */
+/* 时钟页黄卡海报（ui_draw1 点位图画布） */
+extern const ui_ink_font_t ui_ink_f_num30;   /* 30px 表盘数字 12/3/6/9 */
+extern const ui_ink_font_t ui_ink_f_num22;   /* 22px 表盘数字 / 年份 */
+extern const ui_ink_font_t ui_ink_f_time34;  /* 34px 数字时间 */
+extern const ui_ink_font_t ui_ink_f_date66;  /* 66px 大日期 MM.DD */
+extern const ui_ink_font_t ui_ink_f_wk80;    /* 80px 大星期（中文） / 短星期（英文） */
+extern const ui_ink_font_t ui_ink_f_wk12;    /* 12px 星期全名（英文） */
+extern const ui_ink_font_t ui_ink_f_note16;  /* 16px 底部脚注（中英） */
 
 /*********************************************************************
  * GLOBAL FUNCTIONS

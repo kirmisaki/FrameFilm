@@ -10,6 +10,7 @@ if(CONFIG_FILM_UI_INK)
     list(APPEND srcs
          "src/ui_theme.c"
          "src/ui_draw8.c"
+         "src/ui_draw1.c"
          "src/ui_ink_text.c"
          "src/ui_ink_text_data.c" # 由 tools/ark-font/gen_ink_text.py 生成
          "src/ui_bg.c"
