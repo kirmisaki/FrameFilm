@@ -63,6 +63,11 @@
 #include "ui_core.h"
 #include "ui_ops.h"         /* app_ui_ops_t 完整定义（会带进 lvgl.h） */
 #include "ui_fonts.h"
+#if CONFIG_FILM_UI_INK
+#include "ui_bg.h"          /* ui_bg_menu：与主菜单同款彩底（纸板 / 白卡套 / 黄卡活区） */
+#include "ui_assets.h"      /* UI_ICON_GB：Ink 手绘掌机图标 160x160 */
+#include "ui_display.h"     /* ui_display_bg_begin / commit / clear */
+#endif
 
 /* 关掉 peanut-GB 的高精度 LCD 模拟（默认 1）：它按 dot 级模拟 STAT/LY 时序，
  * 对依赖该时序的滚动特效更准，但实测拖慢 2~4 倍，而本设备只有 5Hz 的屏，
@@ -123,6 +128,45 @@
 #define GB_PG_ROM_NUM_X     (12)     /* 行内序号左边界 */
 #define GB_PG_ROM_NUM_W     (32)     /* 两位序号实际宽度（unscii_16 每字 16px） */
 #define GB_PG_ROM_NAME_X    (56)     /* 行内文件名 = NUM_X + NUM_W + 12 */
+
+#if CONFIG_FILM_UI_INK
+/* ---- Ink 列表页版式（黄卡局部坐标 432×588，与设计稿 .output/ink-gb/mock.py 对齐） ----
+ * 假彩色双层同主菜单：彩底固定为 ui_bg_menu（纸板底 / 白卡套 / 黄卡），
+ * 一切会变的内容都落在黄卡里；卡外只有与其它 Ink 页一致的静态墨迹。 */
+#define GB_INK_CARD_X           (24)
+#define GB_INK_CARD_Y           (76)
+#define GB_INK_CARD_W           (432)
+#define GB_INK_CARD_H           (588)
+
+#define GB_INK_ROWS             (7)      /* 7×36 = 252 → 列表到 y=476 */
+#define GB_INK_ROW_X            (22)
+#define GB_INK_ROW_W            (388)
+#define GB_INK_ROW_H            (34)
+#define GB_INK_ROW_PITCH        (36)
+#define GB_INK_LIST_Y           (226)
+#define GB_INK_NUM_X            (12)     /* 行内序号左边界（ui_font_18） */
+#define GB_INK_NAME_X           (48)     /* 行内文件名缩进（序号 2 位 + 间距） */
+#define GB_INK_SEP_X            (8)      /* 行间细分隔线内缩 */
+#define GB_INK_SEP_W            (372)
+
+#define GB_INK_PERF_Y           (214)    /* 表头下齿孔虚线 */
+#define GB_INK_RULE_Y           (484)    /* 列表下通栏实线 */
+#define GB_INK_DETAIL_Y         (494)
+#define GB_INK_DETAIL_H         (26)
+#define GB_INK_DETAIL_TAG_W     (64)     /* 「当前 / ACTIVE」「提示 / 失败」黑药丸宽 */
+#define GB_INK_DETAIL_NAME_X    (72)     /* 药丸 64 + 间距 8 */
+#define GB_INK_DETAIL_NAME_W    (316)    /* 388 - 72 */
+
+#define GB_INK_HINTS_Y          (532)    /* 底部两行手柄提示（18px × 2） */
+#define GB_INK_NOTICE_Y         (539)    /* 底部提示条（默认隐藏，占提示区） */
+#define GB_INK_NOTICE_H         (24)
+#define GB_INK_EMPTY_Y          (272)    /* 空目录面板（圆角描边） */
+#define GB_INK_EMPTY_H          (120)
+
+#define GB_INK_ICON_X           (248)    /* 160×160 掌机图标 1:1，不缩放 */
+#define GB_INK_ICON_Y           (40)
+#define GB_INK_ICON_SCALE       (256)
+#endif
 
 /* 手柄断流判定：超时即视为全部松开，避免"卡键"。
  * 必须明显大于 ForFilm 的按住重发包周期（js/gamepad.js 的 GP_KEEPALIVE_MS = 400ms），
@@ -197,6 +241,16 @@ typedef struct {
     lv_obj_t *name;   /* 文件名 */
     lv_obj_t *sep;    /* 行尾分隔线（选中行反色时隐藏） */
 } gb_row_t;
+
+#if CONFIG_FILM_UI_INK
+/* Ink 行控件：选中行是圆角黑胶囊，序号用 18px 墨体数字，文件名用用户文本字库 */
+typedef struct {
+    lv_obj_t *row;
+    lv_obj_t *num;
+    lv_obj_t *name;
+    lv_obj_t *sep;
+} gb_ink_row_t;
+#endif
 
 /*********************************************************************
  * LOCAL VARIABLES
@@ -273,6 +327,22 @@ static uint16_t m_pg_nav_acc = 0;
 static uint8_t  m_pg_nav_repeating = 0;
 static uint8_t  m_pg_was_playing = 0;      /* 上一拍是否在游戏里（用于识别回到列表的那一刻） */
 static int64_t  m_pg_pad_arm_us = 0;       /* 早于这个时刻的手柄事件一律丢弃（冷却期） */
+
+#if CONFIG_FILM_UI_INK
+/* Ink 页面控件（全部在黄卡活区内，除卡外静态墨迹外不碰彩印区） */
+static lv_obj_t *m_ink_counter = NULL;         /* 右上「01 / 07」 */
+static lv_obj_t *m_ink_icon = NULL;            /* 160×160 掌机图标 */
+static lv_obj_t *m_ink_empty = NULL;           /* 空目录面板（默认隐藏） */
+static lv_obj_t *m_ink_detail = NULL;          /* 「当前」行（空目录时隐藏） */
+static lv_obj_t *m_ink_detail_name = NULL;
+static lv_obj_t *m_ink_hints = NULL;           /* 底部手柄提示（提示条出现时让位） */
+static lv_obj_t *m_ink_notice = NULL;          /* 底部提示条（默认隐藏） */
+static lv_obj_t *m_ink_notice_tag = NULL;
+static lv_obj_t *m_ink_notice_text = NULL;
+static gb_ink_row_t m_ink_rows[GB_INK_ROWS];
+static uint8_t m_ink_theme_live = 0;           /* 彩底是否申请成功（失败退化为纯 mono 页） */
+static uint8_t m_ink_notice_on = 0;            /* 提示条正显示（压住手柄提示） */
+#endif
 
 static const gb_state_t GB_STATE_DEFAULT = {0, APP_GB_RENDER_BINARY};
 static gb_state_t m_state = {0, APP_GB_RENDER_BINARY};
@@ -1262,9 +1332,312 @@ static const lv_font_t *gb_pg_font_name(void)
 #endif
 }
 
+#if CONFIG_FILM_UI_INK
+/*********************************************************************
+ * Ink 墨水屏冰箱贴皮肤：游戏选择页（黄卡卡带清单）
+ *
+ * 版式见 .output/ink-gb/mock.py：
+ *   头部  GB 黑药丸 + 右上「01 / 07」+ 84px「游戏」+ 160×160 掌机图标 + 英文小标
+ *   齿孔虚线
+ *   列表  7 行卡带窗：18px 墨体序号 + 文件名，选中行整行黑胶囊反白，未选行细线
+ *   实线 + 「当前」黑药丸 + 完整文件名
+ *   底部  两行手柄提示；出现启动失败/已退出提示时让位给提示条
+ * 所有内容都在黄卡活区（24,76,432,588）内，mono 差分只擦黄卡。
+ *********************************************************************/
+
+static lv_obj_t *gb_ink_fill_box(lv_obj_t *parent, int x, int y, int w, int h, int r)
+{
+    lv_obj_t *o = gb_pg_box(parent, x, y, w, h);
+
+    lv_obj_set_style_bg_color(o, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(o, r, LV_PART_MAIN);
+    return o;
+}
+
+static lv_obj_t *gb_ink_ring_box(lv_obj_t *parent, int x, int y, int w, int h, int r,
+                                 int border_w)
+{
+    lv_obj_t *o = gb_pg_box(parent, x, y, w, h);
+
+    lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(o, border_w, LV_PART_MAIN);
+    lv_obj_set_style_border_color(o, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_radius(o, r, LV_PART_MAIN);
+    return o;
+}
+
+/* 齿孔虚线：8px 小段每 15px 排一段（表头与列表之间） */
+static void gb_ink_perf_line(lv_obj_t *parent, int x, int y, int w, int h)
+{
+    int dx;
+
+    for(dx = 0; dx < w; dx += 15)
+    {
+        int dw = w - dx;
+
+        if(dw > 8) dw = 8;
+        if(dw < 2) break;
+        (void)gb_ink_fill_box(parent, x + dx, y, dw, h, 0);
+    }
+}
+
+/* 卡外静态墨迹：与主菜单 / 时钟 / 设置页同款（卡套描边、挂孔、FRIDGE TAG、底部提示） */
+static void gb_ink_build_static(lv_obj_t *root, uint8_t en)
+{
+    lv_obj_t *o;
+
+    (void)gb_ink_ring_box(root, 12, 64, 456, 616, 44, 3);
+    (void)gb_ink_ring_box(root, 193, 45, 46, 30, 11, 3);
+    (void)gb_ink_ring_box(root, 210, 56, 12, 12, 6, 2);
+
+    o = gb_pg_label(root, &ui_font_14, lv_color_black(), "FRIDGE TAG");
+    lv_obj_set_style_text_letter_space(o, 3, LV_PART_MAIN);
+    lv_obj_set_pos(o, 22, 18);
+
+    if(en)
+    {
+        o = gb_pg_label(root, &lv_font_unscii_8, lv_color_black(),
+                        "UP/DOWN SELECT  ENTER PLAY  DBL BACK");
+        lv_obj_align(o, LV_ALIGN_BOTTOM_MID, 0, -14);
+    }
+    else
+    {
+        o = gb_pg_label(root, &ui_font_18, lv_color_black(),
+                        "上下选游戏 · 确认开始 · 双击返回");
+        lv_obj_align(o, LV_ALIGN_BOTTOM_MID, 0, -8);
+    }
+}
+
+static void gb_ink_build_card(lv_obj_t *root, uint8_t en)
+{
+    lv_obj_t *card = gb_pg_box(root, GB_INK_CARD_X, GB_INK_CARD_Y,
+                               GB_INK_CARD_W, GB_INK_CARD_H);
+    lv_obj_t *o;
+    lv_obj_t *tag;
+    int i;
+
+    /* 左上黑药丸「GB」 */
+    tag = gb_ink_fill_box(card, 22, 16, 66, 34, 11);
+    o = gb_pg_label(tag, &lv_font_unscii_16, lv_color_white(), "GB");
+    lv_obj_set_style_text_letter_space(o, 3, LV_PART_MAIN);
+    lv_obj_center(o);
+
+    /* 右上计数：01 / 07（18px 墨体数字，和时钟数字同一套） */
+    m_ink_counter = gb_pg_label(card, &ui_font_18, lv_color_black(), "00 / 00");
+    lv_obj_align(m_ink_counter, LV_ALIGN_TOP_RIGHT, -22, 19);
+
+    /* 主标题：中文 84px 大字（与主菜单 app 名同款），英文用现成的 Montserrat 36 */
+    o = gb_pg_label(card, en ? &lv_font_montserrat_36 : &ui_font_84,
+                    lv_color_black(), app_text("游戏", "GAME"));
+    lv_obj_set_pos(o, 22, en ? 98 : 64);
+
+    /* 掌机图标：Ink 手绘 160×160，1:1 不缩放 */
+    m_ink_icon = lv_image_create(card);
+    lv_obj_set_pos(m_ink_icon, GB_INK_ICON_X, GB_INK_ICON_Y);
+    lv_image_set_scale(m_ink_icon, GB_INK_ICON_SCALE);
+    lv_image_set_antialias(m_ink_icon, false);
+    {
+        const void *src = ui_assets_icon(UI_ICON_GB);
+
+        if(src != NULL)
+        {
+            lv_image_set_src(m_ink_icon, src);
+        }
+    }
+
+    /* 英文技术小标（UNSCII 8，和 FRIDGE TAG 同一档） */
+    o = gb_pg_label(card, &lv_font_unscii_8, lv_color_black(), "GAME BOY / SD CARD");
+    lv_obj_set_style_text_letter_space(o, 1, LV_PART_MAIN);
+    lv_obj_set_pos(o, 22, 181);
+
+    /* 齿孔虚线 */
+    gb_ink_perf_line(card, 22, GB_INK_PERF_Y, 388, 2);
+
+    /* 7 行卡带窗 */
+    for(i = 0; i < GB_INK_ROWS; i++)
+    {
+        gb_ink_row_t *r = &m_ink_rows[i];
+
+        r->row = gb_pg_box(card, GB_INK_ROW_X, GB_INK_LIST_Y + i * GB_INK_ROW_PITCH,
+                           GB_INK_ROW_W, GB_INK_ROW_H);
+        lv_obj_set_style_radius(r->row, 10, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(r->row, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(r->row, LV_OPA_TRANSP, LV_PART_MAIN);
+
+        r->num = gb_pg_label(r->row, &ui_font_18, lv_color_black(), "01");
+        lv_obj_align(r->num, LV_ALIGN_LEFT_MID, GB_INK_NUM_X, 0);
+
+        r->name = gb_pg_label(r->row, gb_pg_font_name(), lv_color_black(), "");
+        lv_obj_set_width(r->name, GB_INK_ROW_W - GB_INK_NAME_X - 10);
+        lv_label_set_long_mode(r->name, LV_LABEL_LONG_DOT);
+        lv_obj_align(r->name, LV_ALIGN_LEFT_MID, GB_INK_NAME_X, 0);
+
+        r->sep = gb_ink_fill_box(r->row, GB_INK_SEP_X, GB_INK_ROW_H - 1,
+                                 GB_INK_SEP_W, 1, 0);
+    }
+
+    /* 空目录面板（默认隐藏）：圆角描边 + 两行居中说明 */
+    m_ink_empty = gb_ink_ring_box(card, 22, GB_INK_EMPTY_Y, 388, GB_INK_EMPTY_H, 20, 2);
+    o = gb_pg_label(m_ink_empty, &ui_font_18, lv_color_black(),
+                    app_text("SD 卡里没有游戏文件", "NO GAME FILES ON SD"));
+    lv_obj_set_width(o, 388);
+    lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_pos(o, 0, 36);
+    o = gb_pg_label(m_ink_empty, &ui_font_14, lv_color_black(),
+                    app_text("用 ForFilm 上传到 /sdcard/gb",
+                             "UPLOAD TO /SDCARD/GB VIA FORFILM"));
+    lv_obj_set_width(o, 388);
+    lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_pos(o, 0, 66);
+    lv_obj_set_hidden(m_ink_empty, true);
+
+    /* 列表与「当前」之间的通栏实线 */
+    (void)gb_ink_fill_box(card, 22, GB_INK_RULE_Y, 388, 2, 0);
+
+    /* 「当前」行：黑药丸标签 + 完整文件名（列表里可能被截断） */
+    m_ink_detail = gb_pg_box(card, 22, GB_INK_DETAIL_Y, 388, GB_INK_DETAIL_H);
+    tag = gb_ink_fill_box(m_ink_detail, 0, 0, GB_INK_DETAIL_TAG_W, GB_INK_DETAIL_H, 9);
+    o = gb_pg_label(tag, en ? &lv_font_unscii_8 : &ui_font_14, lv_color_white(),
+                    app_text("当前", "ACTIVE"));
+    lv_obj_center(o);
+    m_ink_detail_name = gb_pg_label(m_ink_detail, gb_pg_font_name(), lv_color_black(), "");
+    lv_obj_set_width(m_ink_detail_name, GB_INK_DETAIL_NAME_W);
+    lv_label_set_long_mode(m_ink_detail_name, LV_LABEL_LONG_DOT);
+    lv_obj_align(m_ink_detail_name, LV_ALIGN_LEFT_MID, GB_INK_DETAIL_NAME_X, 0);
+
+    /* 底部两行手柄提示（默认显示） */
+    m_ink_hints = gb_pg_box(card, 22, GB_INK_HINTS_Y, 388, 44);
+    o = gb_pg_label(m_ink_hints, &ui_font_18, lv_color_black(),
+                    app_text("手柄方向键选卡 · A / START 开始",
+                             "PAD D-PAD SELECT  A/START PLAY"));
+    lv_obj_set_pos(o, 0, 0);
+    o = gb_pg_label(m_ink_hints, &ui_font_18, lv_color_black(),
+                    app_text("B / EXIT 返回 · L+R 长按退出游戏",
+                             "B/EXIT BACK  HOLD L+R QUIT GAME"));
+    lv_obj_set_pos(o, 0, 22);
+
+    /* 底部提示条（默认隐藏；显示时隐藏手柄提示，二者占同一块区域） */
+    m_ink_notice = gb_pg_box(card, 22, GB_INK_NOTICE_Y, 388, GB_INK_NOTICE_H);
+    tag = gb_ink_fill_box(m_ink_notice, 0, 0, GB_INK_DETAIL_TAG_W, GB_INK_NOTICE_H, 8);
+    m_ink_notice_tag = gb_pg_label(tag, en ? &lv_font_unscii_8 : &ui_font_14,
+                                   lv_color_white(), app_text("提示", "INFO"));
+    lv_obj_center(m_ink_notice_tag);
+    m_ink_notice_text = gb_pg_label(m_ink_notice, &ui_font_14, lv_color_black(), "");
+    lv_obj_set_width(m_ink_notice_text, GB_INK_DETAIL_NAME_W);
+    lv_label_set_long_mode(m_ink_notice_text, LV_LABEL_LONG_DOT);
+    lv_obj_align(m_ink_notice_text, LV_ALIGN_LEFT_MID, GB_INK_DETAIL_NAME_X, 0);
+    lv_obj_set_hidden(m_ink_notice, true);
+}
+
+/* 选中索引换了：只改黄卡内行文字/配色与当前项（不重建控件） */
+static void gb_ink_apply_sel(void)
+{
+    const int count = (int)m_rom_count;
+    int start = 0;
+    int i;
+    bool empty;
+
+    if(m_pg_sel >= m_rom_count && count > 0)
+    {
+        m_pg_sel = (uint16_t)(count - 1);
+    }
+
+    if(count > GB_INK_ROWS)
+    {
+        start = (int)m_pg_sel - GB_INK_ROWS / 2;
+        if(start > count - GB_INK_ROWS) start = count - GB_INK_ROWS;
+        if(start < 0) start = 0;
+    }
+
+    for(i = 0; i < GB_INK_ROWS; i++)
+    {
+        gb_ink_row_t *r = &m_ink_rows[i];
+        const int idx = start + i;
+        const int selected = (idx == (int)m_pg_sel);
+
+        if(r->row == NULL) continue;
+        if(idx >= count)
+        {
+            lv_obj_set_hidden(r->row, true);
+            continue;
+        }
+        lv_obj_set_hidden(r->row, false);
+
+        lv_label_set_text_fmt(r->num, "%02u", (unsigned)(idx + 1));
+        lv_label_set_text(r->name, m_roms[idx]);
+
+        /* 选中行：整行黑胶囊反白（露出黄卡字）；未选行黑字 */
+        lv_obj_set_style_bg_opa(r->row, selected ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_text_color(r->num,  selected ? lv_color_white() : lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_text_color(r->name, selected ? lv_color_white() : lv_color_black(), LV_PART_MAIN);
+
+        /* 选中行反色自带边界；末行下方紧接通栏实线，也不留细线免得双线 */
+        if(r->sep != NULL)
+        {
+            lv_obj_set_hidden(r->sep, selected || idx == count - 1 || i == GB_INK_ROWS - 1);
+        }
+    }
+
+    empty = (count == 0);
+    if(m_ink_counter != NULL)
+    {
+        if(empty)
+        {
+            lv_label_set_text(m_ink_counter, "00 / 00");
+        }
+        else
+        {
+            lv_label_set_text_fmt(m_ink_counter, "%02u / %02u",
+                                  (unsigned)(m_pg_sel + 1), (unsigned)count);
+        }
+    }
+    if(m_ink_empty != NULL) lv_obj_set_hidden(m_ink_empty, !empty);
+    if(m_ink_detail != NULL) lv_obj_set_hidden(m_ink_detail, empty);
+    if(m_ink_hints != NULL) lv_obj_set_hidden(m_ink_hints, empty || m_ink_notice_on);
+    if(!empty && m_ink_detail_name != NULL)
+    {
+        lv_label_set_text(m_ink_detail_name, m_roms[m_pg_sel]);
+    }
+}
+
+static void gb_ink_notice_ex(const char *txt, int len, bool info)
+{
+    char buf[64];
+
+    if(m_ink_notice == NULL || txt == NULL) return;
+    if(len <= 0) len = (int)strlen(txt);
+    if(len >= (int)sizeof(buf)) len = (int)sizeof(buf) - 1;
+
+    memcpy(buf, txt, (size_t)len);
+    buf[len] = '\0';
+
+    if(m_ink_notice_tag != NULL)
+    {
+        lv_label_set_text(m_ink_notice_tag,
+                          info ? app_text("提示", "INFO") : app_text("失败", "FAILED"));
+    }
+    if(m_ink_notice_text != NULL) lv_label_set_text(m_ink_notice_text, buf);
+    lv_obj_set_hidden(m_ink_notice, false);
+    m_ink_notice_on = 1;
+    if(m_ink_hints != NULL) lv_obj_set_hidden(m_ink_hints, true);
+}
+
+static void gb_ink_notice_clear(void)
+{
+    if(m_ink_notice == NULL) return;
+    lv_obj_set_hidden(m_ink_notice, true);
+    m_ink_notice_on = 0;
+    if(m_ink_hints != NULL) lv_obj_set_hidden(m_ink_hints, (m_rom_count == 0));
+}
+#endif /* CONFIG_FILM_UI_INK */
+
 /* 选中索引换了：整页与之相关的控件一起更新（不重建控件，LVGL 只重绘脏区） */
 static void gb_pg_apply_sel(void)
 {
+#if CONFIG_FILM_UI_INK
+    gb_ink_apply_sel();
+#else
     const int count = (int)m_rom_count;
     int start = 0;
 
@@ -1320,6 +1693,7 @@ static void gb_pg_apply_sel(void)
         lv_label_set_text(m_pg_active_name, m_roms[m_pg_sel]);
         lv_obj_set_hidden(m_pg_empty_hint, true);
     }
+#endif
 }
 
 /* 启动失败的提示条：黑底标签 + 一行原因（与主菜单的"进入失败"同一套语汇） */
@@ -1332,6 +1706,9 @@ static void gb_pg_apply_sel(void)
  */
 static void gb_pg_notice_ex(const char *txt, int len, bool info)
 {
+#if CONFIG_FILM_UI_INK
+    gb_ink_notice_ex(txt, len, info);
+#else
     char buf[64];
 
     if(txt == NULL) return;
@@ -1349,6 +1726,7 @@ static void gb_pg_notice_ex(const char *txt, int len, bool info)
 
     lv_label_set_text(m_pg_notice_text, buf);
     lv_obj_set_hidden(m_pg_notice_row, false);
+#endif
 }
 
 static void gb_pg_notice(const char *txt, int len)
@@ -1358,7 +1736,11 @@ static void gb_pg_notice(const char *txt, int len)
 
 static void gb_pg_notice_clear(void)
 {
+#if CONFIG_FILM_UI_INK
+    gb_ink_notice_clear();
+#else
     if(m_pg_notice_row != NULL) lv_obj_set_hidden(m_pg_notice_row, true);
+#endif
 }
 
 /* 上下移动：循环翻页（第一项再往上 = 最后一项），并落盘选中项 */
@@ -1477,8 +1859,99 @@ static void gb_pg_pad_tick_cb(lv_timer_t *timer)
     if(pressed & (SERVICE_GAMEPAD_START | SERVICE_GAMEPAD_A)) gb_pg_play();
 }
 
+#if CONFIG_FILM_UI_INK
+static void gb_ink_create(lv_obj_t *root)
+{
+    uint8_t *frame;
+    const uint8_t en = (app_language_get() == APP_LANGUAGE_EN) ? 1u : 0u;
+
+    memset(m_ink_rows, 0, sizeof(m_ink_rows));
+    m_ink_counter = NULL;
+    m_ink_icon = NULL;
+    m_ink_empty = NULL;
+    m_ink_detail = NULL;
+    m_ink_detail_name = NULL;
+    m_ink_hints = NULL;
+    m_ink_notice = NULL;
+    m_ink_notice_tag = NULL;
+    m_ink_notice_text = NULL;
+    m_ink_theme_live = 0;
+    m_ink_notice_on = 0;
+    m_pg_pad_timer = NULL;
+    m_pg_nav_acc = 0;
+    m_pg_nav_repeating = 0;
+    m_pg_was_playing = 0;
+    m_pg_pad_arm_us = 0;
+    m_pg_sel = (m_sel < m_rom_count) ? m_sel : 0;
+
+    /* 彩底层：纸板底 + 白卡套 + 黄卡 + 挂绳（纯色，无抖动） */
+    frame = ui_display_bg_begin();
+    if(frame != NULL)
+    {
+        ui_bg_menu(frame);
+        ui_display_bg_commit();
+        m_ink_theme_live = 1;
+    }
+    else
+    {
+        /* 彩底画布申请失败：退化为纯 mono 页，功能不受影响 */
+        sys_loge(GB_TAG, "background canvas unavailable, fallback to mono page");
+    }
+
+    gb_ink_build_static(root, en);
+    gb_ink_build_card(root, en);
+
+    /* 先按已知的（可能过期的）数量摆一次，随后向 app 任务要一份新快照 */
+    gb_ink_apply_sel();
+    (void)app_manager_post_ui_msg(APP_UI_REQ_GB_LIST, NULL, 0);
+
+    m_pg_pad_timer = lv_timer_create(gb_pg_pad_tick_cb, GB_NAV_TICK_MS, NULL);
+    if(m_pg_pad_timer == NULL)
+    {
+        sys_loge(GB_TAG, "create pad timer failed");
+    }
+
+    sys_logi(GB_TAG, "create ink list page (%u rom(s))", (unsigned)m_rom_count);
+}
+
+static void gb_ink_destroy(void)
+{
+    /* 定时器不在 root 对象树里，必须自己删；否则会挂在已销毁的控件上 */
+    if(m_pg_pad_timer != NULL)
+    {
+        lv_timer_delete(m_pg_pad_timer);
+        m_pg_pad_timer = NULL;
+    }
+
+    /* 游戏还在跑就被切走（BLE 换 app / 休眠）：先停任务、放 PSRAM */
+    gb_stop_game();
+    gb_free_buffers();
+
+    m_ink_counter = NULL;
+    m_ink_icon = NULL;
+    m_ink_empty = NULL;
+    m_ink_detail = NULL;
+    m_ink_detail_name = NULL;
+    m_ink_hints = NULL;
+    m_ink_notice = NULL;
+    m_ink_notice_tag = NULL;
+    m_ink_notice_text = NULL;
+    memset(m_ink_rows, 0, sizeof(m_ink_rows));
+
+    if(m_ink_theme_live)
+    {
+        ui_display_bg_clear();
+        m_ink_theme_live = 0;
+    }
+    sys_logi(GB_TAG, "destroy ink list page");
+}
+#endif /* CONFIG_FILM_UI_INK */
+
 static void gb_pg_create(lv_obj_t *root)
 {
+#if CONFIG_FILM_UI_INK
+    gb_ink_create(root);
+#else
     lv_obj_t *body;
     lv_obj_t *header;
     lv_obj_t *spacer;
@@ -1647,10 +2120,14 @@ static void gb_pg_create(lv_obj_t *root)
     app_shell_start_tick(&m_shell, NULL);
 
     sys_logi(GB_TAG, "create list page (%u rom(s))", (unsigned)m_rom_count);
+#endif
 }
 
 static void gb_pg_destroy(void)
 {
+#if CONFIG_FILM_UI_INK
+    gb_ink_destroy();
+#else
     /* 定时器不在 root 对象树里，必须自己删；否则会挂在已销毁的控件上 */
     if(m_pg_pad_timer != NULL)
     {
@@ -1673,6 +2150,7 @@ static void gb_pg_destroy(void)
 
     app_shell_release(&m_shell);
     sys_logi(GB_TAG, "destroy list page");
+#endif
 }
 
 static void gb_pg_on_msg(uint32_t cmd, const void *data, uint8_t len)
