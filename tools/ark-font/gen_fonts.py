@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate compact 1-bpp UI fonts from official Source Han Sans CN.
+"""Generate compact 1-bpp UI fonts for the Ark and Ink skins.
+
+Ink uses its own display face (assets/fonts/faceted-silken.ttf, glyphs missing
+from it fall back to Source Han Sans CN Bold); Ark keeps Source Han Sans CN.
 
 One firmware project (frame_film_ark) compiles two UI skins at build time
 (CONFIG_FILM_UI_INK), so every requested font set is emitted side by side:
@@ -10,6 +13,7 @@ film_ui/CMakeLists.txt picks exactly one set for the active configuration.
 """
 import argparse
 import re
+import struct
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
@@ -17,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "firmware/frame_film_ark"
 BODY = ROOT / "assets/fonts/NotoSansCJKsc-Bold.otf"
 TITLE = ROOT / "assets/fonts/NotoSansCJKsc-Bold.otf"
+INK = ROOT / "assets/fonts/faceted-silken.ttf"
 # 24/36px 标题字体只在中文界面使用（英文走 Montserrat），故不保留英文小写字母。
 # 只收录实际用到的字：全量收录（约 458 字形）会给固件多加约 107KB，
 # 直接撑爆 n4r2 的 1900K app 分区（CI 会报 ota_0/ota_1 overflow）。
@@ -94,14 +99,94 @@ def common_chinese() -> set[int]:
     return chars
 
 
-def emit_font(name: str, font_path: Path, pixels: int,
+def font_codepoints(path: Path) -> set[int]:
+    """Unicode code points mapped by a TrueType/OpenType font's cmap.
+
+    Only formats 4 and 12 are needed (BMP and full Unicode); keeping this
+    parser local avoids depending on fontTools for regeneration.
+    """
+    data = Path(path).read_bytes()
+    num_tables = struct.unpack_from(">H", data, 4)[0]
+    cmap_offset = None
+    for index in range(num_tables):
+        tag, _, offset, _ = struct.unpack_from(">4sIII", data, 12 + index * 16)
+        if tag == b"cmap":
+            cmap_offset = offset
+            break
+    if cmap_offset is None:
+        return set()
+    subtable_count = struct.unpack_from(">H", data, cmap_offset + 2)[0]
+    codepoints: set[int] = set()
+    for index in range(subtable_count):
+        platform, encoding, sub_offset = struct.unpack_from(
+            ">HHI", data, cmap_offset + 4 + index * 8
+        )
+        if platform not in (0, 3) or (platform == 3 and encoding not in (0, 1, 10)):
+            continue
+        at = cmap_offset + sub_offset
+        fmt = struct.unpack_from(">H", data, at)[0]
+        if fmt == 4:
+            seg_x2 = struct.unpack_from(">H", data, at + 6)[0]
+            seg_count = seg_x2 // 2
+            ends_at = at + 14
+            starts_at = ends_at + seg_x2 + 2
+            deltas_at = starts_at + seg_x2
+            ranges_at = deltas_at + seg_x2
+            for seg in range(seg_count):
+                end = struct.unpack_from(">H", data, ends_at + seg * 2)[0]
+                start = struct.unpack_from(">H", data, starts_at + seg * 2)[0]
+                delta = struct.unpack_from(">h", data, deltas_at + seg * 2)[0]
+                range_offset = struct.unpack_from(">H", data, ranges_at + seg * 2)[0]
+                for cp in range(start, end + 1):
+                    if cp == 0xFFFF:
+                        continue
+                    if range_offset == 0:
+                        glyph_id = (cp + delta) & 0xFFFF
+                    else:
+                        addr = ranges_at + seg * 2 + range_offset + (cp - start) * 2
+                        glyph_id = struct.unpack_from(">H", data, addr)[0]
+                        if glyph_id:
+                            glyph_id = (glyph_id + delta) & 0xFFFF
+                    if glyph_id:
+                        codepoints.add(cp)
+        elif fmt == 12:
+            group_count = struct.unpack_from(">I", data, at + 12)[0]
+            for group in range(group_count):
+                start, end, _ = struct.unpack_from(">III", data, at + 16 + group * 12)
+                codepoints.update(range(start, end + 1))
+    return codepoints
+
+
+class FontSource:
+    """Rasterisation face; characters absent from a primary fall back per glyph."""
+
+    def __init__(self, path: Path, fallback: "FontSource | None" = None):
+        self.path = path
+        self.fallback = fallback
+        # Single-face sources keep rasterising every requested character as
+        # before; only a primary+fallback pair needs the cmap coverage check.
+        self.codepoints = font_codepoints(path) if fallback is not None else None
+        self._fonts: dict[int, ImageFont.FreeTypeFont] = {}
+
+    def font_for(self, pixels: int, codepoint: int) -> ImageFont.FreeTypeFont:
+        if (self.codepoints is not None and self.fallback is not None
+                and codepoint not in self.codepoints):
+            return self.fallback.font_for(pixels, codepoint)
+        font = self._fonts.get(pixels)
+        if font is None:
+            font = ImageFont.truetype(str(self.path), pixels)
+            self._fonts[pixels] = font
+        return font
+
+
+def emit_font(name: str, source: FontSource, pixels: int,
               chars: list[int], line: int, cap: int,
               base_line: int = 4) -> tuple[str, int]:
-    font = ImageFont.truetype(str(font_path), pixels)
     bitmap = bytearray()
     descriptors = ["    {0},"]
     for codepoint in chars:
         char = chr(codepoint)
+        font = source.font_for(pixels, codepoint)
         x0, y0, x1, y1 = font.getbbox(char, anchor="ls")
         width, height = x1 - x0, y1 - y0
         image = Image.new("L", (max(1, width), max(1, height)))
@@ -156,28 +241,38 @@ const lv_font_t ui_font_{name} = {{
     return source, len(bitmap)
 
 
-def header(desc: str) -> str:
+def header(desc: str, extra: str | None = None) -> str:
     return (
         "/* Generated by tools/ark-font/gen_fonts.py; do not edit.\n"
         f" * {desc}\n"
-        " * Adobe SIL OFL 1.1; license: tools/ark-font/OFL.txt.\n"
+        + (f" * {extra}\n" if extra else "")
+        + " * Adobe SIL OFL 1.1; license: tools/ark-font/OFL.txt.\n"
         " * 1-bpp, threshold 128, native-size packed rows. */\n"
         '#include "ui_fonts.h"\n'
     )
 
 
+INK_NOTE = ("Ink face: Faceted Silken Display (assets/fonts/faceted-silken.ttf); "
+            "glyphs missing from it fall back to Source Han Sans CN Bold.")
+
+
 def build(args) -> dict[Path, str]:
     ui_src = PROJECT / "components/film_ui/src"
     outputs: dict[Path, str] = {}
+    ark_body = FontSource(args.body_font)
+    ink_body = FontSource(args.ink_font, FontSource(args.body_font))
+    ark_title = FontSource(args.title_font)
+    ink_title = FontSource(args.ink_font, FontSource(args.title_font))
 
-    def body_fonts(chars: list[int], desc: str, tag: str) -> str:
-        output = header(desc)
+    def body_fonts(chars: list[int], desc: str, tag: str,
+                   source: FontSource, extra: str | None = None) -> str:
+        output = header(desc, extra)
         for name, pixels, line, cap in (
             (14, 16, 18, 14),
             (18, 18, 22, 18),
         ):
-            source, count = emit_font(name, args.body_font, pixels, chars, line, cap)
-            output += source
+            source_text, count = emit_font(name, source, pixels, chars, line, cap)
+            output += source_text
             print(f"[{tag}] ui_font_{name}: {len(chars)} glyphs, {count} bitmap bytes")
         return output
 
@@ -196,11 +291,18 @@ def build(args) -> dict[Path, str]:
     }
     for (ui, nfc), filename in body_files.items():
         variant = "n16r8" if nfc else "n4r2"
-        outputs[ui_src / filename] = body_fonts(
-            chars[(ui, nfc)],
-            f"Source Han Sans CN Bold 16/18px body subsets ({ui} {variant}).",
-            f"{ui} {variant}",
-        )
+        if ui == "ink":
+            outputs[ui_src / filename] = body_fonts(
+                chars[(ui, nfc)],
+                f"Faceted Silken Display + Source Han Sans CN Bold 16/18px body subsets ({ui} {variant}).",
+                f"{ui} {variant}", ink_body, INK_NOTE,
+            )
+        else:
+            outputs[ui_src / filename] = body_fonts(
+                chars[(ui, nfc)],
+                f"Source Han Sans CN Bold 16/18px body subsets ({ui} {variant}).",
+                f"{ui} {variant}", ark_body,
+            )
 
     # (pixels, line_height, cap_height, base_line)
     # base_line 是"基线到行底的距离"；中文字形下伸部（如「片」「通」）会落到基线
@@ -234,9 +336,20 @@ def build(args) -> dict[Path, str]:
     for ui, nfc, table, sizes, filename in title_sets:
         variant = "n16r8" if nfc else "n4r2"
         desc_sizes = "/".join(str(pixels) for pixels, *_ in sizes)
-        output = header(f"Source Han Sans CN Bold {desc_sizes}px title subsets ({ui} {variant}).")
+        is_ink = ui == "ink"
+        if is_ink:
+            output = header(
+                f"Faceted Silken Display + Source Han Sans CN Bold {desc_sizes}px "
+                f"title subsets ({ui} {variant}).",
+                INK_NOTE,
+            )
+        else:
+            output = header(
+                f"Source Han Sans CN Bold {desc_sizes}px title subsets ({ui} {variant})."
+            )
+        title_source = ink_title if is_ink else ark_title
         for name, pixels, line, cap, base_line in sizes:
-            source, count = emit_font(name, args.title_font, pixels,
+            source, count = emit_font(name, title_source, pixels,
                                       table.get(pixels, []), line, cap, base_line)
             output += source
             print(f"[{ui} {variant}] ui_font_{name}: {len(table.get(pixels, []))} glyphs, "
@@ -253,7 +366,7 @@ def build(args) -> dict[Path, str]:
         " * 1-bpp, threshold 128, native-size packed rows. */\n"
         '#include "ui_fonts.h"\n'
     )
-    source, count = emit_font("wallet_name", args.body_font, 18, wallet_chars, 22, 18)
+    source, count = emit_font("wallet_name", ark_body, 18, wallet_chars, 22, 18)
     wallet_output += source
     print(f"ui_font_wallet_name: {len(wallet_chars)} glyphs, {count} bitmap bytes")
     outputs[ui_src / "ui_fonts_wallet.c"] = wallet_output
@@ -265,8 +378,10 @@ def main() -> None:
     parser.add_argument("--check", action="store_true", help="check generated output")
     parser.add_argument("--body-font", type=Path, default=BODY)
     parser.add_argument("--title-font", type=Path, default=TITLE)
+    parser.add_argument("--ink-font", type=Path, default=INK,
+                        help="Ink skin display face; Ark keeps the Source Han fonts")
     args = parser.parse_args()
-    for path in (args.body_font, args.title_font):
+    for path in (args.body_font, args.title_font, args.ink_font):
         if not path.is_file():
             parser.error(f"Font not found: {path}")
 
