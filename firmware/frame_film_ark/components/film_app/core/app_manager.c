@@ -787,8 +787,12 @@ static uint8_t app_do_switch_target(app_id_t id, const char *filename)
          预检不过就别切：切过去屏幕只会停在上一帧，用户会以为已经进到那个 app 了。 */
     if(app != NULL && app->data_dir != NULL)
     {
+        /* 副作用调用必须先落到局部变量再打印：sys_logi 的实参在编译期日志上限
+           低于 INFO（如正式版 WARN）时会被整段裁掉（ESP_LOGI 的
+           LOG_LOCAL_LEVEL 常量比较），写进实参里等于切换目录的调用被静默删掉 */
+        uint32_t dir_count = service_file_set_dir_sync(app->data_dir);
         sys_logi(APP_MANAGER_TAG, "switch data dir=%s count=%u",
-                 app->data_dir, (unsigned)service_file_set_dir_sync(app->data_dir));
+                 app->data_dir, (unsigned)dir_count);
     }
 
     if(filename != NULL)
