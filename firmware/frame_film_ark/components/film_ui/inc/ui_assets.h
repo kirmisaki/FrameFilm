@@ -16,9 +16,18 @@ extern "C" {
 /*********************************************************************
  * MACROS
  */
-/* 资源槽位尺寸（资源规格）：SD 卡替换必须精确匹配这两组尺寸，固件不做缩放 */
+/* 资源槽位尺寸（资源规格）：SD 卡替换必须精确匹配这两组尺寸，固件不做缩放。
+ * Ink 皮肤用 160x160：菜单按 1:1 原始像素显示（屏幕 720x480），细线圆角不被 2x
+ * 最近邻放大成台阶/毛边，见 pages/ink/app_menu.c ICON_BOX/ICON_SCALE；
+ * Ark 经典皮肤保持 80x80，SD icon.bin 旧规格不变。 */
+#include "sdkconfig.h"
+#if CONFIG_FILM_UI_INK
+#define UI_ICON_W           (160)
+#define UI_ICON_H           (160)
+#else
 #define UI_ICON_W           (80)
 #define UI_ICON_H           (80)
+#endif
 /* 保留自定义 SD 徽章的 FFUI 尺寸；改这里必须同步改生成器的 BADGE_W/H。 */
 #define UI_BADGE_W          (304)
 #define UI_BADGE_H          (272)

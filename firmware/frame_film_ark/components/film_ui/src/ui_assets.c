@@ -53,12 +53,24 @@ void ui_assets_release(void)                                { }
 
 #include "lvgl.h"
 
+#if CONFIG_FILM_UI_INK
+#include "ui_ink_defaults.h"
+#else
 #include "ui_defaults.h"
+#endif
 
 /*********************************************************************
  * MACROS
  */
 #define UI_ASSETS_TAG       "ui_asset"
+
+/* 内置默认图标集按皮肤二选一：Ink 用 ui_ink_icon_*（设计稿线稿，见
+ * tools/ui-assets/gen_ink_icons.py），Ark 沿用 ui_def_icon_*（ui_defaults）。 */
+#if CONFIG_FILM_UI_INK
+#define UI_ICON_DEF(name)       ui_ink_icon_##name
+#else
+#define UI_ICON_DEF(name)       ui_def_icon_##name
+#endif
 
 /* FFUI 容器头（与 tools/ui-assets/gen_ui_assets.py 严格一致）：
  *   0x00 magic "FFUI" | 0x04 version | 0x05 format | 0x06 width(u16 LE)
@@ -95,31 +107,31 @@ typedef struct {
  * LOCAL VARIABLES
  */
 static ui_asset_slot_t m_icons[UI_ICON_NUM] = {
-    { .code = "image",     .w = UI_ICON_W, .h = UI_ICON_H, .def = ui_def_icon_image     },
-    { .code = "pass",      .w = UI_ICON_W, .h = UI_ICON_H, .def = ui_def_icon_pass      },
+    { .code = "image",     .w = UI_ICON_W, .h = UI_ICON_H, .def = UI_ICON_DEF(image)     },
+    { .code = "pass",      .w = UI_ICON_W, .h = UI_ICON_H, .def = UI_ICON_DEF(pass)      },
 #if CONFIG_ARK_HAS_NFC
-    { .code = "wallet",    .w = UI_ICON_W, .h = UI_ICON_H, .def = ui_def_icon_wallet    },
+    { .code = "wallet",    .w = UI_ICON_W, .h = UI_ICON_H, .def = UI_ICON_DEF(wallet)    },
 #else
     /* n4r2 没有卡包入口：不引用内置图，省下 800B（槽位保留以维持枚举下标） */
     { .code = "wallet",    .w = UI_ICON_W, .h = UI_ICON_H },
 #endif
-    { .code = "template",  .w = UI_ICON_W, .h = UI_ICON_H, .def = ui_def_icon_template  },
-    { .code = "clock",     .w = UI_ICON_W, .h = UI_ICON_H, .def = ui_def_icon_clock     },
-    { .code = "animation", .w = UI_ICON_W, .h = UI_ICON_H, .def = ui_def_icon_animation },
-    { .code = "settings",  .w = UI_ICON_W, .h = UI_ICON_H, .def = ui_def_icon_settings  },
+    { .code = "template",  .w = UI_ICON_W, .h = UI_ICON_H, .def = UI_ICON_DEF(template)  },
+    { .code = "clock",     .w = UI_ICON_W, .h = UI_ICON_H, .def = UI_ICON_DEF(clock)     },
+    { .code = "animation", .w = UI_ICON_W, .h = UI_ICON_H, .def = UI_ICON_DEF(animation) },
+    { .code = "settings",  .w = UI_ICON_W, .h = UI_ICON_H, .def = UI_ICON_DEF(settings)  },
     { .code = "tamago",    .w = UI_ICON_W, .h = UI_ICON_H,
 #if CONFIG_ARK_HAS_NFC
-      .def = ui_def_icon_tamago
+      .def = UI_ICON_DEF(tamago)
 #endif
     },
     { .code = "woink",     .w = UI_ICON_W, .h = UI_ICON_H,
 #if CONFIG_ARK_HAS_NFC
-      .def = ui_def_icon_woink
+      .def = UI_ICON_DEF(woink)
 #endif
     },
     { .code = "gb",        .w = UI_ICON_W, .h = UI_ICON_H,
 #if CONFIG_ARK_HAS_GB
-      .def = ui_def_icon_gb
+      .def = UI_ICON_DEF(gb)
 #endif
     },
 };

@@ -79,8 +79,8 @@
 #define DESC_X              (24)
 #define DESC_Y              (162)
 #define DESC_W              (384)
-#define ICON_BOX            (80)     /* ui_assets_icon 原始尺寸 */
-#define ICON_SCALE          (512)    /* 2x（256 = 1x） */
+#define ICON_BOX            (160)    /* ui_assets_icon 原始尺寸（Ink 槽位 160x160） */
+#define ICON_SCALE          (256)    /* 1x（与屏幕像素 1:1，不再 2x 放大） */
 #define ICON_CX             (216)
 #define ICON_CY             (278)    /* 缩放后约占 y 198..358 */
 #define DOTS_X              (24)
@@ -394,7 +394,7 @@ static void menu_build_card(lv_obj_t *root)
     lv_obj_set_width(m_desc_label, DESC_W);
     lv_label_set_long_mode(m_desc_label, LV_LABEL_LONG_CLIP);
 
-    /* 图标：复用 Ark 的 80x80 L8 图标，放大 2 倍居中 */
+    /* 图标：Ink 专属 160x160 L8 图标，1:1 居中（屏幕像素，不放大） */
     m_icon_img = lv_image_create(card);
     lv_obj_set_pos(m_icon_img, ICON_CX - ICON_BOX / 2, ICON_CY - ICON_BOX / 2);
     lv_image_set_scale(m_icon_img, ICON_SCALE);

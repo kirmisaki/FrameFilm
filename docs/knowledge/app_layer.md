@@ -272,8 +272,9 @@ static app_input_result_t app_manager_process_input(input_press_type_t key) {
 
 **主菜单 UI（已实现）：**
 - 菜单是 **LVGL 页面**（横向轮播 ±2 共 5 张卡片 + 指示点 + ACTIVE 大字 + 层级面板），不是直绘封面。
-- 图标来自 **SD 卡可替换资源**（`/sdcard/app/<app>/icon.bin`，FFUI 容器，80×80 1bpp）；
-  缺失/尺寸不符/头非法 → 回退固件内置默认图（`ui_defaults.c`）。
+- 图标来自 **SD 卡可替换资源**（`/sdcard/app/<app>/icon.bin`，FFUI 容器，1bpp）；Ark 经典皮肤 80×80，
+  Ink 皮肤 160×160（与屏幕像素 1:1，见 `ui_assets.h` 的 `UI_ICON_W/H`、`pages/ink/app_menu.c`）；
+  缺失/尺寸不符/头非法 → 回退固件内置默认图（Ark `ui_defaults.c` / Ink `ui_ink_defaults.c`）。
 - 选中项 = 实心黑板 + 反白图标 + 加粗描边；反色由固件对展开后的亮度缓冲取反（`~L8`）得到，**只需一份资源**。
 - 进入菜单时会把选中索引对齐到"刚离开的 app"，避免菜单高亮与当前画面脱节。
 

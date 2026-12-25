@@ -1,7 +1,6 @@
 set(srcs "src/ui_core.c"
          "src/ui_display.c"
          "src/ui_assets.c"
-         "src/ui_defaults.c"      # 由 tools/ui-assets/gen_ui_assets.py 生成
          "src/ui_boot_logo.c"     # 由 tools/ui-assets/gen_boot_logo.cjs 生成
          "src/ui_boot_typography.c" # 固定标题图形，不嵌入字体文件
          )
@@ -15,7 +14,11 @@ if(CONFIG_FILM_UI_INK)
          "src/ui_ink_text_data.c" # 由 tools/ark-font/gen_ink_text.py 生成
          "src/ui_bg.c"
          "src/ui_boot_bear.c"     # 由 tools/ui-assets/gen_ink_boot_icon.py 生成
+         "src/ui_ink_defaults.c"  # 由 tools/ui-assets/gen_ink_icons.py 生成
          )
+else()
+    # Ark 经典皮肤的内置图标（Ink 用自己的 ui_ink_defaults.c，不编这份）
+    list(APPEND srcs "src/ui_defaults.c")
 endif()
 
 # 正文 14/18px 与标题 24/36px 字库按「UI × 变体」分套（同符号，四选一）：
