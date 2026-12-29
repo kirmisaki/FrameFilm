@@ -90,7 +90,7 @@
 #define MONITOR_AUTO_SLEEP_TIMEOUT_SEC_LOW       (50)     // 自动休眠超时时间(自动唤醒) 50s (50s)
 #endif
 #if FRAMEFILM_STILL == 1
-#define MONITOR_AUTO_SLEEP_TIMEOUT_SEC_LOW       (50)     // 自动休眠超时时间(自动唤醒) 50s (50s，与 Max 同面板)
+#define MONITOR_AUTO_SLEEP_TIMEOUT_SEC_LOW       (80)     // 自动休眠超时时间(自动唤醒) 80s (80s)
 #endif
 
 #define MONITOR_TIMER_BASE_INTERVAL_MS           (100)

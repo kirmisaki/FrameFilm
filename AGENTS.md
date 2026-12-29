@@ -67,7 +67,7 @@ FrameFilm 项目 AI 开发指南。
 | 屏幕 | 固定 E6 7.09" **1200×1600** 双面板（面板 ID `0x05`），驱动 `hal_epd_709.c`（与 Max 共用驱动源码，引脚由 `hal_epd.h` 的 `FRAMEFILM_STILL` 分支给出） |
 | 屏幕接口（U8 10pin FPC） | SCL48 / MOSI47 / MISO10（网络 EPD_BAK）/ RST_N12 / BUSY_N11（低=忙）/ CSB_M=EPD_CS14（主面板）/ CSB_S=EPD_CS2 21（从面板）；DC/X13 屏端未使用、不驱动；4 线 SPI 沿用 8-bit command 相位（与 Max 同，不用 D/C），面板电源走 3V3_C（无独立 LOAD_SW） |
 | 外设供电 | 3V3CTRL = GPIO9（高 = SGM2576 使能 3V3_C，给 EPD/TF/音频供电；`hal_pwr` 上电即拉高，休眠前拉低） |
-| 输入 | 单按键 KEY = GPIO4（低有效，兼 ext0 唤醒脚）；`hal_button.c` 复用 Pro/Max 按键实现，只建确认键：单击 → `INPUT_PRESS_SHORT`，长按 → `INPUT_PRESS_LONG`（无 UP/DOWN 来源） |
+| 输入 | 单按键 KEY = GPIO4（低有效，兼 ext0 唤醒脚）；`hal_button.c` 复用 Pro/Max 按键实现，只建确认键：单击 → `INPUT_PRESS_SHORT`（`service_film.c` 中 Still 映射为翻到下一张），长按 → `INPUT_PRESS_LONG`（休眠）；无 UP/DOWN 来源 |
 | 唤醒 | GPIO4 低电平 |
 | RGB LED | WS2812 单颗，GPIO5 |
 | 电池 | ADC GPIO6（ADC1_CH5）+ 采样使能 ADC_CTRL GPIO7（高 = Q3 导通）；分压 20K/10K，沿用 `*3.06` 系数 |
@@ -76,7 +76,7 @@ FrameFilm 项目 AI 开发指南。
 | 音频 | U6 10pin FPC，AUDIO1~7 = GPIO1/15/16/17/18/8/45（固件暂未用，GPIO45 不能当 TF 检测脚） |
 
 - 网表：`hardware/model/FrameFilmCommon/` 的 `pinmap.csv` 与 `Netlist_Common_2026-12-29`（ESP32 引脚逐脚一致）
-- 固件侧已落地：`sys_cfg.h`（机型宏/设备名）、`hal_epd.h`（屏幕与引脚）、`hal_epd_709.c`（仅 MISO/LOAD_SW 存在性条件编译；Max/Still 都走 8-bit command 相位，DC 不用）、`hal_pwr.c`（GPIO9 外设供电 / GPIO4 唤醒）、`hal_bat.c`（ADC1_CH5 / GPIO7）、`hal_led.c`（GPIO5 单颗）、`hal_button.c`（单键）、`hal_sd.c`、`sys_hw.c`（`still-n16r8`）、`service_monitor.c`（自动唤醒休眠 50s）、`CMakePresets.json` / `build.ps1` / `CMakeLists.txt`
+- 固件侧已落地：`sys_cfg.h`（机型宏/设备名）、`hal_epd.h`（屏幕与引脚）、`hal_epd_709.c`（仅 MISO/LOAD_SW 存在性条件编译；Max/Still 都走 8-bit command 相位，DC 不用）、`hal_pwr.c`（GPIO9 外设供电 / GPIO4 唤醒）、`hal_bat.c`（ADC1_CH5 / GPIO7）、`hal_led.c`（GPIO5 单颗）、`hal_button.c`（单键）、`hal_sd.c`、`sys_hw.c`（`still-n16r8`）、`service_monitor.c`（自动唤醒休眠 80s）、`CMakePresets.json` / `build.ps1` / `CMakeLists.txt`
 - 未做：客户端（ForFilm / 小程序 / App）的 BLE 广播名识别与面板匹配仍按经典三机型处理，接 Still 前需补 `FRAMEFILMSTILL` 识别
 
 ## FrameFilm Ark / Ink（通行证版 / 墨水屏冰箱贴，单机型）

@@ -123,7 +123,12 @@ static void film_task_handle(void *pvParameters)
     // hal_input_register_cb(INPUT_PRESS_SHORT, service_film_next);
     hal_input_register_cb(INPUT_PRESS_UP, service_film_prev);
     hal_input_register_cb(INPUT_PRESS_DOWN, service_film_next);
+#if FRAMEFILM_STILL == 1
+    // Still 只有单键：单击翻到下一张（长按由 monitor 注册休眠）
+    hal_input_register_cb(INPUT_PRESS_SHORT, service_film_next);
+#else
     hal_input_register_cb(INPUT_PRESS_SHORT, film_download_event);
+#endif
 
     for(;;)
     {
