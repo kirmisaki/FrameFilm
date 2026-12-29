@@ -19,11 +19,11 @@
 
 FrameFilm（帧影）is a family of color e-paper products and the tools that go with them.
 
-The hardware includes fridge magnets (Standard / Pro), the Max desktop photo album (built on the Good Display ESP32-133C02 dev board), the large Still photo frame, the Ark passport edition and the Dock e-paper base, plus derivative builds such as the Xiaoying FilmReader and the Passport NFC edition. Every product uses a color e-paper panel that keeps its image without power, and accepts images from a phone, the web or a cloud service over Bluetooth, WiFi or USB.
+The hardware includes fridge magnets (Standard / Pro), the Ink e-paper fridge magnet, the Max desktop photo album (built on the Good Display ESP32-133C02 dev board), the large Still photo frame, the Ark passport edition and the Dock e-paper base, plus derivative builds such as the Xiaoying FilmReader and the Passport NFC edition; there are also two independent board firmware targets (Blu-Ink and the experimental FrameFilm C3) and the FrameFilmInfo project for the FrameFilmCommon mainboard. Every product uses an e-paper panel that keeps its image without power, and accepts images from a phone, the web or a cloud service over Bluetooth, WiFi or USB.
 
 "帧影" means "one frame, one shadow — freezing time". The English name FrameFilm combines "frame" and "film".
 
-Companion software includes the on-device apps (photos / templates / clock / animation / passport, plus the wallet on the NFC edition), the ForFilm web tool, a WeChat mini program, a Flutter mobile app, and the self-hosted Film-hub cloud service.
+Companion software includes the on-device apps (photos / templates / clock / animation / passport; the NFC edition adds wallet, tamago and woink; both variants can also build a Game Boy emulator), the ForFilm web tool, a WeChat mini program, a Flutter mobile app, and the self-hosted Film-hub cloud service.
 
 ## Product Line
 
@@ -38,6 +38,9 @@ Companion software includes the on-device apps (photos / templates / clock / ani
 | Passport NFC edition | `firmware/frame_film_ark` (n16r8) | 3.70" 720×480 | Derivative build: ST25R3916 NFC, four buttons, wallet app, tag-tap wake |
 | E-paper Dock | `firmware/frame_film_dock` | 3.64" 760×568 | USB composite device: audio + HID keyboard + CDC serial |
 | Xiaoying FilmReader | Derivative build (FrameFilm mainboard + CrossMux firmware) | 3.97" 800×480 four-gray | Monochrome e-paper reader; four buttons, SD card, wireless charging |
+| Blu-Ink | `firmware/blu_ink` (standalone, reuses classic service layer) | 3.70" 720×480 | ESP32-S3FH4R2 board, single button, external W25Q64 storage, no LED; BLE name `FRAMEFILMBLUINK` |
+| FrameFilm C3 (experimental) | `firmware/frame_film_c3` (standalone) | 3.98" 768×552 four-color | ESP32-C3, no PSRAM / TF card, keeps only the last single frame; not verified on panel |
+| FrameFilmInfo | `firmware/frame_film_info` | 7.5" 800×480 monochrome | FrameFilmCommon mainboard, pure SSR thin client, no LVGL |
 
 > Standard / Pro / Max share one firmware, separated at compile time by model macros and `sdkconfig`; the panel can be chosen per model in `hal_epd.h` (see "Selectable Screens" below). Max has no custom mainboard — it is built directly on the Good Display ESP32-133C02 dev board.
 
@@ -66,16 +69,16 @@ Schematics, PCBs, BOMs, enclosures and production files are published on OSHWHub
 
 - **Color e-paper display**: image retention without power, no backlight, low power.
 - **Image conversion**: multiple dithering algorithms convert photos into six-color frames, with single-image, multi-frame and animation support.
-- **Multiple connections**: phones and the web use Bluetooth; Pro and Ark support WiFi; the Dock supports USB.
+- **Multiple connections**: phones and the web use Bluetooth; Pro and Ark / Ink support WiFi; the Dock supports USB.
 - **Mounting**: magnets on the back for fridge magnets, desktop stand for the Max album.
-- **On-device UI and content apps** (Ark only): five apps — photos, templates, clock, animation and passport (the NFC edition adds a wallet app) — plus main menu, system settings, boot screen and sleep card; supports BLE remote keys (`0x4E`) and time sync (`0x4D`).
+- **On-device UI and content apps** (Ark / Ink): five apps — photos, templates, clock, animation and passport — plus main menu, system settings, boot screen and sleep card; the n16r8 build adds wallet, tamago and woink, and both variants can build the Game Boy emulator; supports BLE remote keys (`0x4E`), time sync (`0x4D`) and live log streaming (`0x5E/0x5F`). Ink is an 8bpp pseudo-color UI skin sharing the same hardware and firmware project as Ark, selected at compile time.
 - **NFC wallet** (Passport NFC edition / n16r8 variant only): the ST25R3916 provides NFC-A reading and card emulation; copy M1 UID and NTAG213/215/216 images, switch between multiple cards and create cards remotely over BLE; tapping a tag during deep sleep wakes the device straight into the wallet.
 - **Dock as a PC peripheral** (Dock only): its buttons act as a PC keyboard, while USB enumerates an audio device and a virtual serial port for direct image upload.
 - **Cloud delivery**: with Film-hub, images can be updated remotely or rotated on a schedule.
 
 ## Firmware Components
 
-All three firmware lines follow a one-way **`film_service` → `film_hal` → `film_sys`** layering; reverse dependencies are not allowed.
+The three main firmware lines follow a one-way **`film_service` → `film_hal` → `film_sys`** layering; reverse dependencies are not allowed. `frame_film_info`, `frame_film_c3` and `blu_ink` share the same layering (`blu_ink` and C3 reuse the classic firmware sources and only replace the board / storage layer).
 
 | Component | Responsibility | `frame_film` | `frame_film_ark` | `frame_film_dock` |
 |------|------|:---:|:---:|:---:|
@@ -105,8 +108,9 @@ Panels are not tied to a model: inside the model branch of `hal_epd.h`, set the 
 
 > `0x07` (SE0398 3.98") is a newly added option, disabled by default; set it to `1` to enable. It uses 4-wire SPI + DC and only fits the STD / Pro wiring (the Max has no DC pin).
 > `0x08` (JD79665AA 3.98" four-color) only has black/white/yellow/red; ForFilm detects this panel and outputs four-color images automatically. A full refresh takes about 15 s, and it also only fits STD / Pro wiring.
-> The 3.97" monochrome panel (SSD1677) is used by the Xiaoying FilmReader derivative build, which runs CrossMux firmware; none of the three firmware lines here include its driver. See "Xiaoying FilmReader" below.
-> The panel ID is returned to clients in the `0x42` response so they can correct the resolution; the client still identifies the model by the BLE advertising name.
+> The 3.97" monochrome panel (SSD1677) is used by the Xiaoying FilmReader derivative build, which runs CrossMux firmware; none of the firmware projects here include its driver. See "Xiaoying FilmReader" below.
+> The panel ID is returned to clients in the `0x42` response so they can correct the resolution; the client still identifies the model by the BLE advertising name (`0x02` is shared by Pro, Ark, Ink and Blu-Ink, so the name is required to tell them apart).
+> `firmware/frame_film_c3` always uses `0x08` (JD79665AA four-color) and `firmware/blu_ink` always uses `0x02` (3.70" 720×480); neither has panel-selection macros.
 
 ## Hardware Specifications
 
@@ -190,6 +194,46 @@ Shares the hardware and firmware project (`firmware/frame_film_ark`) with the Ar
 | Input | Three buttons (sent as PC keyboard key codes) |
 | Connectivity | Bluetooth BLE 4.2 + USB |
 
+### FrameFilm Blu-Ink
+
+Independent board-level firmware (`firmware/blu_ink`): reuses the classic `frame_film` service / system layers and the 3.70" panel driver, replacing only the board HAL without modifying the classic firmware sources.
+
+| Parameter | Spec |
+|------|------|
+| MCU | ESP32-S3FH4R2 (4MB Flash + 2MB Quad PSRAM) |
+| Display | Color e-paper 3.70" 720×480 (panel ID `0x02`) |
+| Storage | External W25Q64 (8MB SPI NOR, FAT + wear levelling mounted at `/sdcard` instead of a TF card) |
+| Connectivity | Bluetooth BLE 4.2 (advertising name `FRAMEFILMBLUINK-`) |
+| Input | Single button GPIO0 (single click = next image; also the active-low wake pin, so holding it at power-up enters download mode) |
+| LED | No WS2812 (LED API is a no-op) |
+| Battery | ADC GPIO4, 100k / 200k divider (×1.5), with level detection |
+
+### FrameFilm C3 (Experimental)
+
+Standalone ESP32-C3 project (`firmware/frame_film_c3`) reusing the classic BLE / OTA / parameter / display scheduling and the JD79665AA row driver; currently a dev-board configuration, not yet verified on a real panel.
+
+| Parameter | Spec |
+|------|------|
+| MCU | ESP32-C3 (4MB Flash, no PSRAM) |
+| Display | 3.98" 768×552 four-color (JD79665AA: black / white / yellow / red only, panel ID `0x08`) |
+| Storage | No TF card: dual flash banks keep only the last single frame v1 `.film` (212000 bytes) |
+| Connectivity | Bluetooth BLE 4.2 (advertising name `FRAMEFILMC3`); WiFi disabled by default (upstream download path relies on PSRAM) |
+| Input | Bare dev board: no buttons / LED / battery sensing by default (battery reports 255 = unknown) |
+| Panel pins | Default MOSI 3 / SCK 4 / CS 5 / DC 6 / RST 7 / BUSY 10 (active low), configurable via menuconfig |
+| Build | `idf.py build` (verified with Windows ESP-IDF 5.3.1; not in CI) |
+
+### FrameFilmInfo (Information Screen Base)
+
+Pure SSR thin client for the FrameFilmCommon mainboard (ESP32-S3-WROOM-1-N16R8): no LVGL, no on-device layout composition, uses a dedicated FFSP screen package; the SD card is only an optional cache.
+
+| Parameter | Spec |
+|------|------|
+| MCU | ESP32-S3-WROOM-1-N16R8 (16MB Flash / 8MB Octal PSRAM) |
+| Display | GDEM075T41WT 7.5" 800×480 monochrome 1bpp (panel ID `0x09`, single-panel 4-wire SPI) |
+| Connectivity | Bluetooth BLE 4.2 (advertising name `FRAMEFILMINFO`) |
+| Input | Single button GPIO4 (click = next page / double click = previous page / long press = force sync; EXT0 wake) |
+| SD card | 4-bit SDMMC, no detect pin; cache only, mount failure degrades to no-cache and never auto-formats |
+
 ## Xiaoying FilmReader (Derivative Build)
 
 Xiaoying FilmReader is a **3.97 inch monochrome e-paper reader** built on the FrameFilm mainboard. It is a derivative build: the core circuit follows the FrameFilm mainboard, with adaptations mainly in the PCB panel, enclosure, front panel and final assembly. It has no touch and no backlight, only four buttons; its value lies in low-cost reproduction, firmware hacking and enclosure remixing.
@@ -238,7 +282,7 @@ The Passport NFC edition is a derivative build based on the FrameFilm Ark passpo
 
     ```bash
     cd firmware/frame_film_ark
-    .\build.ps1 n16r8 flash COM15
+    .\build.ps1 ark n16r8 flash COM15
     ```
 
 - **Flashing / upgrades**: use the [ForFilm web tool](https://kirmisaki.github.io/FrameFilm/tools/ForFilm/) for serial flashing or BLE OTA; n16r8 and n4r2 images are not interchangeable.
@@ -262,7 +306,7 @@ FrameFilm/
 │   ├── hardware/              # Hardware specification docs
 │   ├── knowledge/             # AI knowledge base (architecture / conventions / command reference)
 │   ├── wifi/                  # WiFi feature notes
-│   ├── ci-builds.md           # Ark CI builds and releases
+│   ├── ci-builds.md           # CI builds and releases (Ark/Ink, classic Pro, blu-ink, ForFilm Pages)
 │   └── ARK_CHANGELOG.md       # Passport edition changelog
 │
 ├── firmware/                   # Device firmware (ESP-IDF)
@@ -273,8 +317,11 @@ FrameFilm/
 │   │   │   └── film_hal/      # Hardware abstraction layer
 │   │   ├── main/              # Entry point
 │   │   └── sdkconfig_*        # Per-model configs (std/pro/max)
-│   ├── frame_film_ark/        # Passport edition (single model; app framework + UI layer)
-│   └── frame_film_dock/       # E-paper base (single model; BLE + USB)
+│   ├── frame_film_ark/        # Ark passport / Ink e-paper fridge magnet (single model; app framework + UI layer)
+│   ├── frame_film_dock/       # E-paper base (single model; BLE + USB)
+│   ├── frame_film_info/       # Information screen base (single model; pure SSR thin client)
+│   ├── frame_film_c3/         # FrameFilm C3 (ESP32-C3 + JD79665AA, experimental)
+│   └── blu_ink/               # Blu-Ink (standalone board firmware reusing the classic service layer)
 │
 ├── app/                        # Mobile apps
 │   ├── android/                # Ark Android client (Kotlin communication core)
@@ -282,7 +329,7 @@ FrameFilm/
 │
 ├── hardware/                   # Hardware design
 │   ├── pcb/                   # PCB schematics
-│   └── model/                 # Enclosure 3D models
+│   └── model/                 # Enclosure 3D models (incl. FrameFilmCommon mainboard notes and pin map)
 │
 ├── server/                     # Cloud services
 │   └── filmhub/               # film-hub (LAN backend + admin frontend)
@@ -291,17 +338,28 @@ FrameFilm/
 │
 ├── tools/                      # Developer tools
 │   ├── ForFilm/               # Web frame manager (BLE / USB / serial)
+│   ├── ForFilmOld/            # Legacy ForFilm archive
 │   ├── wechart/               # WeChat mini program
 │   ├── framefilm-dock-upload/ # Dock USB image upload tool
 │   ├── convert/               # Photo conversion tool
+│   ├── ci/                    # CI firmware manifests / mirror scripts
 │   ├── ui-mockup/             # On-device UI mockups
-│   ├── ui-assets/             # UI icon / boot image generation
+│   ├── ui-assets/             # UI icon / boot image generation (incl. Ink-only icons)
 │   ├── ui-fonts/              # UI font generation
 │   ├── clock-font/            # Large clock digit font generation
-│   ├── ark-font/              # Passport font generation
+│   ├── ark-font/              # Ark / Ink font generation
 │   ├── ark-pass-editor/       # Passport profile editor
 │   ├── ark-ui-simulator/      # Ark UI simulator
+│   ├── epd-panel-lab/         # Panel experiment tooling
+│   ├── epd-profile/           # Panel parameter profiles
+│   ├── gb-test-roms/          # GB test ROMs and reference screens
+│   ├── info-ui-mockup/        # Information screen UI mockup
+│   ├── nfc_epd_probe/         # NFC passive e-paper probe
+│   ├── pn7160-test/           # PN7160 NFC test
+│   ├── wifi-transfer-tests/   # WiFi direct transfer tests
 │   └── film_viewer/           # film file viewer
+│
+├── .github/workflows/          # CI: ark-builds / frame-film-builds / bluink-builds / forfilm-pages
 │
 ├── AGENTS.md                   # AI development guide
 ├── README.md                   # Chinese README
@@ -313,9 +371,9 @@ FrameFilm/
 
 ### Firmware Development
 
-There are three firmware projects. **Only `frame_film` requires model configuration** (swap sdkconfig + set the model macro + pick a panel). `frame_film_ark` (passport edition, single model, with 4MB/Quad and 16MB/Octal storage variants) builds out of the box — see below for switching variants. `frame_film_dock` (base, single model) builds and flashes directly.
+There are six firmware projects. **Only `frame_film` requires model configuration** (swap sdkconfig + set the model macro + pick a panel). `frame_film_ark` (Ark passport / Ink e-paper fridge magnet, single model, with 4MB/Quad and 16MB/Octal storage variants) builds out of the box — see below for switching variants. `frame_film_dock` (base, single model), `frame_film_info` (information screen, single model), `blu_ink` (standalone board) and `frame_film_c3` (ESP32-C3 experimental) build and flash directly.
 
-> The app framework and UI layer (LVGL + app layer) **exist only in `frame_film_ark`**; `frame_film` is the classic firmware without app or UI layers.
+> The app framework and UI layer (LVGL + app layer) **exist only in `frame_film_ark`** (shared by the Ark and Ink UI skins); `frame_film` is the classic firmware without app or UI layers.
 
 The following steps configure **`frame_film` (three models)**:
 
@@ -334,6 +392,18 @@ The following steps configure **`frame_film` (three models)**:
    | Max (photo album, Good Display ESP32-133C02 dev board) | `sdkconfig_max` | `FRAMEFILM_MAX` | 7.09" 1200×1600 dual panel |
 
    See the "Selectable Screens" table above for optional panels and their macros.
+
+   You can also skip editing headers and let the build script / presets select the model and hardware variant (recommended):
+
+   ```bash
+   cd firmware/frame_film
+   .\build.ps1                          # Pro n4r2 (default)
+   .\build.ps1 pro n16r8 flash COM15    # Pro n16r8
+   .\build.ps1 std                      # Standard (n16r8 only)
+   .\build.ps1 max                      # Max photo album (n16r8 only)
+   ```
+
+   Manual equivalent:
 
    ```bash
    cd firmware/frame_film
@@ -364,22 +434,31 @@ ForFilm's "Settings → Serial flash · full firmware" writes to flash directly 
 6. The device resets after flashing; reconnect Bluetooth afterwards.
 
 > Close programs that hold the serial port (such as `idf.py monitor`) before flashing. When selecting only the app image, do not enable "merged image", otherwise it is written from 0x0 and overwrites the bootloader.
-> `build/` artifacts from `frame_film_ark` and `frame_film_dock` can also be flashed through this page.
+> `build/` artifacts from `frame_film_ark`, `frame_film_dock`, `frame_film_info`, `blu_ink` and `frame_film_c3` can also be flashed through this page.
 
 **Passport edition / Dock:**
 
 ```bash
-cd firmware/frame_film_ark   # Passport edition FRAMEFILMARK (3.70" 720×480; n16r8 = four buttons + NFC)
-.\build.ps1 ink n4r2                     # Ink fake-color UI + n4r2: 4MB Flash / Quad PSRAM (default)
-.\build.ps1 ink n16r8 flash COM15        # Ink fake-color UI + n16r8 (NFC)
-.\build.ps1 ark n4r2                     # Ark classic UI + n4r2
-.\build.ps1 ark n16r8 flash COM15        # Ark classic UI + n16r8 (NFC)
+cd firmware/frame_film_ark   # Ark FRAMEFILMARK / Ink FRAMEFILMINK (3.70" 720×480; n16r8 = four buttons + NFC)
+.\build.ps1 ink n4r2                     # Ink e-paper fridge magnet UI + n4r2: 4MB Flash / Quad PSRAM (default)
+.\build.ps1 ink n16r8 flash COM15        # Ink e-paper fridge magnet UI + n16r8 (NFC)
+.\build.ps1 ark n4r2                     # Ark classic passport UI + n4r2
+.\build.ps1 ark n16r8 flash COM15        # Ark classic passport UI + n16r8 (NFC)
 
 cd firmware/frame_film_dock  # E-paper base FRAMEFILMDOCK (3.64" 760×568)
 idf.py build flash monitor
+
+cd firmware/frame_film_info  # Information screen base FRAMEFILMINFO (7.5" 800×480 mono)
+.\build.ps1
+
+cd firmware/blu_ink          # Blu-Ink FRAMEFILMBLUINK (3.70" 720×480)
+idf.py build flash monitor
+
+cd firmware/frame_film_c3    # FrameFilm C3 (ESP32-C3, 3.98" four-color, experimental)
+idf.py build
 ```
 
-> `frame_film_ark` ships four configs — `sdkconfig_{ink,ark}_{n4r2,n16r8}` — switched with `build.ps1 <ink|ark> <n4r2|n16r8>` or VS Code's `ESP-IDF: Select project configuration` (presets `ink-n4r2` / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`); `ink` is the fake-color pass UI and `ark` the classic pass UI. `frame_film_dock` has a single `sdkconfig`. They require no model / panel macros. **NFC is compiled only in the n16r8 variant.**
+> `frame_film_ark` ships four configs — `sdkconfig_{ink,ark}_{n4r2,n16r8}` — switched with `build.ps1 <ink|ark> <n4r2|n16r8>` or VS Code's `ESP-IDF: Select project configuration` (presets `ink-n4r2` / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`); `ink` is the Ink e-paper fridge magnet UI and `ark` the classic Ark passport UI. `frame_film_dock` has a single `sdkconfig`. They require no model / panel macros. **NFC is compiled only in the n16r8 variant.**
 
 #### Using the VS Code ESP-IDF Extension
 
@@ -432,7 +511,7 @@ The ForFilm web tool supports:
 - **Serial flashing** - flash firmware directly from the browser (esptool)
 - **OTA** - update device firmware over the air
 - **Dithering controls** - adjust conversion parameters and dithering in real time
-- **Advanced color** - Ark supports 46 / 55-color indexed output; Pro / Ark support SZ enhancement
+- **Advanced color** - Ark / Ink support 46 / 55-color indexed output; Pro / Ark / Ink support SZ enhancement; connects to classic three models, Ark / Ink, Blu-Ink, FrameFilm C3 and Dock
 
 **Online tool (GitHub Pages):**
 👉 [FrameFilm Web Tool](https://kirmisaki.github.io/FrameFilm/tools/ForFilm/)
@@ -479,7 +558,7 @@ See each module's README for details:
 - [Hardware design](hardware/README.md) - PCB and enclosure files
 - [Tools](tools/README.md) - ForFilm web tool and helper scripts
 - [WeChat mini program](tools/wechart/README.md) - mini program source
-- [Ark CI builds](docs/ci-builds.md) - CI artifacts and signing
+- [CI builds and releases](docs/ci-builds.md) - CI artifacts, manifests and signing
 - [Film-hub](docs/filmhub/) - frame cloud service requirements and design
 
 Technical documentation:

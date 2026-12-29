@@ -6,12 +6,18 @@ FrameFilm 项目 AI 开发指南。
 
 ## 项目身份
 
-开源彩色电子纸冰箱贴。ESP32-S3 + EPD + BLE/WiFi，手机传照片显示。
+开源彩色电子纸系列（冰箱贴 / 通行证 / 墨水屏底座 / 信息屏等）。ESP32-S3 为主（另有 ESP32-C3 实验工程）+ EPD + BLE/WiFi/USB，手机传照片显示。
 
-- ESP-IDF v5.5.4 (C) · 微信小程序 (ES5) · Web 工具 (ES6)
+- ESP-IDF v5.5.4 (C) · 微信小程序 (ES5) · Web 工具 ForFilm (ES6) · Flutter（Android 主线 App）· FastAPI + Vue（Film-hub 服务端）
 - GPL-3.0 · Git 中文 commit: `type(scope): 描述`
-- 四套固件：`firmware/frame_film/`（冰箱贴**三机型**，旧机型维护线）、`firmware/frame_film_ark/`（通行证版，**单机型**，见下方「FrameFilm Ark」）、`firmware/frame_film_dock/`（底座，见下方「Dock 底座」）、`firmware/frame_film_info/`（信息屏基础工程，**单机型**，见下方「FrameFilmInfo」）
-- **app 框架 / UI 层（`film_app` + `film_ui`）只存在于 `frame_film_ark`**：`frame_film` 是经典固件，没有这两个组件，也不实现 app 通道 BLE 命令（`0x45~0x4E`）
+- 六个固件工程：
+  - `firmware/frame_film/` — 冰箱贴经典固件，**三机型**（STD / Pro / Max）
+  - `firmware/frame_film_ark/` — 通行证版 Ark 与墨水屏冰箱贴 Ink 共用的**单机型**工程，四套配置（`ink`/`ark` UI 皮肤 × `n4r2`/`n16r8` 硬件），见下方「FrameFilm Ark / Ink」
+  - `firmware/frame_film_dock/` — 墨水屏底座，见下方「Dock 底座」
+  - `firmware/frame_film_info/` — 信息屏基础工程（SSR 薄客户端），见下方「FrameFilmInfo」
+  - `firmware/frame_film_c3/` — ESP32-C3 独立实验工程（JD79665AA 四色屏），见下方「FrameFilm C3」
+  - `firmware/blu_ink/` — blu-ink 独立板级固件（复用经典固件服务层），见下方「blu-ink」
+- **app 框架 / UI 层（`film_app` + `film_ui`）只存在于 `frame_film_ark`**：同一工程编译出 Ark（`FRAMEFILMARK`）与 Ink（`FRAMEFILMINK`）两套 UI 皮肤，都实现 app 通道 BLE 命令（`0x45~0x75` 中的 app / Ark 扩展通道）；`frame_film` 是经典固件，没有这两个组件，也不实现 app 通道命令
 
 ## 三机型（仅 `frame_film`）
 
@@ -57,24 +63,35 @@ FrameFilm 项目 AI 开发指南。
 - 定位：7.09" 1200×1600 相框，**自研主板**
 - 固件归属、引脚与机型宏待硬件定型后补
 
-## FrameFilm Ark（通行证版，单机型）
+## FrameFilm Ark / Ink（通行证版 / 墨水屏冰箱贴，单机型）
 
-`firmware/frame_film_ark/` 是从 `frame_film` 分叉的**通行证版（Arknights 通行证主题）**固件，也是 **app 框架 / UI 层的主线**。它已简化为**单机型**：无 `FRAMEFILM_STD/PRO/MAX` 机型宏、无 `EPD_SELECT_E6_*` 屏幕选择宏，硬件规格按编译期常量写死。
+`firmware/frame_film_ark/` 是从 `frame_film` 分叉的**单机型**固件，也是 **app 框架 / UI 层的主线**。无 `FRAMEFILM_STD/PRO/MAX` 机型宏、无 `EPD_SELECT_E6_*` 屏幕选择宏，硬件规格按编译期常量写死。同一工程在编译期用 `CONFIG_FILM_UI_CLASSIC` / `CONFIG_FILM_UI_INK` 切换两套 UI 皮肤：**Ark 通行证版**与 **Ink 墨水屏冰箱贴**，两者硬件相同、共用 app 框架与 BLE app 通道。
+
+| 项 | Ark（经典通行证 UI） | Ink（墨水屏冰箱贴 UI） |
+|---|---|---|
+| 工程名 / 产物 | `frame_film_ark` | `frame_film_ink` |
+| BLE 设备名 / 厂商名 | `FRAMEFILMARK-<后缀>`（默认完整 BLE MAC；0x54/0x55 查询/修改）/ `FRAMEFILMARK` | `FRAMEFILMINK-<后缀>` / `FRAMEFILMINK` |
+| Model / 固件版本 | `M1.0` / `3.2.5` | `INK1.0` / `1.0.0` |
+| UI 皮肤 | `CONFIG_FILM_UI_CLASSIC`；页面 `film_app/pages/app_*.c` | `CONFIG_FILM_UI_INK`；专属页面 `film_app/pages/ink/app_{boot,menu,sleep,clock}.c` |
+
+硬件与公共项（两套 UI 相同）：
 
 | 项 | 固定值 |
 |---|---|
-| BLE 设备名 / 厂商名 | `FRAMEFILMARK-<后缀>`（默认完整 BLE MAC；0x54/0x55 查询/修改）/ `FRAMEFILMARK` |
-| 屏幕 | E6 3.70" **720×480**，面板 ID `0x02`，驱动 `hal_epd_370.c` |
-| 输入 | 三按键：上 GPIO6 / 下 GPIO4 / 确认 GPIO5（**低有效**） |
-| LED / 电池 / SD | 有 WS2812（白=未连接、绿=已连、红=低电，呼吸）、有电池检测、SD 有检测脚 |
-| 唤醒脚 | GPIO5（低电平） |
-| Flash / PSRAM | 默认 4MB / Quad SPI；N16R8 变体 16MB / Octal |
-| sdkconfig | 四套：`sdkconfig_{ink,ark}_{n4r2,n16r8}`（UI 皮肤 × Flash/PSRAM 变体），用 `build.ps1 <ink|ark> <n4r2|n16r8>` 或 CMakePresets 切换 |
+| 屏幕 | E6 3.70" **720×480**，面板 ID `0x02`，驱动 `hal_epd_370.c`；支持 8bpp ColorFast/ColorQual（46/55 色索引色） |
+| 输入 | 三按键：上 GPIO6 / 下 GPIO4 / 确认 GPIO5（**低有效**）；n16r8 NFC 版为四键（多一个 GPIO18 返回键） |
+| LED / 电池 / SD | 有 WS2812（白=未连接、绿=已连、红=低电，呼吸）、有电池检测、SD 有检测脚（当前板载 SDNAND 模式，`hal_sd.c` 的 `SD_USE_SDNAND=1`） |
+| 唤醒脚 | GPIO5（低电平）；n16r8 NFC 机型支持贴卡唤醒 |
+| Flash / PSRAM | 默认 4MB / Quad SPI；N16R8 变体 16MB / Octal；**n16r8 才编译 NFC（`CONFIG_ARK_HAS_NFC`）** |
+| sdkconfig | 四套：`sdkconfig_{ink,ark}_{n4r2,n16r8}`（UI 皮肤 × Flash/PSRAM 变体），用 `build.ps1 <ink|ark> <n4r2|n16r8>` 或 CMakePresets 切换；不传参默认 `ink n4r2` |
 
 - **已删除**（相对 `frame_film`）：其余屏幕驱动 `hal_epd_{360,364,368,709}.c`、STD 专用的 `hal_encoder.c`（无旋转编码器）、`sdkconfig_{std,pro,max}` 与 `sdkconfig.old`
 - 输入仍走 `film_hal` 的按键实现（`hal_input.h` 抽象 + iot_button）；`FRAMEFILM_*` 宏在 ark 里**不存在**，不要往这边带机型分支
 - 组件比 `frame_film` **多 `film_ui`（LVGL UI 层）与 `film_app`（app 层）**——app 框架只在这里；`film_sys` / `film_hal` / `film_service` 三层与 `frame_film` 同构（少了编码器与其余屏驱动）。跨端常量改动两边都要落
+- **内容 app**（`film_app/apps/<name>/`）：图片、模板、时钟、动图、通行证（两变体）；卡包 `wallet`、拓麻歌子 `tamago`、喔Ink `woink`（**仅 n16r8**）；Game Boy `gb`（`CONFIG_ARK_HAS_GB`，两变体可编）
+- **Ink 皮肤**：8bpp ColorFast 假彩色 UI——彩底只用 55 色色板纯色（不抖动），黄卡（索引 63）是 mono 差分活区；主题/绘制在 `film_ui/inc/ui_theme.h`、`src/{ui_theme.c,ui_draw8.c,ui_bg.c,ui_ink_text.c,ui_ink_defaults.c}`，图标由 `tools/ui-assets/gen_ink_icons.py` 生成。Ink 不启用 Ark 的明日方舟网页主题，对外名称统一为「墨水屏冰箱贴」
 - **Game Boy 模拟器（`CONFIG_ARK_HAS_GB`）不跟 NFC 走**：两变体都编（原先挂在 `ARK_HAS_NFC` 下）。两处按变体切：`app_gb.c` 的 `gb_pg_font_name()`（n16r8 用 `ui_font_wallet_name`，n4r2 装不下第二份中文字库，退 `lv_font_unscii_16`，中文 ROM 名显示空白）与 `CONFIG_ARK_GB_ROM_MAX_KB`（2MB/4MB PSRAM → 1536/4096KB）。GB 界面自己的中文文案进 n4r2 字库，靠 `gen_fonts.py` 的 `NFC_ONLY_APPS` 里**不含 `gb`**
+- **字库按 UI × 变体拆分**：`tools/ark-font/gen_fonts.py` 一次生成 Ark 与 Ink 两套（`ui_fonts_{body,title}_{ink,ink_nfc,nfc}.c`，`film_ui/CMakeLists.txt` 按当前配置只取一套）；Ink 用自带显示字体 `assets/fonts/faceted-silken.ttf`（缺字回退思源黑体），Ark 用思源黑体。`NFC_ONLY_APPS = {"wallet","tamago","woink"}` 的字只进 n16r8
 
 ## Dock 底座（独立固件）
 
@@ -126,6 +143,38 @@ python tools/framefilm-dock-upload/scripts/dock_upload.py --list
 - SD 保留初始化，但只做离线页/最后一帧/动画帧/日志的可选缓存；挂载失败不阻塞 SSR，且**禁止自动格式化**
 - BLE `0x00~0x08` 文件传图在本固件禁用；保留配网（0x30~0x38）、屏幕参数（0x42）、OTA（0x10~0x13）与控制命令
 
+## FrameFilm C3（实验性，独立工程）
+
+`firmware/frame_film_c3/` 是独立目标（不复用三机型配置、不改 `frame_film`）：复用经典固件的 BLE / OTA / 参数 / 文件显示调度 / 休眠与 JD79665AA 行式驱动，只替换 C3 的 HAL 与文件存储。细节与能力边界见 `firmware/frame_film_c3/README.md`。
+
+| 项 | 固定值 |
+|---|---|
+| BLE 设备名 | `FRAMEFILMC3` |
+| 主控 | ESP32-C3，4MB Flash，**无 PSRAM、无 TF 卡** |
+| 屏幕 | JD79665AA 3.98" 768×552 四色（黑/白/黄/红），面板 ID `0x08` |
+| 默认引脚 | MOSI 3 / SCK 4 / CS 5 / DC 6 / RST 7 / BUSY 10（低有效），menuconfig 可改 |
+| 存储 | 只保存最后一幅单帧 v1 `.film`（32B 头 + 211968B = 212000B），Flash 双 bank + NVS 指针；错误/不完整上传不替换旧图 |
+| 构建 | `cd firmware/frame_film_c3 && idf.py build`（Windows ESP-IDF 5.3.1 已验证；**未进 CI、未实屏验收**） |
+
+- 裸开发板不假定有 RGB LED / 按键 / 电池分压 / 电源保持：电量回 255（未知），LED / 按键 API 空实现
+- Wi-Fi 默认关闭（上游下载路径依赖 PSRAM，当前不能视为已支持）；动画、Ark app / 遥控、Dock USB/HID 均不支持
+- 主机测试：`powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_host_tests.ps1`（直接编译 `service_file_c3.c`）
+
+## blu-ink（独立板级固件）
+
+`firmware/blu_ink/` 复用经典 `frame_film` 的 `film_service` / `film_sys` 源码与 3.70" 驱动 `hal_epd_370.c`，只替换板级 HAL。它通过 `components/film_hal/inc/bluink_board.h` 预占 `__SYS_CFG_H__`、`hal_epd_bluink.h` 预占 `__HAL_EPD_H__` 来替代三机型配置与屏幕选择（CMake `-include` 强制包含），经典固件源码零改动。
+
+| 项 | 固定值 |
+|---|---|
+| BLE 设备名 / 厂商名 | `FRAMEFILMBLUINK`（默认名带 MAC 后缀；后缀上限 13B） |
+| Model / 固件版本 | `BLU-INK` / `0.1.5` |
+| 主控 | ESP32-S3FH4R2（4MB Flash + 2MB Quad PSRAM） |
+| 屏幕 | E6 3.70" 720×480，面板 ID `0x02`；EPD SCK12 / MOSI13 / CS11 / DC10 / RST9 / BUSY8 |
+| 存储 | 外挂 W25Q64（8MB SPI NOR，SPI3：SCK14 / MOSI15 / MISO16 / CS17）以 FAT+WL 挂到 `/sdcard`，替代 TF 卡 |
+| 输入 / 唤醒 | 单键 GPIO0（单击=下一张，长按只打日志）；GPIO0 低电平唤醒（**strapping 脚，按住上电会进下载模式**） |
+| 电池 / LED | ADC1_CH3 GPIO4，分压 100k/200k（×1.5）；无 WS2812（LED 接口空实现）；无外设供电管脚 |
+| 构建 / CI | `cd firmware/blu_ink && idf.py build`；`.github/workflows/bluink-builds.yml` |
+
 ## 架构约束
 
 ### 分层依赖（单向，不可逆）
@@ -135,7 +184,7 @@ film_service → film_hal → film_sys → ESP-IDF
   (服务层)     (硬件层)   (系统层)
 ```
 
-### GPIO 引脚表（机型差异）
+### GPIO 引脚表（仅 `frame_film` 三机型差异）
 
 | 外设 | STD（基础版） | Pro 版 | Max 版 |
 |------|--------------|--------|--------|
@@ -149,12 +198,12 @@ film_service → film_hal → film_sys → ESP-IDF
 
 ### 跨端一致性（必须）
 
-修改以下共享协议或编码时，检查并同步**实际受影响的固件与客户端**；Ark 专有命令不要因此移植到经典固件，Dock 的共用协议变更也需检查其 BLE/USB 解析。
+修改以下共享协议或编码时，检查并同步**实际受影响的固件与客户端**；Ark / Ink 专有命令不要因此移植到经典固件，Dock 的共用协议变更也需检查其 BLE/USB 解析。
 
-| 内容 | C 固件 | 小程序 | Web |
+| 内容 | C 固件 | 小程序 | Web / App |
 |------|--------|--------|-----|
-| BLE 命令常量 | 各目标固件的 `service_ble.h`；Dock 另查 `service_cmd.c` | `ble-utils.js` | `frame.js` |
-| film 颜色编码 | 各目标固件的 `hal_epd.h` 与对应解码实现 | `film-utils.js` | `convert.js` |
+| BLE 命令常量 | 各目标固件的 `service_ble.h`；Dock 查 `service_cmd.h` / `service_cmd.c` | `ble-utils.js` | `ForFilm/js/{bluetooth,frame,utils}.js` + Flutter `app/flutter_app/lib/` |
+| film 颜色编码 | 各目标固件的 `hal_epd.h` 与对应解码实现 | `film-utils.js` | `ForFilm/js/convert.js` + Flutter `frame_lut.dart` |
 
 ### 关键常量
 
@@ -162,7 +211,9 @@ film_service → film_hal → film_sys → ESP-IDF
 - Web 传图在特征支持 `writeWithoutResponse` 时走无响应写，每 16 包发一次 0x42 当 ACK 屏障；小程序数据包**显式传 `writeType: 'writeNoResponse'`**（微信默认值是「iOS 用带响应写、Android 用无响应写」，不显式指定 iPhone 传图会掉回 40s 级），窗口化发送 + 每 16 包一次 0x42 屏障对齐“设备已处理”，最后屏障完成才置 100%；特征不支持（10007）自动退回带响应写
 - `BLE_CMD_HEAD = 0x55`（帧头）
 - v1 单帧 film 文件大小 = **32B 头 + (宽×高/2) 像素**（标准版 600×400 为 120032 字节）；v2 与多帧按 `Format` / `FrameCount` 计算，见 `docs/film/film.md`
-- 6 色编码：黑 0x00 | 白 0x11 | 绿 0x66 | 蓝 0x55 | 红 0x33 | 黄 0x22
+- 6 色编码：黑 0x00 | 白 0x11 | 绿 0x66 | 蓝 0x55 | 红 0x33 | 黄 0x22；JD79665AA（0x08）为四色（黑/白/黄/红，忽略蓝/绿）
+- 8bpp 索引色（ColorFast 55 色 / ColorQual 46 色）只在 3.70" 720×480 屏（面板 `0x02`）且仅 `frame_film_ark`（Ark / Ink）支持；其余固件按 v1 4bpp 解
+- 机型身份看 BLE 广播名前缀（`FRAMEFILM` / `FRAMEFILMPRO` / `FRAMEFILMMAX` / `FRAMEFILMARK` / `FRAMEFILMINK` / `FRAMEFILMBLUINK` / `FRAMEFILMC3` / `FRAMEFILMDOCK` / `FRAMEFILMINFO`）；能力看 `0x59` 能力位，固件家族看 `0x56` 回包的 `project`（`frame_film_ark` / `frame_film_ink` / `frame_film`）
 - 新增 BLE 命令先查下方命令表与协议文档；`0x3E` 起已有已分配通道，不是空闲范围
 
 ## 命名约定
@@ -177,21 +228,25 @@ film_service → film_hal → film_sys → ESP-IDF
 
 ## 关键文件
 
-> **路径口径**：下表按实际所属固件列出入口。三套固件各有 `film_sys` / `film_hal` / `film_service`，按任务选择对应目录；`film_app` / `film_ui` 及 app 通道只在 Ark，机型/屏幕选择宏只在经典固件。共享协议与常量变更同步实际受影响的实现。
+> **路径口径**：下表按实际所属固件列出入口。各固件工程各有 `film_sys` / `film_hal` / `film_service`（`frame_film_c3` 与 `blu_ink` 复用经典 `frame_film` 源码、只换板级/存储）；`film_app` / `film_ui` 及 app 通道只在 `frame_film_ark`（Ark 与 Ink 两套 UI），机型/屏幕选择宏只在经典固件。共享协议与常量变更同步实际受影响的实现。
 
 | 要改什么 | 核心文件 |
 |---|---|
 | 机型/硬件规格配置 | `firmware/frame_film/components/film_sys/inc/sys_cfg.h` + `firmware/frame_film/sdkconfig_{std,pro,pro_n16r8,max}` + `CMakePresets.json` / `build.ps1`（`FRAMEFILM_MODEL`） |
 | 屏幕选择 | `firmware/frame_film/components/film_hal/inc/hal_epd.h`（`EPD_SELECT_E6_*` 宏） |
-| BLE 协议 | `firmware/frame_film/components/film_service/inc/service_ble.h` |
+| BLE 协议 | `firmware/frame_film/components/film_service/inc/service_ble.h`（经典）/ `firmware/frame_film_ark/components/film_service/inc/service_ble.h`（Ark / Ink 全量通道） |
 | 蓝牙遥控（0x4E 按键注入） | `firmware/frame_film_ark/components/film_service/src/service_ble.c`（发布）+ `film_app/core/app_manager.c`（`ble_key_to_press` 映射投递） |
 | 时间同步（0x4D） | `firmware/frame_film_ark/components/film_service/src/service_time.c` + `service_param.h`（`tz_min`） |
+| 实时日志（0x5E / 0x5F） | `firmware/frame_film_ark/components/film_service/src/service_log.c`（以及经典固件同名文件） |
+| 校验式 BLE OTA（0x6A~0x6E）/ 设备在线升级 | `firmware/frame_film_ark/components/film_service/src/{service_ota.c,service_update.c}` |
 | 全局事件总线 | `firmware/frame_film/components/film_sys/inc/sys_event.h` |
-| EPD 驱动 | `firmware/frame_film/components/film_hal/src/hal_epd_{360,368,370,709}.c` |
+| EPD 驱动 | `firmware/frame_film/components/film_hal/src/hal_epd_{360,364,368,370,398,398e4,709}.c`；Ark / Ink 固定 `hal_epd_370.c`；Info 为 `frame_film_info/.../hal_epd_750.c` |
 | film 播放 | `firmware/frame_film/components/film_service/src/service_film.c` |
 | 固件入口 | `firmware/frame_film/main/main.c` |
 | 小程序 BLE | `tools/wechart/miniprogram/utils/ble-utils.js` |
-| Web 连接（BLE/USB） | `tools/ForFilm/js/{bluetooth,usb}.js` |
+| Web 连接（BLE/USB）/ 设备识别与能力判定 | `tools/ForFilm/js/{bluetooth,usb,serial-flash}.js` + `utils.js`（`DEVICE_CONFIGS`：Ark / Ink / C3 / blu-ink / Dock / 经典三机型；`is8bppAvailable()`） |
+| blu-ink 板级配置（替代三机型与屏幕宏） | `firmware/blu_ink/components/film_hal/inc/{bluink_board.h,hal_epd_bluink.h}` + `src/{bluink_hal.c,bluink_storage.c}`（W25Q64 → `/sdcard`） |
+| FrameFilm C3 工程（板级 / Flash 存储） | `firmware/frame_film_c3/components/film_service/src/service_file_c3.c` + `firmware/frame_film_c3/README.md` |
 | Dock 固件配置 | `firmware/frame_film_dock/components/film_sys/inc/sys_cfg.h` |
 | Dock 命令解析（BLE/USB 共用） | `firmware/frame_film_dock/components/film_service/src/service_cmd.c` |
 | Dock USB 描述符/CDC | `firmware/frame_film_dock/components/film_hal/src/hal_usb.c` |
@@ -204,25 +259,31 @@ film_service → film_hal → film_sys → ESP-IDF
 | Info SD 缓存（最后一帧/离线页） | `firmware/frame_film_info/components/film_service/src/storage_cache.c` |
 | UI 层框架（LVGL 宿主/页面生命周期） | `firmware/frame_film_ark/components/film_ui/src/ui_core.c` |
 | UI 层开关与显示链路 | `firmware/frame_film_ark/components/film_ui/inc/{ui_conf.h,ui_ops.h}` + `src/ui_display.c` |
-| 开机画面 / 主菜单 / 系统设置（框架页面） | `firmware/frame_film_ark/components/film_app/pages/app_{boot,menu,settings}.c` |
+| 开机画面 / 主菜单 / 系统设置（框架页面，Ark 皮肤） | `firmware/frame_film_ark/components/film_app/pages/app_{boot,menu,settings}.c` |
+| Ink 皮肤框架页面（开机 / 主菜单 / 休眠卡 / 时钟） | `firmware/frame_film_ark/components/film_app/pages/ink/app_{boot,menu,sleep,clock}.c` |
+| Ink 主题色板与 8bpp 绘制 | `firmware/frame_film_ark/components/film_ui/inc/ui_theme.h` + `src/{ui_theme.c,ui_draw8.c,ui_bg.c,ui_ink_text.c,ui_ink_defaults.c}` + `tools/ui-assets/gen_ink_icons.py` |
 | 时钟页主读数数字字库（60px，自备） | `firmware/frame_film_ark/components/film_app/apps/clock/font_clock_hero.c` + `tools/clock-font/gen_clock_font.py` |
-| 休眠卡 + 入睡流程（主菜单长按） | `firmware/frame_film_ark/components/film_app/pages/app_sleep.c` |
+| 休眠卡 + 入睡流程（主菜单长按） | `firmware/frame_film_ark/components/film_app/pages/app_sleep.c`（Ark）/ `pages/ink/app_sleep.c`（Ink，`SP_DRAW_WAIT_MS=6500`） |
 | 手动休眠入口 / 占屏门闸 | `firmware/frame_film_ark/components/film_app/core/app_manager.c`（`app_manager_sleep_show` + `m_sleep_page`） |
 | 进低功耗（deinit + deep sleep） | `firmware/frame_film_ark/components/film_service/src/service_monitor.c`（`service_monitor_request_sleep`） |
 | UI 页公共外壳（状态栏 + 居中时间 + 提示行 + 周期 tick） | `firmware/frame_film_ark/components/film_app/core/app_shell.{h,c}` |
 | 开机行为参数（BOOT PAGE / START APP） | `firmware/frame_film_ark/components/film_app/core/app_boot_cfg.{h,c}`（持久化在 `service_param` 的 `app7` 槽位） |
-| 内容 app（图片/模板/时钟/动图/通行证） | `firmware/frame_film_ark/components/film_app/apps/<name>/app_<name>.{h,c}`（一个 app 一个文件夹） |
+| 内容 app（图片 / 模板 / 时钟 / 动图 / 通行证；卡包 / 拓麻歌子 / 喔Ink 仅 n16r8） | `firmware/frame_film_ark/components/film_app/apps/<name>/app_<name>.{h,c}`（一个 app 一个文件夹：`image` `template` `clock` `animation` `pass` `wallet` `tamago` `woink` `gb`） |
+| NFC 卡包 / 喔Ink 相关 HAL | `firmware/frame_film_ark/components/film_hal/src/{hal_nfc.c,hal_nfc_epd.c}`（ST25R3916，n16r8） |
+| 截图（返回键双击，存 `/sdcard/screenshot/shot_*.film`） | `firmware/frame_film_ark/components/film_app/core/app_screenshot.c` |
 | GB 模拟器 app（`CONFIG_ARK_HAS_GB`，**两变体均可**；UI 层列表页 + 游戏期间直绘） | `firmware/frame_film_ark/components/film_app/apps/gb/app_gb.c`（内核 `third_party/peanut_gb.h`；列表页走 `app_shell`/`ui_font_*`，开始游戏后 `ui_core_pause()` 让出面板给 mono 快刷。文件名按变体换字体：n16r8 用 `ui_font_wallet_name`，n4r2 用 `lv_font_unscii_16`，见 `gb_pg_font_name()`；ROM 上限由 `CONFIG_ARK_GB_ROM_MAX_KB` 定） |
 | 游戏手柄输入状态桥（BLE 0x75 → app 轮询） | `firmware/frame_film_ark/components/film_service/src/service_gamepad.c` |
 | GB 游戏上传（ForFilm，写 /sdcard/gb） | `tools/ForFilm/js/bluetooth.js`（`handleGbRomUpload` → `transferFilmFile("gb/xxx.gb")`） |
 | GB 测试 ROM 与参考画面（不含商业 ROM，ROM 文件不入库） | `tools/gb-test-roms/README.md` + `preview/` |
-| Ark 硬件变体切换（n4r2 / n16r8） | `firmware/frame_film_ark/build.ps1` + `CMakePresets.json`（VS Code `ESP-IDF: 选择项目配置`） |
+| Ark / Ink 皮肤与硬件变体切换（`<ui> <variant>`） | `firmware/frame_film_ark/build.ps1` + `CMakePresets.json`（VS Code `ESP-IDF: 选择项目配置`）；UI 开关 `CONFIG_FILM_UI_INK` / `CONFIG_FILM_UI_CLASSIC` |
 | SD 可替换图标（FFUI 容器） | `firmware/frame_film_ark/components/film_ui/src/ui_assets.c` + `tools/ui-assets/gen_ui_assets.py` |
+| 中文字库（Ark / Ink 两套） | `tools/ark-font/gen_fonts.py`（+ `gen_ink_text.py`；字体 `assets/fonts/`） |
+| CI 构建与发布（Ark/Ink、经典 Pro、blu-ink、ForFilm Pages） | `.github/workflows/{ark-builds,frame-film-builds,bluink-builds,forfilm-pages}.yml` + `tools/ci/` |
 | 协议文档 | `docs/blecmd/blecmd_protocol.md` |
 
 ## 常见陷阱（不要做）
 
-> 以下条目多来自分叉前 frame_film 的经验；`frame_film_ark`（单机型）同样适用，但**凡涉及 app 层 / UI 层（`film_app` / `film_ui`）的条目只适用 ark** —— `frame_film` 没有 app 框架（无 UI 页、无 app 切换、无 `0x45~0x4E` 命令），例如任务线程模型、休眠卡、开机行为、遥控、`film_app` 目录分层这些条目对它都不适用。凡提到 STD/PRO/MAX 分支的地方，在 ark 里只有按键这一套（上6/下4/确认5，低有效），也没有编码器。
+> 以下条目多来自分叉前 frame_film 的经验；`frame_film_ark`（Ark 与 Ink 两套 UI）同样适用，但**凡涉及 app 层 / UI 层（`film_app` / `film_ui`）的条目只适用 `frame_film_ark`** —— `frame_film` 没有 app 框架（无 UI 页、无 app 切换、无 app 通道命令），例如任务线程模型、休眠卡、开机行为、遥控、`film_app` 目录分层这些条目对它都不适用。凡提到 STD/PRO/MAX 分支的地方，在 `frame_film_ark` 里只有按键这一套（上6/下4/确认5，低有效；n16r8 多 GPIO18 返回键），也没有编码器。
 
 1. **不要只在 service 层调 esp_wifi_init 等 ESP-IDF driver** — 必须通过 HAL
 2. **不要只改一个机型的宏分支** — 机型差异代码需覆盖 `FRAMEFILM_STD/PRO/MAX`（EPD 驱动、输入设备、SD 等按宏隔离）。**此条仅 `frame_film` 适用**：`frame_film_ark` 是刻意的单机型设计，不要往它里面引入机型宏或 `#if` 分支
@@ -241,26 +302,34 @@ film_service → film_hal → film_sys → ESP-IDF
 15. **不要在关闭状态下初始化蓝牙** — `service_ble_init()` 与 WiFi 同款：`ble_enable == 0` 直接跳过，不拉协议栈。运行期开关走 `service_ble_apply_enable()`（关 = disconnect + `gatt_server_uninit`；开 = 栈若活着就 `gatt_server_reinit`，只有从未拉起过才整栈 init）。设置页与心跳下发两条路径都用它，别只改参数
 16. **不要把"开机行为"塞进 `ServiceParam_Def_t`** — BOOT PAGE / START APP 只描述"上电时 app 层怎么走"，与 service 层无关；改 `ServiceParam_Def_t` 布局会触发**整体重置**，连带清掉 WiFi 配网与时区。已放 app 层保留槽位 `app7`（`SERVICE_PARAM_APP_ID_BOOT_CFG`，见 `app_boot_cfg`），用现成的 app blob 持久化。同理，往 `app_start_t` **尾部追加**时别忘了同步设置页候选表（下标即存盘值）
 17. **不要在遥控（0x4E）链路上另写一份按键语义** — 固件把键值经 `ble_key_to_press()` 映射成与 HAL 同构的 `INPUT_PRESS_*` 入队，因此菜单导航/单击确认/双击退回/长按休眠全部自动一致；新增按键功能只改 `app_manager` 那一处，不要在 BLE 层复刻交互。回显只表示"已收到"，开机卡/休眠卡占屏期间按键照本机语义被丢弃；dock 不支持该通道（其按键是 PC 键盘 HID）
-18. **不要往 `film_app/` 根目录塞源码** — 分层已定：`inc/`（对外公共头，只有 `app_init.h` + `app_interface.h`）、`core/`（框架核心：调度/初始化/渲染/外壳/开机参数）、`pages/`（框架页面：开机画面/主菜单/系统设置/休眠卡，**系统设置属于框架而不是内容 app**）、`apps/<name>/`（内容 app，一个 app 一个文件夹，头文件与源文件同目录）。组件用的是**显式文件列表**（不是 GLOB），新增 `.c` 必须在 `CMakeLists.txt` 的 `srcs` 里登记，新增目录要加进 `INCLUDE_DIRS`，否则静默不编译/找不到头
-19. **不要在 `frame_film_ark` 里重新引入机型/屏幕切换** — 该固件刻意收敛为单机型（`FRAMEFILMARK`、固定 720×480、三按键），`FRAMEFILM_STD/PRO/MAX` 与全部 `EPD_SELECT_E6_*` 已删除；要多机型请改 `firmware/frame_film/`。**裁剪屏幕驱动时务必同时去掉驱动文件里那层 `#if EPD_SELECT_... == 1` 外壳** —— 宏不存在时该条件会静默为假，整个驱动被编译掉，只在链接期报"未定义引用"
-20. **不要用 `0x42` 的面板 ID 反推机型** — `0x02`（3.70" 720×480）既可能是 `frame_film` 的 Pro、也可能是通行证版 Ark，两者同屏同驱动，面板参数无法区分。客户端机型一律以 **BLE 广播名**为准（`FRAMEFILMARK` → Ark），面板参数只用来校正尺寸/像素排布，**不要覆盖**由名字判定的机型（见 `tools/ForFilm/js/utils.js` 的 `applyScreenParams`）。注意把「机型身份」与「能力可用性」分开：身份看广播名；**能力看它实际依赖什么** —— 46/55 色（8bpp 索引色 ColorFast/ColorQual）**当前只对 Ark 开放**（只有 ark 的 EPD 驱动实现了 8bpp 播放，`frame_film` 收到会按 4bpp 解出乱码；等其移植 film 2.0 后再放开成"仅按屏幕判定"，见 `tools/ForFilm/js/utils.js` 的 `is8bppAvailable()`），而 SZ 增强因需同屏标定、输出 v1 4bpp，按机型（Pro/Ark）开放
-21. **app 开发不要默认吃内部 RAM**（建议性约束） — 8 KB 以上且不参与 DMA 的数据默认 `heap_caps_malloc(size, MALLOC_CAP_SPIRAM)`。内部 RAM 留给：DMA 描述符与 EPD 发送缓冲（`DMA_ATTR`）、中断与 cache 初始化前的数据、长驻任务栈、每帧万次以上的热点结构。**必须显式写 `MALLOC_CAP_SPIRAM`**：普通 `malloc()` 在内部还有余量时优先给内部，大块不指定 cap 会把内部 RAM 慢慢掏空而 PSRAM 空着，编译期与单次运行都不报错。确需留在内部 RAM 时在注释里写明理由（频率 / DMA / cache 关闭期访问）。分配口径、例外清单与余量查法见 `docs/knowledge/conventions.md` 的「内存分配（内部 RAM 尽量不用）」
+18. **不要往 `film_app/` 根目录塞源码** — 分层已定：`inc/`（对外公共头，只有 `app_init.h` + `app_interface.h`）、`core/`（框架核心：调度/初始化/渲染/外壳/开机参数/截图/语言）、`pages/`（框架页面：开机画面/主菜单/系统设置/休眠卡，**系统设置属于框架而不是内容 app**；Ink 皮肤专属页在 `pages/ink/`：开机/主菜单/休眠/时钟）、`apps/<name>/`（内容 app，一个 app 一个文件夹，头文件与源文件同目录）。组件用的是**显式文件列表**（不是 GLOB），新增 `.c` 必须在 `CMakeLists.txt` 的 `srcs` 里登记，新增目录要加进 `INCLUDE_DIRS`，否则静默不编译/找不到头
+19. **不要在 `frame_film_ark` 里重新引入机型/屏幕切换** — 该固件刻意收敛为单机型（固定 720×480、三按键），`FRAMEFILM_STD/PRO/MAX` 与全部 `EPD_SELECT_E6_*` 已删除；要多机型请改 `firmware/frame_film/`。UI 只按 `CONFIG_FILM_UI_INK` / `CONFIG_FILM_UI_CLASSIC` 在编译期切 Ark / Ink 两套皮肤，不要用机型宏实现。**裁剪屏幕驱动时务必同时去掉驱动文件里那层 `#if EPD_SELECT_... == 1` 外壳** —— 宏不存在时该条件会静默为假，整个驱动被编译掉，只在链接期报"未定义引用"
+20. **不要用 `0x42` 的面板 ID 反推机型** — `0x02`（3.70" 720×480）在 `frame_film` 的 Pro、通行证版 Ark、墨水屏冰箱贴 Ink 与 blu-ink 上是同一块屏，面板参数无法区分机型。客户端机型一律以 **BLE 广播名**为准（`FRAMEFILMARK` → Ark、`FRAMEFILMINK` → Ink、`FRAMEFILMBLUINK` → blu-ink、`FRAMEFILMC3` → C3），面板参数只用来校正尺寸/像素排布，**不要覆盖**由名字判定的机型（见 `tools/ForFilm/js/utils.js` 的 `applyScreenParams`）。注意把「机型身份」与「能力可用性」分开：身份看广播名；**能力看它实际依赖什么** —— 46/55 色（8bpp 索引色 ColorFast/ColorQual）**当前只对 app 框架设备（Ark 与 Ink）开放**（只有 `frame_film_ark` 的 EPD 驱动实现了 8bpp 播放，`frame_film` / blu-ink 收到会按 4bpp 解出乱码；等其移植 film 2.0 后再放开成"仅按屏幕判定"，见 `tools/ForFilm/js/utils.js` 的 `is8bppAvailable()`），而 SZ 增强因需同屏标定、输出 v1 4bpp，按机型（Pro / Ark / Ink）开放
+21. **不要在 blu-ink / C3 工程里直接改经典固件源码来适配板子** — blu-ink 通过 `bluink_board.h` 预占 `__SYS_CFG_H__`、`hal_epd_bluink.h` 预占 `__HAL_EPD_H__` 注入板级配置（CMake `-include`），C3 复用经典源码只替换 HAL 与 `service_file_c3.c`、不改 `frame_film/`。改经典固件的共享 `.c` 时要确认这两个工程仍能编译
+22. **不要把 Ark 与 Ink 的页面/字库/主题混用** — 两套 UI 同工程编译期二选一（`CONFIG_FILM_UI_INK`）：Ark 页面在 `pages/app_*.c`，Ink 专属页在 `pages/ink/`；字库由 `tools/ark-font/gen_fonts.py` 一次生成两套并由 `film_ui/CMakeLists.txt` 选取当前配置，改文案后必须重跑（`NFC_ONLY_APPS` 控制哪些 app 的标题字只进 n16r8）；n4r2 的 1900K app 分区很紧，多收字会直接 OTA overflow
+23. **app 开发不要默认吃内部 RAM**（建议性约束） — 8 KB 以上且不参与 DMA 的数据默认 `heap_caps_malloc(size, MALLOC_CAP_SPIRAM)`。内部 RAM 留给：DMA 描述符与 EPD 发送缓冲（`DMA_ATTR`）、中断与 cache 初始化前的数据、长驻任务栈、每帧万次以上的热点结构。**必须显式写 `MALLOC_CAP_SPIRAM`**：普通 `malloc()` 在内部还有余量时优先给内部，大块不指定 cap 会把内部 RAM 慢慢掏空而 PSRAM 空着，编译期与单次运行都不报错。确需留在内部 RAM 时在注释里写明理由（频率 / DMA / cache 关闭期访问）。分配口径、例外清单与余量查法见 `docs/knowledge/conventions.md` 的「内存分配（内部 RAM 尽量不用）」
 
 ## BLE 协议速览
 
 包格式: `0x55 CH LEN DATA[...] SUM`，SUM = 全部字节之和 & 0xFF, Big-Endian
 
-| 分组 | 范围 | 示例 |
+| 分组 | 范围 | 示例 / 适用固件 |
 |------|------|------|
-| 文件传输 | 0x00-0x08 | START→NAME→LEN→DATA→STOP |
-| OTA | 0x10-0x13 | 0x10 LEN → 0x11 DATA×N → 0x13 STOP |
-| 设备控制 | 0x20-0x2B | 电量0x23, 休眠0x25-0x2A, SD格式化0x2B |
-| WiFi | 0x30-0x3D | 配网0x30-0x38, 下载0x3C-0x3D |
-| 心跳/屏幕 | 0x3E-0x42 | 心跳0x3E-0x41, 屏幕参数0x42 |
-| App | 0x45-0x4E | 参数0x45-0x4A, 切换0x4B/查询0x4C, 时间同步0x4D, 遥控按键0x4E（0x43/0x44 仅 dock 键盘键值） |
-| 喔Ink 墨水屏 | 0x70-0x74 | BEGIN0x70 / DATA0x71 / COMMIT0x72 / STATUS0x73 / ABORT0x74（仅 n16r8，直发华为无源四色屏） |
-| 游戏手柄 | 0x75 | GAMEPAD_INPUT：DATA=2B 大端位图（1=按下），设备不回包；ForFilm 全屏手柄发、Ark 的 GB 模拟器消费（service_gamepad，`CONFIG_ARK_HAS_GB` 两变体均可）。bit0~9 = GB 键，**bit10 = 退出游戏**（边沿消费，停模拟器回列表）；备用退出为 L+R 同按 600ms |
-| 系统设置 | 0x62 / 0x6F | TLV 读写自动休眠时长、LED 亮度、Ark 语言/开机画面/启动应用/截图/NFC/蓝牙等（见协议文档 §3.22） |
+| 文件传输 | 0x00-0x08 | START→NAME→LEN（+`0x5A` 表示 zlib 压缩流，需能力位 bit17）→DATA→STOP；`0x06` 列目录、`0x07` 显示 |
+| OTA | 0x10-0x13 | 0x10 LEN → 0x11 DATA×N → 0x12 启动 / 0x13 STOP（传统 OTA，各固件） |
+| 设备控制 | 0x20-0x2F | 0x20/0x21 已废弃；电量 0x23、休眠 0x25-0x2A、SD 格式化 0x2B、LED 模式 0x2C/0x2D、WiFi 扫描 0x2E/0x2F |
+| WiFi | 0x30-0x3D | 配网 0x30-0x3B、下载 0x3C/0x3D |
+| 心跳 / 屏幕 | 0x3E-0x42 | 心跳 0x3E-0x41、屏幕参数 0x42（`面板ID(1)+宽(2)+高(2)`） |
+| Dock 键盘 | 0x43 / 0x44 | 仅 Dock：HID 键值设置 / 查询 |
+| App（通道 1） | 0x45-0x4F | 仅 `frame_film_ark`（Ark / Ink）：参数 0x45-0x4A、切换 0x4B / 查询 0x4C、时间同步 0x4D、遥控按键 0x4E、按文件名播放动画 0x4F |
+| Ark / Ink 扩展（通道 2） | 0x50-0x61 | 临时 WiFi 直传 0x50-0x52、通行证资料读取 0x53、设备名称 0x54/0x55、构建信息 0x56、WiFi OTA 0x57/0x58、能力位 0x59、通用 WiFi 文件 0x5A、文件目录 0x5B、SoftAP 0x5C、硬件身份 0x5D、实时日志 0x5E/0x5F、按路径删除/读取 0x60/0x61 |
+| 系统设置 | 0x62 / 0x6F | TLV 读写自动休眠时长、LED 亮度/灯效、语言/开机画面/启动应用/截图/NFC/蓝牙等（协议文档 §3.22）；经典固件也实现其中的通用项 |
+| NFC 卡包 | 0x63-0x69 | 仅 n16r8：建卡/数据/提交、卡包控制、封面三段（协议文档 §3.19） |
+| 校验式 BLE OTA | 0x6A-0x6E | Ark / Ink：BEGIN/DATA/FINISH/APPLY/CANCEL（协议文档 §4.23） |
+| 喔Ink 墨水屏 | 0x70-0x74 | 仅 n16r8：BEGIN0x70 / DATA0x71 / COMMIT0x72 / STATUS0x73 / ABORT0x74（直发华为无源四色屏） |
+| 游戏手柄 | 0x75 | GAMEPAD_INPUT：DATA=2B 大端位图（1=按下），设备不回包；ForFilm 全屏手柄发、Ark / Ink 的 GB 模拟器消费（service_gamepad，`CONFIG_ARK_HAS_GB` 两变体均可）。bit0~9 = GB 键，**bit10 = 退出游戏**（边沿消费，停模拟器回列表）；备用退出为 L+R 同按 600ms |
+
+> 经典固件 `frame_film`（及复用它的 blu-ink）实现到 `0x42` 的公共通道，另有 `0x54~0x56` 设备名称/构建信息、`0x59` 能力位、`0x5D~0x5F` 硬件身份/实时日志、`0x62/0x6F` 系统设置，**不实现** 0x43/0x44（Dock）与 0x45 起的 app / Ark 扩展通道。
 
 完整命令表: `docs/blecmd/blecmd_protocol.md` 或 `docs/knowledge/ble_commands.md`
 
@@ -283,7 +352,8 @@ film_service → film_hal → film_sys → ESP-IDF
 2. `CMakeLists.txt` 的 `srcs` 登记 `.c`、`INCLUDE_DIRS` 登记新目录
 3. `app_interface.h` 的 `app_id_t` **尾部追加** id（中间插入会让老设备落盘的 id 错位）
 4. `core/app_init.c` 注册 `g_app_<name>_entry`（按 `SYS_APP_SWITCH_MODE` 决定是否注册）
-5. 菜单入口：`core/app_manager.c` 的 `m_menu_entries[]`（行为表）与 `pages/app_menu.c` 的 `MENU_ITEMS[]`（视觉表）**同序**追加，并同步 `APP_MENU_ENTRY_NUM`
+5. 菜单入口：`core/app_manager.c` 的 `m_menu_entries[]`（行为表）与 `pages/app_menu.c` 的 `MENU_ITEMS[]`（视觉表）**同序**追加，并同步 `APP_MENU_ENTRY_NUM`；Ink 皮肤另同步 `pages/ink/app_menu.c` 的 `MENU_ITEMS[]`（中英文两份）
+   - 仅 n16r8 的 app 在 `core/app_init.c` 用 `SYS_NFC_ENABLE` 包住注册，并在 `tools/ark-font/gen_fonts.py` 的 `NFC_ONLY_APPS` 里登记（否则 n4r2 字库/分区溢出）
 6. 需持久化参数 → `service_param.h` 的 `SERVICE_PARAM_APP_ID_*` 取新槽位并同步 `SERVICE_PARAM_APP_NUM`
 
 ## 构建命令
@@ -306,23 +376,45 @@ cd firmware/frame_film_ark
 .\build.ps1 ark n4r2                      # Ark 经典 UI + n4r2
 .\build.ps1 ark n16r8 flash COM15         # Ark 经典 UI + n16r8
 
+# ── frame_film_dock（底座，单机型，无 build.ps1）──
+cd firmware/frame_film_dock
+idf.py build flash monitor
+
 # ── frame_film_info（信息屏基础工程，单机型）──
 cd firmware/frame_film_info
 .\build.ps1                                # 16MB/Octal，sdkconfig + partitions_16mb.csv
 .\build.ps1 flash COM15
+
+# ── blu_ink（blu-ink 独立板级固件，无 build.ps1）──
+cd firmware/blu_ink
+idf.py build flash monitor
+
+# ── frame_film_c3（ESP32-C3 实验工程，无 build.ps1）──
+cd firmware/frame_film_c3
+idf.py build
 ```
 
-> `frame_film_dock` 只有一份 `sdkconfig`；`frame_film_ark` 有四套：`sdkconfig_<ui>_<variant>`（`ui` = `ink`/`ark`，`variant` = `n4r2`/`n16r8`），用 `build.ps1 <ui> <variant>` 或 CMakePresets（`ink-n4r2` / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`）切换，构建目录 `build_<ui>_<variant>`。UI 皮肤由 `CONFIG_FILM_UI_INK` / `CONFIG_FILM_UI_CLASSIC` 选择，不需要改机型/屏幕宏。CI（`ark-builds.yml`）矩阵构建 Ark 两套硬件配置。
+> `frame_film_dock` / `blu_ink` 各一份 `sdkconfig`；`frame_film_ark` 有四套：`sdkconfig_<ui>_<variant>`（`ui` = `ink`/`ark`，`variant` = `n4r2`/`n16r8`），用 `build.ps1 <ui> <variant>` 或 CMakePresets（`ink-n4r2` / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`）切换，构建目录 `build_<ui>_<variant>`（不传参默认 `ink n4r2`）。UI 皮肤由 `CONFIG_FILM_UI_INK` / `CONFIG_FILM_UI_CLASSIC` 选择，不需要改机型/屏幕宏。
+>
+> CI：`ark-builds.yml` 构建 Ark / Ink × n4r2 / n16r8 四套固件并发布 `ark-ci-latest` 与正式 Release（含 Flutter APK）；`frame-film-builds.yml` 构建经典 Pro 全屏幕 × 双规格；`bluink-builds.yml` 构建 blu-ink；`forfilm-pages.yml` 部署 ForFilm 与镜像目录。Dock、`frame_film_info`、`frame_film_c3` 不进入 CI。详见 `docs/ci-builds.md`。
 
 ## 文档索引
 
 - `docs/blecmd/blecmd_protocol.md` — BLE 协议完整规范
+- `docs/ci-builds.md` — CI 构建、发布与签名说明
+- `docs/ARK_CHANGELOG.md` — 通行证版（Ark）更新日志
 - `docs/film/film.md` — film 文件格式
 - `docs/hardware/hardware_spec.md` — 硬件规格 + 启动流程
+- `docs/hardware/ark-firmware-variants.md` — N4R2 / N16R8 硬件配置与首次升级流程
 - `docs/wifi/wifi_doc.md` — WiFi 功能说明（文档仍标注 Pro 版，待同步）
-- `docs/knowledge/` — AI 知识库（项目总览/架构/规范/命令速查）
+- `docs/knowledge/` — AI 知识库（`project_overview.md` / `architecture.md` / `conventions.md` / `ble_commands.md` / `app_layer.md` / `app_params.md` / `nfc_wallet.md` / `ui_layer.md`）
 - `docs/knowledge/ui_layer.md` — UI 层设计（分层/线程模型/刷新策略/校准清单）
+- `docs/filmhub/` — Film-hub 云端相框服务需求与设计；`docs/filmagent/` — 语音交互设计与音频驱动
+- `firmware/frame_film_c3/README.md` — C3 实验工程硬件边界与主机测试
+- `hardware/model/FrameFilmCommon/README.md` + `pinmap.csv` — FrameFilmCommon 通用主板硬件说明与引脚表
 - `tools/ui-mockup/index.html` — 设备端 UI 视觉设计稿（双击可开，零依赖）
 - `tools/ui-mockup/wallet.html` — NFC 卡包 App 交互原型（480×720 / 1-bit，含 3/4 键返回差异）
-- `tools/ui-assets/gen_ui_assets.py` — UI 图标生成（SD 可替换资源 + 内置默认图）
+- `tools/ui-assets/gen_ui_assets.py` — UI 图标生成（SD 可替换资源 + 内置默认图）；`gen_ink_icons.py` — Ink 皮肤图标
+- `tools/ark-font/gen_fonts.py` — Ark / Ink 两套 UI 字库生成（另见 `tools/ark-font/README.md`）
+- `tools/ForFilm/README.md` — ForFilm 连接、能力开放与页面说明
 - `tools/framefilm-dock-upload/SKILL.md` — Dock USB 传图工具（用法 / 参数 / 排查表）

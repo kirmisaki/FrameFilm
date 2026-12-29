@@ -19,11 +19,11 @@
 
 帧影（FrameFilm）是一套彩色电子纸系列产品及其配套工具。
 
-硬件包括冰箱贴（基础版 / Pro）、桌面电子相册 Max（基于佳显 ESP32-133C02 开发板）、Still、通行证版 Ark 和墨水屏底座 Dock，以及小萤 FilmReader、通行证 NFC 版等衍生整机。各产品均使用彩色电子纸屏幕，可断电保留画面，支持蓝牙、WiFi 或 USB 连接，接收来自手机、网页或云端服务的图片并显示。
+硬件包括冰箱贴（基础版 / Pro）、墨水屏冰箱贴 Ink、桌面电子相册 Max（基于佳显 ESP32-133C02 开发板）、Still、通行证版 Ark 和墨水屏底座 Dock，以及小萤 FilmReader、通行证 NFC 版等衍生整机；另有 blu-ink 与实验性的 FrameFilm C3 两块独立固件板型，以及面向 FrameFilmCommon 通用主板的信息屏基础工程。各产品均使用电子纸屏幕，可断电保留画面，支持蓝牙、WiFi 或 USB 连接，接收来自手机、网页或云端服务的图片并显示。
 
 "帧影"取"一帧一影，定格时光"之意，英文名 FrameFilm 由"帧"（frame）与"胶片"（film）组成。
 
-配套软件包括设备端 app（图片 / 模板 / 时钟 / 动图 / 通行证，NFC 版另有卡包）、Web 工具 ForFilm、微信小程序、Flutter 手机 App，以及局域网部署的 Film-hub 云服务。
+配套软件包括设备端 app（图片 / 模板 / 时钟 / 动图 / 通行证，NFC 版另有卡包、拓麻歌子与喔Ink，两变体另有 Game Boy 模拟器）、Web 工具 ForFilm、微信小程序、Flutter 手机 App，以及局域网部署的 Film-hub 云服务。
 
 ## 产品线
 
@@ -38,6 +38,9 @@
 | 通行证 NFC 版 | `firmware/frame_film_ark`（n16r8） | 3.70" 720×480 | 衍生整机：ST25R3916 NFC、四按键、卡包 App、贴卡唤醒 |
 | 墨水屏底座 Dock | `firmware/frame_film_dock` | 3.64" 760×568 | USB 复合设备：声卡 + HID 键盘 + CDC 串口 |
 | 小萤 FilmReader | 衍生整机（FrameFilm 主板 + CrossMux 固件） | 3.97" 800×480 四灰阶 | 黑白墨水屏阅读器；四键、SD 卡、无线充电 |
+| Blu-Ink | `firmware/blu_ink`（独立工程，复用经典固件服务层） | 3.70" 720×480 | ESP32-S3FH4R2 板，单键、外挂 W25Q64 存储、无 LED；蓝牙名 `FRAMEFILMBLUINK` |
+| FrameFilm C3（实验性） | `firmware/frame_film_c3`（独立工程） | 3.98" 768×552 四色 | ESP32-C3、无 PSRAM / TF 卡，仅保存最后一幅单帧图；未实屏验收 |
+| 信息屏基础工程 | `firmware/frame_film_info` | 7.5" 800×480 黑白 | FrameFilmCommon 通用主板，纯 SSR 薄客户端，无 LVGL |
 
 > 基础版 / Pro / 电子相册 Max 三机型共用同一套固件，靠机型宏 + `sdkconfig` 编译隔离；屏幕可在 `hal_epd.h` 中按机型自由选择（见下方「可选屏幕」）。其中 Max 直接使用佳显 ESP32-133C02 开发板，没有自研主板。
 
@@ -66,16 +69,16 @@
 
 - **彩色电子纸显示**：断电保留画面，无背光、低功耗。
 - **图像转换**：多种抖动算法，将照片转换为六色画面，支持单图、多帧与动画。
-- **多种连接方式**：手机 / 网页走蓝牙；Pro 与 Ark 支持 WiFi；底座可用 USB。
+- **多种连接方式**：手机 / 网页走蓝牙；Pro、Ark / Ink 支持 WiFi；底座可用 USB。
 - **安装方式**：冰箱贴为背部磁吸，电子相册 Max 桌面摆放。
-- **设备端 UI 与内容 app**（仅通行证版 Ark）：图片、模板、时钟、动图、通行证五个内容 app（NFC 版另增卡包 App），含主菜单、系统设置、开机画面与休眠卡；支持 BLE 按键遥控（`0x4E`）与时间同步（`0x4D`）。
+- **设备端 UI 与内容 app**（通行证版 Ark / 墨水屏冰箱贴 Ink）：图片、模板、时钟、动图、通行证五个内容 app，含主菜单、系统设置、开机画面与休眠卡；n16r8 版另增卡包、拓麻歌子与喔Ink，两变体均可编 Game Boy 模拟器；支持 BLE 按键遥控（`0x4E`）、时间同步（`0x4D`）与实时日志（`0x5E/0x5F`）。Ink 为 8bpp 假彩色 UI 皮肤，与 Ark 同硬件同工程、编译期切换。
 - **NFC 卡包**（仅通行证 NFC 版 / n16r8 变体）：ST25R3916 支持 NFC-A 读卡与卡模拟，可复制 M1 卡号、NTAG213/215/216 镜像，多卡切换并支持 BLE 远程建卡；深度休眠贴卡即可唤醒并直接进入卡包。
 - **底座即电脑外设**（仅 Dock）：按键可作为 PC 键盘，USB 同时枚举出声卡与虚拟串口，可直接传图。
 - **云端下发**：配合 Film-hub 可远程更新画面，或按时间自动轮播。
 
 ## 固件组件
 
-三条固件线均按 **`film_service` → `film_hal` → `film_sys`** 单向分层，不得逆依赖。
+三套主固件线均按 **`film_service` → `film_hal` → `film_sys`** 单向分层，不得逆依赖；`frame_film_info`、`frame_film_c3` 与 `blu_ink` 同构（`blu_ink` 与 C3 复用经典固件源码，只替换板级 / 存储实现）。
 
 | 组件 | 说明 | `frame_film` | `frame_film_ark` | `frame_film_dock` |
 |------|------|:---:|:---:|:---:|
@@ -105,8 +108,9 @@
 
 > `0x07`（SE0398 3.98"）为新增可选屏，默认关闭，需手动置 `1` 启用；它走 4 线 SPI + DC，仅适用于 STD / Pro 的接线（Max 无 DC 脚）。
 > `0x08`（JD79665AA 3.98" 四色）只有黑/白/黄/红，ForFilm 检测到该面板后自动按四色出图；全刷约 15 s，同样只适用于 STD / Pro 接线。
-> 3.97" 黑白屏（SSD1677）用于衍生整机「小萤 FilmReader」，运行 CrossMux 固件，本仓库三套固件均未包含其驱动，详见下方「小萤 FilmReader」。
-> 面板 ID 随 `0x42` 回包给连接端，客户端据此校正分辨率；客户端机型仍以 BLE 广播名为准。
+> 3.97" 黑白屏（SSD1677）用于衍生整机「小萤 FilmReader」，运行 CrossMux 固件，本仓库各固件工程均未包含其驱动，详见下方「小萤 FilmReader」。
+> 面板 ID 随 `0x42` 回包给连接端，客户端据此校正分辨率；客户端机型仍以 BLE 广播名为准（`0x02` 同时用于 Pro、Ark、Ink 与 blu-ink，必须靠广播名区分）。
+> `firmware/frame_film_c3` 固定使用 `0x08`（JD79665AA 四色）；`firmware/blu_ink` 固定使用 `0x02`（3.70" 720×480），二者均无屏幕选择宏。
 
 ## 硬件规格
 
@@ -190,6 +194,46 @@
 | 交互 | 三按键（作为 PC 键盘键值发送） |
 | 通信 | 蓝牙 BLE 4.2 + USB |
 
+### FrameFilm Blu-Ink
+
+独立板级固件（`firmware/blu_ink`）：复用经典 `frame_film` 的服务层 / 系统层与 3.70" 屏驱动，只替换板级 HAL，不修改经典固件源码。
+
+| 参数 | 规格 |
+|------|------|
+| 主控芯片 | ESP32-S3FH4R2（4MB Flash + 2MB Quad PSRAM） |
+| 显示屏 | 彩色电子纸 3.70" 720×480（面板 ID `0x02`） |
+| 存储 | 外挂 W25Q64（8MB SPI NOR，FAT + 磨损均衡，挂载到 `/sdcard` 替代 TF 卡） |
+| 通信 | 蓝牙 BLE 4.2（广播名 `FRAMEFILMBLUINK-`） |
+| 交互 | 单按键 GPIO0（单击=下一张；同时为低电平唤醒脚，按住上电会进下载模式） |
+| 灯效 | 无 WS2812（LED 接口空实现） |
+| 电池 | ADC GPIO4，100k / 200k 分压（×1.5），带电量检测 |
+
+### FrameFilm C3（实验性）
+
+独立 ESP32-C3 工程（`firmware/frame_film_c3`），复用经典固件的 BLE / OTA / 参数 / 显示调度与 JD79665AA 行式驱动；当前为开发板配置，未经实屏验收。
+
+| 参数 | 规格 |
+|------|------|
+| 主控芯片 | ESP32-C3（4MB Flash，无 PSRAM） |
+| 显示屏 | 3.98" 768×552 四色（JD79665AA，只支持黑 / 白 / 黄 / 红，面板 ID `0x08`） |
+| 存储 | 无 TF 卡：Flash 双 bank 只保存最后一幅单帧 v1 `.film`（212000 字节） |
+| 通信 | 蓝牙 BLE 4.2（广播名 `FRAMEFILMC3`）；WiFi 默认关闭（上游下载路径依赖 PSRAM） |
+| 交互 | 裸开发板默认无按键 / LED / 电池检测（电量回报 255 = 未知） |
+| 屏幕引脚 | 默认 MOSI 3 / SCK 4 / CS 5 / DC 6 / RST 7 / BUSY 10（低有效），menuconfig 可改 |
+| 构建 | `idf.py build`（Windows ESP-IDF 5.3.1 验证过；未进 CI） |
+
+### FrameFilmInfo（信息屏基础工程）
+
+面向 FrameFilmCommon 通用主板（ESP32-S3-WROOM-1-N16R8）的纯 SSR 薄客户端，不引入 LVGL，不做设备端排版合成，使用专用 FFSP 屏幕包；SD 卡仅作可选缓存。
+
+| 参数 | 规格 |
+|------|------|
+| 主控芯片 | ESP32-S3-WROOM-1-N16R8（16MB Flash / 8MB Octal PSRAM） |
+| 显示屏 | GDEM075T41WT 7.5" 800×480 黑白 1bpp（面板 ID `0x09`，U8 单面板 4 线 SPI） |
+| 通信 | 蓝牙 BLE 4.2（广播名 `FRAMEFILMINFO`） |
+| 交互 | 单按键 GPIO4（单击下一页 / 双击上一页 / 长按强制同步，EXT0 唤醒） |
+| SD 卡 | 4-bit SDMMC，无检测脚；仅缓存，挂载失败降级为无缓存且不自动格式化 |
+
 ## 小萤 FilmReader（衍生整机）
 
 小萤 FilmReader 是基于 FrameFilm 主板制作的 **3.97 寸黑白墨水屏阅读器**，属于 FrameFilm 的衍生整机：核心电路沿用 FrameFilm 主板，主要在 PCB 拼接（panel）、外壳、前面板与整机装配上适配。它没有触摸与背光，只有四个按键，价值在于可低成本复刻、改固件与换外壳。
@@ -238,7 +282,7 @@
 
     ```bash
     cd firmware/frame_film_ark
-    .\build.ps1 n16r8 flash COM15
+    .\build.ps1 ark n16r8 flash COM15
     ```
 
 - **烧录 / 升级**：用 [ForFilm Web 工具](https://kirmisaki.github.io/FrameFilm/tools/ForFilm/) 串口烧录或 BLE OTA；n16r8 与 n4r2 不能互刷。
@@ -262,7 +306,7 @@ FrameFilm/
 │   ├── hardware/              # 硬件规格说明文档
 │   ├── knowledge/             # AI 知识库（架构/规范/命令速查）
 │   ├── wifi/                  # WiFi 功能说明
-│   ├── ci-builds.md           # Ark 自动构建与发布说明
+│   ├── ci-builds.md           # 自动构建与发布说明（Ark/Ink、经典 Pro、blu-ink、ForFilm Pages）
 │   └── ARK_CHANGELOG.md       # 通行证版更新日志
 │
 ├── firmware/                   # 设备固件 (ESP-IDF)
@@ -273,8 +317,11 @@ FrameFilm/
 │   │   │   └── film_hal/      # 硬件抽象层
 │   │   ├── main/              # 主程序
 │   │   └── sdkconfig_*        # 各机型配置 (std/pro/max)
-│   ├── frame_film_ark/        # 通行证版（单机型；含 app 框架与 UI 层）
-│   └── frame_film_dock/       # 墨水屏底座（单机型；BLE + USB）
+│   ├── frame_film_ark/        # 通行证版 Ark / 墨水屏冰箱贴 Ink（单机型；含 app 框架与 UI 层）
+│   ├── frame_film_dock/       # 墨水屏底座（单机型；BLE + USB）
+│   ├── frame_film_info/       # 信息屏基础工程（单机型；纯 SSR 薄客户端）
+│   ├── frame_film_c3/         # FrameFilm C3（ESP32-C3 + JD79665AA，实验性）
+│   └── blu_ink/               # Blu-Ink（独立板级固件，复用经典固件服务层）
 │
 ├── app/                        # 手机 App
 │   ├── android/                # Ark Android 客户端（Kotlin 通信内核）
@@ -282,7 +329,7 @@ FrameFilm/
 │
 ├── hardware/                   # 硬件设计
 │   ├── pcb/                   # PCB 电路原理图
-│   └── model/                 # 外壳 3D 模型
+│   └── model/                 # 外壳 3D 模型（含 FrameFilmCommon 主板说明与引脚表）
 │
 ├── server/                     # 云端服务
 │   └── filmhub/               # film-hub（局域网后端 + 管理前端）
@@ -291,17 +338,28 @@ FrameFilm/
 │
 ├── tools/                      # 开发工具
 │   ├── ForFilm/               # Web 端相框管理工具（BLE / USB / 串口）
+│   ├── ForFilmOld/            # 旧版 ForFilm 归档
 │   ├── wechart/               # 微信小程序
 │   ├── framefilm-dock-upload/ # 底座 USB 传图工具
 │   ├── convert/               # 照片转换工具
+│   ├── ci/                    # CI 固件清单 / 镜像脚本
 │   ├── ui-mockup/             # 设备端 UI 视觉设计稿
-│   ├── ui-assets/             # UI 图标 / 开机图资源生成
+│   ├── ui-assets/             # UI 图标 / 开机图资源生成（含 Ink 专属图标）
 │   ├── ui-fonts/              # UI 字库生成
 │   ├── clock-font/            # 时钟大字号字库生成
-│   ├── ark-font/              # 通行证字库生成
+│   ├── ark-font/              # Ark / Ink 字库生成
 │   ├── ark-pass-editor/       # 通行证档案编辑工具
 │   ├── ark-ui-simulator/      # Ark UI 模拟器
+│   ├── epd-panel-lab/         # 屏幕面板实验工具
+│   ├── epd-profile/           # 屏幕参数标定 / 配置
+│   ├── gb-test-roms/          # GB 测试 ROM 与参考画面
+│   ├── info-ui-mockup/        # 信息屏 UI 原型
+│   ├── nfc_epd_probe/         # NFC 刷无源墨水屏探测
+│   ├── pn7160-test/           # PN7160 NFC 测试
+│   ├── wifi-transfer-tests/   # WiFi 直传测试
 │   └── film_viewer/           # film 文件查看器
+│
+├── .github/workflows/          # CI：ark-builds / frame-film-builds / bluink-builds / forfilm-pages
 │
 ├── AGENTS.md                   # AI 开发指南
 ├── README.md                   # 项目说明文档（中文）
@@ -313,9 +371,9 @@ FrameFilm/
 
 ### 固件开发
 
-固件分三个工程，**只有 `frame_film` 需要先做机型配置**（替换 sdkconfig + 修改机型宏 + 选屏）；`frame_film_ark`（通行证版，单机型，支持 4MB/Quad 与 16MB/Octal 两种存储变体）默认直接编译，切换方式见下文；`frame_film_dock`（底座，单机型）直接编译烧录。
+固件共六个工程，**只有 `frame_film` 需要先做机型配置**（替换 sdkconfig + 修改机型宏 + 选屏）；`frame_film_ark`（通行证版 Ark / 墨水屏冰箱贴 Ink，单机型，支持 4MB/Quad 与 16MB/Octal 两种存储变体）默认直接编译，切换方式见下文；`frame_film_dock`（底座，单机型）、`frame_film_info`（信息屏，单机型）、`blu_ink`（独立板型）与 `frame_film_c3`（ESP32-C3 实验工程）直接编译烧录。
 
-> app 框架与 UI 层（LVGL UI 层 + app 层）**仅 `frame_film_ark` 有**；`frame_film` 是经典固件（无 app 层 / UI 层）。
+> app 框架与 UI 层（LVGL UI 层 + app 层）**仅 `frame_film_ark` 有**（Ark 与 Ink 两套 UI 皮肤共用）；`frame_film` 是经典固件（无 app 层 / UI 层）。
 
 以下为 **`frame_film`（三机型）** 的配置步骤：
 
@@ -334,6 +392,18 @@ FrameFilm/
    | Max 版（电子相册，佳显 ESP32-133C02 开发板） | `sdkconfig_max` | `FRAMEFILM_MAX` | 7.09" 1200×1600 双面板 |
 
    可选屏幕与对应宏见上方「可选屏幕」表。
+
+   也可以不改头文件，直接用构建脚本 / 预设指定机型与硬件规格（推荐）：
+
+   ```bash
+   cd firmware/frame_film
+   .\build.ps1                          # Pro n4r2（默认）
+   .\build.ps1 pro n16r8 flash COM15    # Pro n16r8
+   .\build.ps1 std                      # 基础版（仅 n16r8）
+   .\build.ps1 max                      # 电子相册 Max（仅 n16r8）
+   ```
+
+   手工方式示例（与 `build.ps1` 等价）：
 
    ```bash
    cd firmware/frame_film
@@ -364,12 +434,12 @@ ForFilm 的「设置 → 串口烧录 · 完整固件」通过浏览器的 Web S
 6. 烧录完成后设备自动复位，需要重新连接蓝牙。
 
 > 烧录前先关闭 `idf.py monitor` 等占用串口的程序。只选应用镜像时不要勾选「合并镜像」，否则会从 0x0 写入并覆盖 bootloader。
-> `frame_film_ark` 与 `frame_film_dock` 的 `build/` 产物同样可以用这个入口烧录。
+> `frame_film_ark`、`frame_film_dock`、`frame_film_info`、`blu_ink` 与 `frame_film_c3` 的 `build/` 产物同样可以用这个入口烧录。
 
 **通行证版 / 底座：**
 
 ```bash
-cd firmware/frame_film_ark   # 通行证版（3.70" 720×480；n16r8 为四按键 + NFC）
+cd firmware/frame_film_ark   # Ark 通行证版 / Ink 墨水屏冰箱贴（3.70" 720×480；n16r8 为四按键 + NFC）
 .\build.ps1 ink n4r2                     # Ink 墨水屏冰箱贴 UI + n4r2：4MB Flash / Quad PSRAM（默认）
 .\build.ps1 ink n16r8 flash COM15        # Ink 墨水屏冰箱贴 UI + n16r8：16MB Flash / Octal PSRAM（NFC）
 .\build.ps1 ark n4r2                     # Ark 经典 UI + n4r2
@@ -377,6 +447,15 @@ cd firmware/frame_film_ark   # 通行证版（3.70" 720×480；n16r8 为四按�
 
 cd firmware/frame_film_dock  # 墨水屏底座 FRAMEFILMDOCK（3.64" 760×568）
 idf.py build flash monitor
+
+cd firmware/frame_film_info  # 信息屏基础工程 FRAMEFILMINFO（7.5" 800×480 黑白）
+.\build.ps1
+
+cd firmware/blu_ink          # Blu-Ink FRAMEFILMBLUINK（3.70" 720×480）
+idf.py build flash monitor
+
+cd firmware/frame_film_c3    # FrameFilm C3（ESP32-C3，3.98" 四色，实验性）
+idf.py build
 ```
 
 > `frame_film_ark` 有四套配置 `sdkconfig_{ink,ark}_{n4r2,n16r8}`，用 `build.ps1 <ink|ark> <n4r2|n16r8>` 或 VS Code 的 `ESP-IDF: 选择项目配置`（预设 `ink-n4r2` / `ink-n16r8` / `ark-n4r2` / `ark-n16r8`）切换；`ink` 为墨水屏冰箱贴 UI，`ark` 为经典通行证 UI。`frame_film_dock` 只有一份 `sdkconfig`。都不需要改机型 / 屏幕宏。**NFC 功能只在 n16r8 变体编译。**
@@ -432,7 +511,7 @@ ForFilm Web 工具，支持以下功能：
 - **串口烧录** - 通过浏览器直接烧录固件（esptool）
 - **OTA升级** - 无线更新设备固件
 - **抖动效果调整** - 实时调整照片转换参数和抖动效果
-- **高级色彩** - Ark 支持 46 / 55 色索引色输出，Pro / Ark 支持 SZ 增强
+- **高级色彩** - Ark / Ink 支持 46 / 55 色索引色输出，Pro / Ark / Ink 支持 SZ 增强；可连接经典三机型、Ark / Ink、Blu-Ink、FrameFilm C3 与 Dock
 
 **在线工具（GitHub Pages）：**
 👉 [FrameFilm Web 工具](https://kirmisaki.github.io/FrameFilm/tools/ForFilm/)
@@ -479,7 +558,7 @@ FrameFilm 微信小程序，方便在手机端管理和传输照片：
 - [硬件设计](hardware/README.md) - PCB 和外壳设计文件
 - [工具使用](tools/README.md) - ForFilm Web 工具和辅助脚本
 - [微信小程序](tools/wechart/README.md) - 小程序源码
-- [Ark 自动构建](docs/ci-builds.md) - CI 产物与签名说明
+- [自动构建与发布](docs/ci-builds.md) - CI 产物、清单与签名说明
 - [Film-hub 云端服务](docs/filmhub/) - 相框云服务需求与技术方案
 
 技术文档目录：
