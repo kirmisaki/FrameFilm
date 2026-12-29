@@ -11,7 +11,7 @@ FrameFilm 项目 AI 开发指南。
 - ESP-IDF v5.5.4 (C) · 微信小程序 (ES5) · Web 工具 ForFilm (ES6) · Flutter（Android 主线 App）· FastAPI + Vue（Film-hub 服务端）
 - GPL-3.0 · Git 中文 commit: `type(scope): 描述`
 - 六个固件工程：
-  - `firmware/frame_film/` — 冰箱贴经典固件，**三机型**（STD / Pro / Max）
+  - `firmware/frame_film/` — 冰箱贴经典固件，**四机型**（STD / Pro / Max / Still）
   - `firmware/frame_film_ark/` — 通行证版 Ark 与墨水屏冰箱贴 Ink 共用的**单机型**工程，四套配置（`ink`/`ark` UI 皮肤 × `n4r2`/`n16r8` 硬件），见下方「FrameFilm Ark / Ink」
   - `firmware/frame_film_dock/` — 墨水屏底座，见下方「Dock 底座」
   - `firmware/frame_film_info/` — 信息屏基础工程（SSR 薄客户端），见下方「FrameFilmInfo」
@@ -19,27 +19,27 @@ FrameFilm 项目 AI 开发指南。
   - `firmware/blu_ink/` — blu-ink 独立板级固件（复用经典固件服务层），见下方「blu-ink」
 - **app 框架 / UI 层（`film_app` + `film_ui`）只存在于 `frame_film_ark`**：同一工程编译出 Ark（`FRAMEFILMARK`）与 Ink（`FRAMEFILMINK`）两套 UI 皮肤，都实现 app 通道 BLE 命令（`0x45~0x75` 中的 app / Ark 扩展通道）；`frame_film` 是经典固件，没有这两个组件，也不实现 app 通道命令
 
-## 三机型（仅 `frame_film`）
+## 机型（仅 `frame_film`）
 
 > 本节与下属「屏幕」小节**只适用于 `firmware/frame_film/`**（旧机型维护线）。通行证版 `firmware/frame_film_ark/` 已收敛为单机型，没有机型宏与屏幕切换，见下方「FrameFilm Ark」。
 
 统一固件 `firmware/frame_film/`。硬件版本由两处编译期配置决定：**机型**（`sys_cfg.h`）+ **屏幕**（`hal_epd.h`）。
 
-### 机型（三选一）
+### 机型（四选一）
 
-| | 基础版 STD | Pro 版 | Max 版 |
-|---|---|---|---|
-| 机型宏 | `FRAMEFILM_STD` | `FRAMEFILM_PRO` | `FRAMEFILM_MAX` |
-| sdkconfig | `sdkconfig_std` | `sdkconfig_pro`（另有 n16r8 的 `sdkconfig_pro_n16r8`，配 `partitions_16mb.csv`） | `sdkconfig_max` |
-| 主板 | 自研 | 自研 | 佳显 ESP32-133C02 开发板 |
-| 输入 | 旋转编码器 (GPIO6/4/5) | 三按键 (GPIO4/6/5) | 三按键 (GPIO12/14/13) |
-| Flash/PSRAM | 16MB / Octal SPI | 4MB / Quad SPI（n16r8 变体 16MB / Octal） | 16MB / Octal SPI |
-| RGB LED | WS2812 (GPIO17) | WS2812 (GPIO17) | 无 |
-| 默认屏幕 | E6 3.6" 600×400 | E6 3.68" 792×528 | E6 7.09" 1200×1600 双面板 |
+| | 基础版 STD | Pro 版 | Max 版 | Still 版 |
+|---|---|---|---|---|
+| 机型宏 | `FRAMEFILM_STD` | `FRAMEFILM_PRO` | `FRAMEFILM_MAX` | `FRAMEFILM_STILL` |
+| sdkconfig | `sdkconfig_std` | `sdkconfig_pro`（另有 n16r8 的 `sdkconfig_pro_n16r8`，配 `partitions_16mb.csv`） | `sdkconfig_max` | `sdkconfig_still` |
+| 主板 | 自研 | 自研 | 佳显 ESP32-133C02 开发板 | FrameFilmCommon 自研主板（网表 `Netlist_Common_2026-12-29`） |
+| 输入 | 旋转编码器 (GPIO6/4/5) | 三按键 (GPIO4/6/5) | 三按键 (GPIO12/14/13) | 单按键 KEY (GPIO4，低有效；单击=SHORT、长按=LONG) |
+| Flash/PSRAM | 16MB / Octal SPI | 4MB / Quad SPI（n16r8 变体 16MB / Octal） | 16MB / Octal SPI | 16MB / Octal SPI |
+| RGB LED | WS2812 (GPIO17，2 颗) | WS2812 (GPIO17，2 颗) | 无 | WS2812 (GPIO5，1 颗) |
+| 默认屏幕 | E6 3.6" 600×400 | E6 3.68" 792×528 | E6 7.09" 1200×1600 双面板 | E6 7.09" 1200×1600 双面板（固定） |
 
-> 机型差异集中在输入设备、SD/电池/LED 引脚、Flash/PSRAM，代码用 `FRAMEFILM_STD/PRO/MAX` 宏编译隔离；改机型相关代码时确认三机型分支是否齐全。
+> 机型差异集中在输入设备、SD/电池/LED 引脚、Flash/PSRAM，代码用 `FRAMEFILM_STD/PRO/MAX/STILL` 宏编译隔离；改机型相关代码时确认各机型分支是否齐全。
 >
-> **Max 版没有自研主板**，整机直接使用**佳显 ESP32-133C02 开发板**。
+> **Max 版没有自研主板**，整机直接使用**佳显 ESP32-133C02 开发板**；**Still 版**使用自研主板（见下节），与 Max 并存。
 
 ### 屏幕（每机型可从列表选择）
 
@@ -57,11 +57,27 @@ FrameFilm 项目 AI 开发指南。
 
 > 切换硬件版本 = 改 `sys_cfg.h` 机型宏（+ 对应 `sdkconfig`）+ 改 `hal_epd.h` 屏幕宏。`EPD_PANEL_ID` 随屏幕返回给连接端（BLE `0x42`），用于客户端匹配屏幕。
 
-## FrameFilm Still（7.09" 大相框，规划中）
+## FrameFilm Still（`FRAMEFILM_STILL`）
 
-- 命名：英文 **FrameFilm Still**，规划目录 `hardware/model/FrameFilmStill`、`firmware/frame_film_still/`、BLE 名 `FRAMEFILMSTILL-`；未落地前勿当作既有路径引用
-- 定位：7.09" 1200×1600 相框，**自研主板**
-- 固件归属、引脚与机型宏待硬件定型后补
+`firmware/frame_film/` 的第四个机型（`.\build.ps1 still` / 预设 `still`，`sdkconfig_still`，16MB Flash + Octal PSRAM），与 Max 并存、不是替代关系。
+
+| 项 | 固定值 |
+|---|---|
+| BLE 设备名 / 厂商名 | `FRAMEFILMSTILL-<后缀>`（前缀 15B，后缀上限 14B，默认完整 BLE MAC 12 字符可放）/ `FRAMEFILMSTILL` |
+| 屏幕 | 固定 E6 7.09" **1200×1600** 双面板（面板 ID `0x05`），驱动 `hal_epd_709.c`（与 Max 共用驱动源码，引脚由 `hal_epd.h` 的 `FRAMEFILM_STILL` 分支给出） |
+| 屏幕接口（U8 10pin FPC） | SCL48 / MOSI47 / MISO10（网络 EPD_BAK）/ RST_N12 / BUSY_N11（低=忙）/ CSB_M=EPD_CS14（主面板）/ CSB_S=EPD_CS2 21（从面板）；DC/X13 屏端未使用、不驱动；4 线 SPI 沿用 8-bit command 相位（与 Max 同，不用 D/C），面板电源走 3V3_C（无独立 LOAD_SW） |
+| 外设供电 | 3V3CTRL = GPIO9（高 = SGM2576 使能 3V3_C，给 EPD/TF/音频供电；`hal_pwr` 上电即拉高，休眠前拉低） |
+| 输入 | 单按键 KEY = GPIO4（低有效，兼 ext0 唤醒脚）；`hal_button.c` 复用 Pro/Max 按键实现，只建确认键：单击 → `INPUT_PRESS_SHORT`，长按 → `INPUT_PRESS_LONG`（无 UP/DOWN 来源） |
+| 唤醒 | GPIO4 低电平 |
+| RGB LED | WS2812 单颗，GPIO5 |
+| 电池 | ADC GPIO6（ADC1_CH5）+ 采样使能 ADC_CTRL GPIO7（高 = Q3 导通）；分压 20K/10K，沿用 `*3.06` 系数 |
+| TF 卡 | 4-bit SDMMC：CLK40 / CMD41 / D0 39 / D1 38 / D2 2 / D3 42，**无检测脚**（与 STD/Pro 同引脚） |
+| 下载 / USB | USB-C + CH343P（UART0 GPIO43/44）；原生 USB GPIO19/20（固件暂未用） |
+| 音频 | U6 10pin FPC，AUDIO1~7 = GPIO1/15/16/17/18/8/45（固件暂未用，GPIO45 不能当 TF 检测脚） |
+
+- 网表：`hardware/model/FrameFilmCommon/` 的 `pinmap.csv` 与 `Netlist_Common_2026-12-29`（ESP32 引脚逐脚一致）
+- 固件侧已落地：`sys_cfg.h`（机型宏/设备名）、`hal_epd.h`（屏幕与引脚）、`hal_epd_709.c`（仅 MISO/LOAD_SW 存在性条件编译；Max/Still 都走 8-bit command 相位，DC 不用）、`hal_pwr.c`（GPIO9 外设供电 / GPIO4 唤醒）、`hal_bat.c`（ADC1_CH5 / GPIO7）、`hal_led.c`（GPIO5 单颗）、`hal_button.c`（单键）、`hal_sd.c`、`sys_hw.c`（`still-n16r8`）、`service_monitor.c`（自动唤醒休眠 50s）、`CMakePresets.json` / `build.ps1` / `CMakeLists.txt`
+- 未做：客户端（ForFilm / 小程序 / App）的 BLE 广播名识别与面板匹配仍按经典三机型处理，接 Still 前需补 `FRAMEFILMSTILL` 识别
 
 ## FrameFilm Ark / Ink（通行证版 / 墨水屏冰箱贴，单机型）
 
@@ -184,17 +200,17 @@ film_service → film_hal → film_sys → ESP-IDF
   (服务层)     (硬件层)   (系统层)
 ```
 
-### GPIO 引脚表（仅 `frame_film` 三机型差异）
+### GPIO 引脚表（仅 `frame_film` 机型差异）
 
-| 外设 | STD（基础版） | Pro 版 | Max 版 |
-|------|--------------|--------|--------|
-| EPD | SCK48 / MOSI47, CS14/DC13/RST12/BUSY11 (SPI2 四线) | ←同 | SCK9 / SDIN41 / SDIO40, CS0=18/CS1=17/RST6/BUSY7 (双CS无DC), LOAD_SW45 |
-| TF卡 | CLK40 / CMD41 / D0-3=39/38/2/42, DET45 | ←同 | CLK8 / CMD3 / D0-3=5/4/16/15, 无检测 |
-| 输入 | 编码器 A6/B4/按键5 | 按键 上4/下6/确认5（低有效） | 按键 上12/下14/确认13（高有效） |
-| 唤醒 | GPIO5（低电平） | ←同 | GPIO13（高电平） |
-| RGB LED | GPIO17 (WS2812) | ←同 | 无 |
-| 电池 | ADC使能8 / ADC_CH0 1 | ←同 | 无电池检测 |
-| 外设供电 | GPIO21 | ←同 | 无 |
+| 外设 | STD（基础版） | Pro 版 | Max 版 | Still 版 |
+|------|--------------|--------|--------|----------|
+| EPD | SCK48 / MOSI47, CS14/DC13/RST12/BUSY11 (SPI2 四线) | ←同 | SCK9 / SDIN41 / SDIO40, CS0=18/CS1=17/RST6/BUSY7 (双CS无DC), LOAD_SW45 | SCK48 / MOSI47 / MISO10(EPD_BAK), RST12/BUSY11, CSB_M=14 / CSB_S=21（双CS无DC，DC13 未用，无LOAD_SW） |
+| TF卡 | CLK40 / CMD41 / D0-3=39/38/2/42, DET45 | ←同 | CLK8 / CMD3 / D0-3=5/4/16/15, 无检测 | CLK40 / CMD41 / D0-3=39/38/2/42, 无检测 |
+| 输入 | 编码器 A6/B4/按键5 | 按键 上4/下6/确认5（低有效） | 按键 上12/下14/确认13（高有效） | 单按键 KEY4（低有效） |
+| 唤醒 | GPIO5（低电平） | ←同 | GPIO13（高电平） | GPIO4（低电平） |
+| RGB LED | GPIO17 (WS2812) | ←同 | 无 | GPIO5 (WS2812，1 颗) |
+| 电池 | ADC使能8 / ADC_CH0 1 | ←同 | 无电池检测 | ADC使能7 / ADC_CH5 6 |
+| 外设供电 | GPIO21 | ←同 | 无 | GPIO9 (3V3_C) |
 
 ### 跨端一致性（必须）
 
@@ -232,7 +248,7 @@ film_service → film_hal → film_sys → ESP-IDF
 
 | 要改什么 | 核心文件 |
 |---|---|
-| 机型/硬件规格配置 | `firmware/frame_film/components/film_sys/inc/sys_cfg.h` + `firmware/frame_film/sdkconfig_{std,pro,pro_n16r8,max}` + `CMakePresets.json` / `build.ps1`（`FRAMEFILM_MODEL`） |
+| 机型/硬件规格配置 | `firmware/frame_film/components/film_sys/inc/sys_cfg.h` + `firmware/frame_film/sdkconfig_{std,pro,pro_n16r8,max,still}` + `CMakePresets.json` / `build.ps1`（`FRAMEFILM_MODEL`） |
 | 屏幕选择 | `firmware/frame_film/components/film_hal/inc/hal_epd.h`（`EPD_SELECT_E6_*` 宏） |
 | BLE 协议 | `firmware/frame_film/components/film_service/inc/service_ble.h`（经典）/ `firmware/frame_film_ark/components/film_service/inc/service_ble.h`（Ark / Ink 全量通道） |
 | 蓝牙遥控（0x4E 按键注入） | `firmware/frame_film_ark/components/film_service/src/service_ble.c`（发布）+ `film_app/core/app_manager.c`（`ble_key_to_press` 映射投递） |
@@ -286,12 +302,12 @@ film_service → film_hal → film_sys → ESP-IDF
 > 以下条目多来自分叉前 frame_film 的经验；`frame_film_ark`（Ark 与 Ink 两套 UI）同样适用，但**凡涉及 app 层 / UI 层（`film_app` / `film_ui`）的条目只适用 `frame_film_ark`** —— `frame_film` 没有 app 框架（无 UI 页、无 app 切换、无 app 通道命令），例如任务线程模型、休眠卡、开机行为、遥控、`film_app` 目录分层这些条目对它都不适用。凡提到 STD/PRO/MAX 分支的地方，在 `frame_film_ark` 里只有按键这一套（上6/下4/确认5，低有效；n16r8 多 GPIO18 返回键），也没有编码器。
 
 1. **不要只在 service 层调 esp_wifi_init 等 ESP-IDF driver** — 必须通过 HAL
-2. **不要只改一个机型的宏分支** — 机型差异代码需覆盖 `FRAMEFILM_STD/PRO/MAX`（EPD 驱动、输入设备、SD 等按宏隔离）。**此条仅 `frame_film` 适用**：`frame_film_ark` 是刻意的单机型设计，不要往它里面引入机型宏或 `#if` 分支
+2. **不要只改一个机型的宏分支** — 机型差异代码需覆盖 `FRAMEFILM_STD/PRO/MAX/STILL`（EPD 驱动、输入设备、SD 等按宏隔离）。**此条仅 `frame_film` 适用**：`frame_film_ark` 是刻意的单机型设计，不要往它里面引入机型宏或 `#if` 分支
 3. **不要改 BLE 命令值** — 值一旦定义就固定，新增命令先核对协议表，避免复用已分配通道
 4. **不要假设字符串编码** — 普通 BLE 字符串为 ASCII + `\0`；Ark 设备名称 0x54/0x55 为 UTF-8 + `\0`，具体以协议文档为准
 5. **不要忘记更新 blecmd_protocol.md** — 协议文档必须与实际实现一致
 6. **不要在 service 层直接操作 GPIO** — 所有硬件操作走 film_hal
-7. **不要机型宏与 sdkconfig 不匹配** — 编译前确认 `sys_cfg.h` 机型宏与 `sdkconfig_{std,pro,max}` 对应一致（**仅 `frame_film`**；`frame_film_ark` 无机型宏，只有 n4r2 / n16r8 两个硬件变体配置，见 `build.ps1`）
+7. **不要机型宏与 sdkconfig 不匹配** — 编译前确认 `sys_cfg.h` 机型宏与 `sdkconfig_{std,pro,max,still}` 对应一致（**仅 `frame_film`**；`frame_film_ark` 无机型宏，只有 n4r2 / n16r8 两个硬件变体配置，见 `build.ps1`）
 8. **不要给 dock 随便加 USB IN 端点** — ESP32-S3 的 IN 端点上限是 5（含 EP0），dock 已用满：HID + 音频 mic + 音频反馈 + CDC 数据。新增 USB 功能前必须先释放等量 IN 端点（CDC 的「通知端点」就是因此省掉的）
 9. **不要按"机型"猜 `0x42` 回包长度** — 各固件现在**统一**返回 `面板ID(1)+宽(2)+高(2)`（LEN=5，见各自 `SCREEN_RESOLUTION_GET` 实现），协议文档 §4.6.1 也是这个格式，客户端按 LEN=5 解析即可。（历史上冰箱贴曾只回 `宽(2)+高(2)`（LEN=4），遇到老固件才需要按 LEN 兜底）
 10. **不要在 app_task 里碰 `lv_*`** — LVGL 非线程安全，只在 `ui_task` 上下文调用；要向页面推数据走 `ui_core_post()`（下行）、要回写服务层走 `app_manager_post_ui_msg()`（上行），两者都在 `film_app`/`film_ui` 里
@@ -359,14 +375,15 @@ film_service → film_hal → film_sys → ESP-IDF
 ## 构建命令
 
 ```bash
-# ── frame_film（三机型：预设或脚本切换机型与硬件规格）──
+# ── frame_film（四机型：预设或脚本切换机型与硬件规格）──
 cd firmware/frame_film
 .\build.ps1                          # Pro n4r2（默认）：sdkconfig_pro，4MB/Quad
 .\build.ps1 pro n16r8 flash COM15    # Pro n16r8：sdkconfig_pro_n16r8，16MB/Octal
 .\build.ps1 std                      # STD：sdkconfig_std，16MB/Octal
 .\build.ps1 max                      # Max：sdkconfig_max，16MB/Octal
-# VS Code：命令面板 → "ESP-IDF: 选择项目配置" → std / pro-n4r2 / pro-n16r8 / max
-#   对应 CMakePresets.json 的四个预设；机型经 -DFRAMEFILM_MODEL 传入（直接 idf.py build 则取 sys_cfg.h 默认值）
+.\build.ps1 still                    # Still：sdkconfig_still，16MB/Octal
+# VS Code：命令面板 → "ESP-IDF: 选择项目配置" → std / pro-n4r2 / pro-n16r8 / max / still
+#   对应 CMakePresets.json 的五个预设；机型经 -DFRAMEFILM_MODEL 传入（直接 idf.py build 则取 sys_cfg.h 默认值）
 # 屏幕仍在 components/film_hal/inc/hal_epd.h 的对应机型分支内选（EPD_SELECT_* 置 1）
 
 # ── frame_film_ark（通行证版：Ink/Ark 两套 UI × n4r2/n16r8 两种硬件，共四套配置）──

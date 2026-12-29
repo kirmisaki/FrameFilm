@@ -43,8 +43,14 @@
  */
 #define LED_TAG                        "HAL_LED"
 
+#if FRAMEFILM_STILL == 1
+// Still（FrameFilmCommon U7）：单颗 WS2812，数据脚 RGB = GPIO5
+#define RGB_LED_WS2812_PIN             (GPIO_NUM_5)
+#define RGB_LED_NUMBERS                (1)
+#else
 #define RGB_LED_WS2812_PIN             (GPIO_NUM_17)
 #define RGB_LED_NUMBERS                (2)
+#endif
 #define RGB_LED_RMT_RES_HZ             (10 * 1000 * 1000)
 
 #define LED_STRIP_USE_DMA              (0)

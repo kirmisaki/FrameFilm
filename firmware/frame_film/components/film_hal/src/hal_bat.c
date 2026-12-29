@@ -49,7 +49,16 @@
 #define BAT_LEVEL_MAX       (100)     //电池等级最大值
 #define BAT_LEVEL_MIN       (0)       //电池等级最小值
 
+#if FRAMEFILM_STILL == 1
+// FrameFilmCommon：ADC_CTRL=GPIO7（高=Q3 导通开采样），电池分压 ADC=GPIO6/ADC1_CH5（R13 20K / R17 10K）
+#define BAT_ADC_EN_PIN      (GPIO_NUM_7)   // ADC 采样使能引脚（ADC_CTRL）
+#define BAT_ADC_GPIO        (GPIO_NUM_6)   // 电池分压采样脚
+#define BAT_ADC_CHANNEL     (ADC_CHANNEL_5) // GPIO6 = ADC1_CH5
+#else
 #define BAT_ADC_EN_PIN      (GPIO_NUM_8)  // ADC采样使能引脚
+#define BAT_ADC_GPIO        (GPIO_NUM_1)  // 电池分压采样脚（ADC_CHANNEL_0）
+#define BAT_ADC_CHANNEL     (ADC_CHANNEL_0) // GPIO1 = ADC1_CH0
+#endif
 #define BAT_SAMPLE_COUNT    (10)          // 采样次数
 #define BAT_SAMPLE_DELAY_MS (2)           // 采样间隔(ms)
 #define BAT_STABIL_DELAY_MS (100)         // 电容稳定时间(ms)
@@ -129,8 +138,8 @@ void hal_bat_init(void)
         .atten = ADC_ATTEN_DB_12,
         .bitwidth = ADC_BITWIDTH_DEFAULT,
     };
-    ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle, ADC_CHANNEL_0, &config));
-    m_bat.do_calibration_chan0 = hal_adc_cali_chan0_handle(ADC_UNIT_1, ADC_CHANNEL_0, ADC_ATTEN_DB_12, &adc_cali_chan0_handle);
+    ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle, BAT_ADC_CHANNEL, &config));
+    m_bat.do_calibration_chan0 = hal_adc_cali_chan0_handle(ADC_UNIT_1, BAT_ADC_CHANNEL, ADC_ATTEN_DB_12, &adc_cali_chan0_handle);
     m_bat.initialized = true;
 
     sys_logi(BAT_TAG, "bat init");
@@ -162,7 +171,7 @@ int hal_bat_get_level(void)
         // 多次采样
         for (int i = 0; i < BAT_SAMPLE_COUNT; i++)
         {
-            ESP_ERROR_CHECK(adc_oneshot_read(adc_handle, ADC_CHANNEL_0, &raw_samples[i]));
+            ESP_ERROR_CHECK(adc_oneshot_read(adc_handle, BAT_ADC_CHANNEL, &raw_samples[i]));
             int voltage = 0;
             ESP_ERROR_CHECK(adc_cali_raw_to_voltage(adc_cali_chan0_handle, raw_samples[i], &voltage));
             voltage_samples[i] = voltage;
@@ -192,7 +201,7 @@ int hal_bat_get_level(void)
         m_bat.voltage = sum / (BAT_SAMPLE_COUNT - 2);
 
         sys_logd(BAT_TAG, "ADC%d Channel[%d] Avg Voltage: %d mV (removed min:%d, max:%d)",
-                 ADC_UNIT_1 + 1, ADC_CHANNEL_0, m_bat.voltage, voltage_samples[min_idx], voltage_samples[max_idx]);
+                 ADC_UNIT_1 + 1, BAT_ADC_CHANNEL, m_bat.voltage, voltage_samples[min_idx], voltage_samples[max_idx]);
     }
     else
     {
@@ -330,7 +339,7 @@ void hal_bat_deinit(void)
 
     // 配置ADC引脚为高阻态，减少休眠漏电
     gpio_config_t io_conf = {
-        .pin_bit_mask = (1ULL << GPIO_NUM_1) | (1ULL << BAT_ADC_EN_PIN),  // ADC_CHANNEL_0 = GPIO1 
+        .pin_bit_mask = (1ULL << BAT_ADC_GPIO) | (1ULL << BAT_ADC_EN_PIN),
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,

@@ -175,7 +175,11 @@ static void spi_init(void)
     spi_bus_config_t buscfg =
     {
         .data0_io_num = EPD_SDIN_PIN,  // MOSI
+#ifdef EPD_SDIO_PIN
         .data1_io_num = EPD_SDIO_PIN,  // MISO
+#else
+        .data1_io_num = -1,            // 无回读脚
+#endif
         .sclk_io_num = EPD_SCK_PIN,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
@@ -471,6 +475,7 @@ void hal_epd_init(void)
     io_conf.pull_up_en = GPIO_PULLUP_DISABLE;
     gpio_config(&io_conf);
 
+#ifdef EPD_LOAD_SW_PIN
     // LOAD_SW: 面板电源负载开关，输出并拉高
     io_conf.intr_type = GPIO_INTR_DISABLE;
     io_conf.mode = GPIO_MODE_OUTPUT;
@@ -479,6 +484,7 @@ void hal_epd_init(void)
     io_conf.pull_up_en = GPIO_PULLUP_DISABLE;
     gpio_config(&io_conf);
     gpio_set_level(EPD_LOAD_SW_PIN, 1);
+#endif
 
     // 初始 CS 高电平（不选中）
     cs_select_all(1);
@@ -723,13 +729,18 @@ void hal_epd_deinit(void)
     {
         .pin_bit_mask = (1ULL << EPD_BUSY_PIN) | (1ULL << EPD_RST_PIN) |
                         (1ULL << EPD_CS0_PIN) | (1ULL << EPD_CS1_PIN) |
-                        (1ULL << EPD_SCK_PIN) | (1ULL << EPD_SDIN_PIN) |
-                        (1ULL << EPD_SDIO_PIN) | (1ULL << EPD_LOAD_SW_PIN),
+                        (1ULL << EPD_SCK_PIN) | (1ULL << EPD_SDIN_PIN),
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
+#ifdef EPD_SDIO_PIN
+    io_conf.pin_bit_mask |= (1ULL << EPD_SDIO_PIN);
+#endif
+#ifdef EPD_LOAD_SW_PIN
+    io_conf.pin_bit_mask |= (1ULL << EPD_LOAD_SW_PIN);
+#endif
     gpio_config(&io_conf);
 
     sys_logi(EPD_TAG, "EPD 709 deinit, SPI and GPIOs released");

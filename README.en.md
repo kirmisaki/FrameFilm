@@ -33,7 +33,7 @@ Companion software includes the on-device apps (photos / templates / clock / ani
 | Fridge magnet Pro | `firmware/frame_film`（`FRAMEFILM_PRO`） | 3.68" 792×528 | Three buttons, WiFi, wireless charging |
 | E-paper fridge magnet Ink | `firmware/frame_film_ark`（`ink` config） | 3.70" 720×480 | 8bpp pseudo-color UI (color base + yellow card mono diff), BLE name `FRAMEFILMINK` |
 | Photo album Max | `firmware/frame_film`（`FRAMEFILM_MAX`） | 7.09" 1200×1600 dual panel | On the Good Display ESP32-133C02 dev board; three buttons, no LED |
-| Large frame Still | TBD (in-house mainboard) | 7.09" 1200×1600 dual panel | Large photo frame on a custom mainboard; planned |
+| Still | `firmware/frame_film`（`FRAMEFILM_STILL`） | 7.09" 1200×1600 dual panel | Custom FrameFilmCommon mainboard; single key, one WS2812, battery sensing |
 | Passport edition Ark | `firmware/frame_film_ark` | 3.70" 720×480 | Single model; app framework and LVGL UI layer |
 | Passport NFC edition | `firmware/frame_film_ark` (n16r8) | 3.70" 720×480 | Derivative build: ST25R3916 NFC, four buttons, wallet app, tag-tap wake |
 | E-paper Dock | `firmware/frame_film_dock` | 3.64" 760×568 | USB composite device: audio + HID keyboard + CDC serial |
@@ -42,7 +42,7 @@ Companion software includes the on-device apps (photos / templates / clock / ani
 | FrameFilm C3 (experimental) | `firmware/frame_film_c3` (standalone) | 3.98" 768×552 four-color | ESP32-C3, no PSRAM / TF card, keeps only the last single frame; not verified on panel |
 | FrameFilmInfo | `firmware/frame_film_info` | 7.5" 800×480 monochrome | FrameFilmCommon mainboard, pure SSR thin client, no LVGL |
 
-> Standard / Pro / Max share one firmware, separated at compile time by model macros and `sdkconfig`; the panel can be chosen per model in `hal_epd.h` (see "Selectable Screens" below). Max has no custom mainboard — it is built directly on the Good Display ESP32-133C02 dev board.
+> Standard / Pro / Max / Still share one firmware, separated at compile time by model macros and `sdkconfig`; the panel can be chosen per model in `hal_epd.h` (see "Selectable Screens" below). Max has no custom mainboard — it is built directly on the Good Display ESP32-133C02 dev board. Still uses the custom FrameFilmCommon mainboard with a fixed 7.09" dual panel.
 
 ## Open-Source Hardware Projects
 
@@ -167,7 +167,24 @@ Shares the hardware and firmware project (`firmware/frame_film_ark`) with the Ar
 | LED | No RGB LED |
 | Battery | No battery level detection |
 
-> Max has no in-house mainboard: the whole build sits on the Good Display ESP32-133C02 dev board. The self-designed-mainboard 7.09" large frame is a separate model named **FrameFilm Still** (planned).
+> Max has no in-house mainboard: the whole build sits on the Good Display ESP32-133C02 dev board. The self-designed-mainboard model is **FrameFilm Still**, built as model `FRAMEFILM_STILL` in `firmware/frame_film`.
+
+### FrameFilm Still
+
+Built on the custom FrameFilmCommon mainboard (ESP32-S3-WROOM-1-N16R8) with a fixed 7.09" 1200×1600 dual panel (panel ID `0x05`). Pinout follows netlist `Netlist_Common_2026-12-29` (identical to `hardware/model/FrameFilmCommon/pinmap.csv`).
+
+| Parameter | Spec |
+|------|------|
+| MCU | ESP32-S3-WROOM-1-N16R8 (16MB Flash / 8MB Octal PSRAM) |
+| Display | Color e-paper 7.09" 1200×1600 dual panel (4-wire SPI: SCL48 / MOSI47 / MISO10 / RST12 / BUSY11, dual chip-select CSB_M=GPIO14 and CSB_S=GPIO21; DC/X 13 unused) |
+| Storage | TF card (4-bit SDMMC, no detect pin) |
+| Connectivity | Bluetooth BLE 4.2 |
+| Input | Single key KEY (GPIO4, active low, single/long press; also the wake pin) |
+| LED | One WS2812 (GPIO5) |
+| Battery | Li-ion with level sensing (ADC GPIO6 / sample enable GPIO7) |
+| Peripheral power | 3V3CTRL (GPIO9, high = power EPD/TF/audio) |
+| Programming | USB-C + CH343P UART (GPIO43/44), plus native USB (GPIO19/20, unused by firmware) |
+| Audio header | U6 10-pin FPC (AUDIO1~7), unused by firmware |
 
 ### FrameFilm Ark (Passport Edition)
 
@@ -310,13 +327,13 @@ FrameFilm/
 │   └── ARK_CHANGELOG.md       # Passport edition changelog
 │
 ├── firmware/                   # Device firmware (ESP-IDF)
-│   ├── frame_film/            # Fridge magnet / photo album (three models, selectable panel)
+│   ├── frame_film/            # Fridge magnet / photo album (four models, selectable panel)
 │   │   ├── components/
 │   │   │   ├── film_service/  # Service layer
 │   │   │   ├── film_sys/      # System layer
 │   │   │   └── film_hal/      # Hardware abstraction layer
 │   │   ├── main/              # Entry point
-│   │   └── sdkconfig_*        # Per-model configs (std/pro/max)
+│   │   └── sdkconfig_*        # Per-model configs (std/pro/max/still)
 │   ├── frame_film_ark/        # Ark passport / Ink e-paper fridge magnet (single model; app framework + UI layer)
 │   ├── frame_film_dock/       # E-paper base (single model; BLE + USB)
 │   ├── frame_film_info/       # Information screen base (single model; pure SSR thin client)
@@ -375,7 +392,7 @@ There are six firmware projects. **Only `frame_film` requires model configuratio
 
 > The app framework and UI layer (LVGL + app layer) **exist only in `frame_film_ark`** (shared by the Ark and Ink UI skins); `frame_film` is the classic firmware without app or UI layers.
 
-The following steps configure **`frame_film` (three models)**:
+The following steps configure **`frame_film` (four models)**:
 
 1. **Requirements**
    - ESP-IDF v5.5.4 (matching the repository CI)
@@ -390,6 +407,7 @@ The following steps configure **`frame_film` (three models)**:
    | Standard | `sdkconfig_std` | `FRAMEFILM_STD` | 3.6" 600×400 |
    | Pro | `sdkconfig_pro` | `FRAMEFILM_PRO` | 3.68" 792×528 |
    | Max (photo album, Good Display ESP32-133C02 dev board) | `sdkconfig_max` | `FRAMEFILM_MAX` | 7.09" 1200×1600 dual panel |
+   | Still (custom FrameFilmCommon mainboard) | `sdkconfig_still` | `FRAMEFILM_STILL` | 7.09" 1200×1600 dual panel |
 
    See the "Selectable Screens" table above for optional panels and their macros.
 
@@ -401,13 +419,14 @@ The following steps configure **`frame_film` (three models)**:
    .\build.ps1 pro n16r8 flash COM15    # Pro n16r8
    .\build.ps1 std                      # Standard (n16r8 only)
    .\build.ps1 max                      # Max photo album (n16r8 only)
+   .\build.ps1 still                    # Still (n16r8 only)
    ```
 
    Manual equivalent:
 
    ```bash
    cd firmware/frame_film
-   cp sdkconfig_std sdkconfig   # Example: Standard; same for Pro/Max
+   cp sdkconfig_std sdkconfig   # Example: Standard; same for Pro/Max/Still
    ```
 
 3. **Build**

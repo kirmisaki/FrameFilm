@@ -53,6 +53,18 @@
         "SDKCONFIG": "${sourceDir}/sdkconfig_max",
         "FRAMEFILM_MODEL": "max"
       }
+    },
+    {
+      "name": "still",
+      "displayName": "Still (16MB Flash / Octal PSRAM)",
+      "description": "Still：FrameFilmCommon 自研主板 + 7.09\" 双面板，16MB Flash + Octal PSRAM，使用 sdkconfig_still 与 partitions.csv",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build_still",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32s3",
+        "SDKCONFIG": "${sourceDir}/sdkconfig_still",
+        "FRAMEFILM_MODEL": "still"
+      }
     }
   ]
 }

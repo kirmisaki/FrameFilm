@@ -5,6 +5,7 @@
     pro  : n4r2  4MB Flash  + Quad   PSRAM -> sdkconfig_pro
            n16r8 16MB Flash + Octal  PSRAM -> sdkconfig_pro_n16r8
     max  : 16MB Flash + Octal PSRAM  -> sdkconfig_max
+    still: 16MB Flash + Octal PSRAM  -> sdkconfig_still（FrameFilmCommon 主板 + 7.09" 双面板）
 
   机型通过 -DFRAMEFILM_MODEL 传给 CMake（无需手动改 sys_cfg.h），
   每个“机型 + 硬件变体”组合使用独立 build_<机型>_<变体> 目录，来回切换不会触发全量重编。
@@ -14,12 +15,13 @@
     .\build.ps1 pro n16r8                # 编译 Pro n16r8
     .\build.ps1 std                      # 编译 STD（仅 n16r8）
     .\build.ps1 max                      # 编译 Max（仅 n16r8）
+    .\build.ps1 still                    # 编译 Still（仅 n16r8）
     .\build.ps1 pro n16r8 flash COM15    # 编译并烧录到 COM15
     .\build.ps1 max n16r8 monitor COM15  # 编译、烧录并打开串口监视
     .\build.ps1 pro n4r2 menuconfig      # 修改该组合的配置
 #>
 param(
-    [ValidateSet('std', 'pro', 'max')]
+    [ValidateSet('std', 'pro', 'max', 'still')]
     [string]$Model = 'pro',
 
     [ValidateSet('', 'n4r2', 'n16r8')]
@@ -43,6 +45,7 @@ $modelVariants = @{
     'std' = @{ 'n16r8' = 'sdkconfig_std' }
     'pro' = @{ 'n4r2' = 'sdkconfig_pro'; 'n16r8' = 'sdkconfig_pro_n16r8' }
     'max' = @{ 'n16r8' = 'sdkconfig_max' }
+    'still' = @{ 'n16r8' = 'sdkconfig_still' }
 }
 
 if (-not $Variant) {

@@ -51,6 +51,17 @@ extern "C" {
 #define EPD_SELECT_E6_3_98_768_552   0
 // 3.98" 四色屏（JD79665AA）需要 DC 脚，Max 接线无 DC，不支持
 #endif
+#if FRAMEFILM_STILL == 1
+// Still（FrameFilmCommon 主板 U8 10pin FPC）固定接 7.09" GDEB0709E01 双面板
+#define EPD_SELECT_E6_3_68_792_528   0
+#define EPD_SELECT_E6_3_70_720_480   0
+#define EPD_SELECT_E6_3_64_760_568   0
+#define EPD_SELECT_E6_3_60_600_400   0
+#define EPD_SELECT_E6_1_54_240_240   0
+#define EPD_SELECT_E6_7_09_1600_1200 1
+#define EPD_SELECT_E6_3_98_768_552   0
+#define EPD_SELECT_E4_3_98_768_552   0
+#endif
 
 #if EPD_SELECT_E6_3_68_792_528 == 1
 #define EPD_WIDTH                      792
@@ -90,6 +101,20 @@ extern "C" {
 //SCK--GPIO12(SCLK)
 //SDIN---GPIO11(MOSI)
 #if EPD_SELECT_E6_7_09_1600_1200 == 1
+#if FRAMEFILM_STILL == 1
+// Still：FrameFilmCommon 主板 U8（10pin FPC）接 7.09" 双面板：
+//   RST_N=12 / BUSY_N=11（低=忙）/ CSB_M=14 / CSB_S=21 / SCL=48 / MOSI=47
+//   MISO=10（主板网络 EPD_BAK）；DC/X=13 屏端未使用，不驱动
+// 4线SPI 8-bit command 相位（与 Max 相同，不用 D/C），双CS（CS0=CSB_M，CS1=CSB_S）；
+// 面板电源走 3V3_C 受控电源（GPIO9，hal_pwr 上电），无独立 LOAD_SW
+#define EPD_SCK_PIN     GPIO_NUM_48  //SCL
+#define EPD_SDIN_PIN    GPIO_NUM_47  //MOSI
+#define EPD_SDIO_PIN    GPIO_NUM_10  //MISO（主板网络 EPD_BAK）
+#define EPD_BUSY_PIN    GPIO_NUM_11  //BUSY_N（低=忙）
+#define EPD_RST_PIN     GPIO_NUM_12  //RST_N
+#define EPD_CS0_PIN     GPIO_NUM_14  //CSB_M=EPD_CS（主面板）
+#define EPD_CS1_PIN     GPIO_NUM_21  //CSB_S=EPD_CS2（从面板）
+#else
 // 709 (GDEB0709E01) 双面板屏：4线SPI(command_bits)，双CS，无DC
 #define EPD_SCK_PIN     GPIO_NUM_9   //SCK
 #define EPD_SDIN_PIN    GPIO_NUM_41  //MOSI
@@ -99,6 +124,7 @@ extern "C" {
 #define EPD_CS0_PIN     GPIO_NUM_18  //CS0(左面板)
 #define EPD_CS1_PIN     GPIO_NUM_17  //CS1(右面板)
 #define EPD_LOAD_SW_PIN GPIO_NUM_45 //面板电源负载开关
+#endif
 #else
 #define EPD_SCK_PIN  GPIO_NUM_48  //SCK
 #define EPD_SDIN_PIN GPIO_NUM_47  //SDIN

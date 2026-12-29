@@ -98,18 +98,19 @@ BAT_O ── R13 20K ──┬── R15 1K ── ADC (GPIO6 / ADC1_CH5)
 |---|---|---|---|
 | 1 | GND | — | 地 |
 | 2 | 3V3_C | — | 受控 3.3V |
-| 3 | EPD_BAK | GPIO10 | 备用/第二面板信号，单面板不用 |
+| 3 | EPD_BAK | GPIO10 | 接 7.09" 双面板时作 **MISO**；单面板不用 |
 | 4 | EPD_BUSY | GPIO11 | 忙信号（本屏 **低=忙**） |
 | 5 | EPD_RST | GPIO12 | 复位，低有效 |
 | 6 | EPD_DC | GPIO13 | 命令/数据选择 |
-| 7 | EPD_CS | GPIO14 | 片选，低有效 |
-| 8 | EPD_CS2 | GPIO21 | 第二片选，单面板不用 |
+| 7 | EPD_CS | GPIO14 | 片选，低有效；7.09" 双面板作 CSB_M（主面板） |
+| 8 | EPD_CS2 | GPIO21 | 第二片选；7.09" 双面板作 CSB_S（从面板），单面板不用 |
 | 9 | EPD_DIN | GPIO47 | SPI MOSI |
 | 10 | EPD_SCK | GPIO48 | SPI SCK |
 | 11/12 | GND | — | 固定脚 |
 
 - 现用屏：**GDEM075T41WT，7.5 英寸，800×480，黑白 1bpp**，单面板 4 线 SPI（CS/DC/RST/BUSY）。固件面板 ID 为 `0x09`（BLE `0x42` 回包）。
 - `EPD_BAK` / `EPD_CS2` 在单面板方案中悬空；固件不要把它们配置成会干扰总线的输出。
+- 接 **7.09" GDEB0709E01 双面板（FrameFilm Still）** 时屏端信号对应：`RST_N←EPD_RST(12)`、`BUSY_N←EPD_BUSY(11)`、`CSB_M←EPD_CS(14)`、`SCL←EPD_SCK(48)`、`MOSI←EPD_DIN(47)`、`MISO←EPD_BAK(10)`、`CSB_S←EPD_CS2(21)`；`DC/X` 屏端未使用，`EPD_DC(13)` 保持高阻。此时 `EPD_BAK` 不再是悬空脚，固件把 GPIO10 作为 SPI MISO，SPI 沿用 8-bit command 相位。
 - EPD 由 `3V3_C` 供电，**断电即停在当前画面**（电子纸特性），休眠前必须保证最后一帧已刷完。
 
 ---

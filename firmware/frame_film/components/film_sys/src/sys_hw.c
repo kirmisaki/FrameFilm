@@ -90,6 +90,12 @@ void sys_hw_get_info(SysHwInfo_t *info)
     {
         info->target_id = "max-n16r8";
     }
+#elif FRAMEFILM_STILL == 1
+    if(info->flash_bytes == 16u * 1024 * 1024 && info->psram_bytes == 8u * 1024 * 1024 &&
+       info->psram_bus == 2)
+    {
+        info->target_id = "still-n16r8";
+    }
 #endif
 
 #if defined(SYS_HW_BOARD_TARGET)

@@ -33,7 +33,7 @@
 | 冰箱贴 Pro 版 | `firmware/frame_film`（`FRAMEFILM_PRO`） | 3.68" 792×528 | 三按键、WiFi、无线充电 |
 | 冰箱贴 Ink | `firmware/frame_film_ark`（`ink` 配置） | 3.70" 720×480 | 8bpp 彩色界面（彩底 + 黄卡 mono 差分）、蓝牙名 `FRAMEFILMINK` |
 | 电子相册 Max 版 | `firmware/frame_film`（`FRAMEFILM_MAX`） | 7.09" 1200×1600 双面板 | 基于佳显 ESP32-133C02 开发板，三按键、无 LED |
-| Still | 待建（自研主板） | 7.09" 1200×1600 面板 | 规划中 |
+| Still | `firmware/frame_film`（`FRAMEFILM_STILL`） | 7.09" 1200×1600 双面板 | FrameFilmCommon 自研主板；单按键、单颗 WS2812、带电池检测 |
 | 通行证版 Ark | `firmware/frame_film_ark` | 3.70" 720×480 | 单机型；含 app 框架与 LVGL UI 层 |
 | 通行证 NFC 版 | `firmware/frame_film_ark`（n16r8） | 3.70" 720×480 | 衍生整机：ST25R3916 NFC、四按键、卡包 App、贴卡唤醒 |
 | 墨水屏底座 Dock | `firmware/frame_film_dock` | 3.64" 760×568 | USB 复合设备：声卡 + HID 键盘 + CDC 串口 |
@@ -42,7 +42,7 @@
 | FrameFilm C3（实验性） | `firmware/frame_film_c3`（独立工程） | 3.98" 768×552 四色 | ESP32-C3、无 PSRAM / TF 卡，仅保存最后一幅单帧图；未实屏验收 |
 | 信息屏基础工程 | `firmware/frame_film_info` | 7.5" 800×480 黑白 | FrameFilmCommon 通用主板，纯 SSR 薄客户端，无 LVGL |
 
-> 基础版 / Pro / 电子相册 Max 三机型共用同一套固件，靠机型宏 + `sdkconfig` 编译隔离；屏幕可在 `hal_epd.h` 中按机型自由选择（见下方「可选屏幕」）。其中 Max 直接使用佳显 ESP32-133C02 开发板，没有自研主板。
+> 基础版 / Pro / 电子相册 Max / Still 四机型共用同一套固件，靠机型宏 + `sdkconfig` 编译隔离；屏幕可在 `hal_epd.h` 中按机型自由选择（见下方「可选屏幕」）。其中 Max 直接使用佳显 ESP32-133C02 开发板，没有自研主板；Still 使用 FrameFilmCommon 自研主板（固定 7.09" 双面板）。
 
 ## 硬件开源工程
 
@@ -167,7 +167,24 @@
 | 灯效 | 无 RGB LED |
 | 电池 | 无电池电量检测 |
 
-> Max 没有自研主板，整机基于佳显 ESP32-133C02 开发板搭建。
+> Max 没有自研主板，整机基于佳显 ESP32-133C02 开发板搭建；自研主板机型另命名为 **FrameFilm Still**，固件为 `firmware/frame_film` 的 `FRAMEFILM_STILL` 机型。
+
+### FrameFilm Still
+
+基于 FrameFilmCommon 自研主板（ESP32-S3-WROOM-1-N16R8），屏幕固定 7.09" 1200×1600 双面板（面板 ID `0x05`），引脚以网表 `Netlist_Common_2026-12-29` 为准（与 `hardware/model/FrameFilmCommon/pinmap.csv` 一致）。
+
+| 参数 | 规格 |
+|------|------|
+| 主控芯片 | ESP32-S3-WROOM-1-N16R8（16MB Flash / 8MB Octal PSRAM） |
+| 显示屏 | 彩色电子纸 7.09" 1200×1600 双面板（4 线 SPI：SCL48 / MOSI47 / MISO10 / RST12 / BUSY11，双片选 CSB_M=GPIO14、CSB_S=GPIO21；DC/X 13 未使用） |
+| 存储 | TF卡（4-bit SDMMC，无检测脚） |
+| 通信 | 蓝牙 BLE 4.2 |
+| 交互 | 单按键 KEY（GPIO4，低有效，单击/长按；兼作唤醒脚） |
+| 灯效 | 单颗 WS2812（GPIO5） |
+| 电池 | 锂电池，带电量检测（ADC GPIO6 / 采样使能 GPIO7） |
+| 外设供电 | 3V3CTRL（GPIO9，高=给 EPD/TF/音频上电） |
+| 下载 | USB-C + CH343P 串口（GPIO43/44），另有原生 USB（GPIO19/20，固件暂未用） |
+| 音频接口 | U6 10Pin FPC（AUDIO1~7），固件暂未用 |
 
 ### FrameFilm 通行证（Ark）
 
@@ -310,13 +327,13 @@ FrameFilm/
 │   └── ARK_CHANGELOG.md       # 通行证版更新日志
 │
 ├── firmware/                   # 设备固件 (ESP-IDF)
-│   ├── frame_film/            # 冰箱贴 / 电子相册本体（三机型，可切换屏幕）
+│   ├── frame_film/            # 冰箱贴 / 电子相册本体（四机型，可切换屏幕）
 │   │   ├── components/
 │   │   │   ├── film_service/  # 服务层
 │   │   │   ├── film_sys/      # 系统层
 │   │   │   └── film_hal/      # 硬件抽象层
 │   │   ├── main/              # 主程序
-│   │   └── sdkconfig_*        # 各机型配置 (std/pro/max)
+│   │   └── sdkconfig_*        # 各机型配置 (std/pro/max/still)
 │   ├── frame_film_ark/        # 通行证版 Ark / 墨水屏冰箱贴 Ink（单机型；含 app 框架与 UI 层）
 │   ├── frame_film_dock/       # 墨水屏底座（单机型；BLE + USB）
 │   ├── frame_film_info/       # 信息屏基础工程（单机型；纯 SSR 薄客户端）
@@ -375,7 +392,7 @@ FrameFilm/
 
 > app 框架与 UI 层（LVGL UI 层 + app 层）**仅 `frame_film_ark` 有**（Ark 与 Ink 两套 UI 皮肤共用）；`frame_film` 是经典固件（无 app 层 / UI 层）。
 
-以下为 **`frame_film`（三机型）** 的配置步骤：
+以下为 **`frame_film`（四机型）** 的配置步骤：
 
 1. **环境要求**
    - ESP-IDF v5.5.4（与仓库 CI 保持一致）
@@ -390,6 +407,7 @@ FrameFilm/
    | 基础版 | `sdkconfig_std` | `FRAMEFILM_STD` | 3.6" 600×400 |
    | Pro 版 | `sdkconfig_pro` | `FRAMEFILM_PRO` | 3.68" 792×528 |
    | Max 版（电子相册，佳显 ESP32-133C02 开发板） | `sdkconfig_max` | `FRAMEFILM_MAX` | 7.09" 1200×1600 双面板 |
+   | Still 版（FrameFilmCommon 自研主板） | `sdkconfig_still` | `FRAMEFILM_STILL` | 7.09" 1200×1600 双面板 |
 
    可选屏幕与对应宏见上方「可选屏幕」表。
 
@@ -401,13 +419,14 @@ FrameFilm/
    .\build.ps1 pro n16r8 flash COM15    # Pro n16r8
    .\build.ps1 std                      # 基础版（仅 n16r8）
    .\build.ps1 max                      # 电子相册 Max（仅 n16r8）
+   .\build.ps1 still                    # Still（仅 n16r8）
    ```
 
    手工方式示例（与 `build.ps1` 等价）：
 
    ```bash
    cd firmware/frame_film
-   cp sdkconfig_std sdkconfig   # 示例：基础版；Pro/Max 版同理
+   cp sdkconfig_std sdkconfig   # 示例：基础版；Pro/Max/Still 版同理
    ```
 
 3. **编译固件**

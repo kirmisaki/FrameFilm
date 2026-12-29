@@ -57,6 +57,7 @@
 #define PIN_NUM_D3              (15)
 // Max版本无SD卡检测引脚
 #else
+// STD / Pro / Still 共用 4-bit SDMMC 引脚；Still（FrameFilmCommon）同样没有卡检测脚
 #define PIN_NUM_CLK             (40)
 #define PIN_NUM_CMD             (41)
 #define PIN_NUM_D0              (39)

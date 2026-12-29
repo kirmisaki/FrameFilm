@@ -20,7 +20,7 @@
  *
  * FileName : /film_hal/src/hal_button.c
  * Author: Kiritro  Version: v0.1  Date: 2026/7/11
- * Description: 三按键驱动，基于 espressif__button 库
+ * Description: 按键驱动（Pro/Max 三按键、Still 单按键），基于 espressif__button 库
  * ChangeLog: Change Notes
  *
  *********************************************************************/
@@ -29,7 +29,7 @@
  * INCLUDES
  */
 #include "sys_log.h"
-#if FRAMEFILM_PRO == 1 || FRAMEFILM_MAX == 1
+#if FRAMEFILM_PRO == 1 || FRAMEFILM_MAX == 1 || FRAMEFILM_STILL == 1
 #include <string.h>
 #include "iot_button.h"
 #include "driver/gpio.h"
@@ -53,6 +53,13 @@
 #define BUTTON_PIN_DOWN                   (14)   // 下/左按键
 #define BUTTON_PIN_CONFIRM                (13)   // 确认按键
 #define BUTTON_ACTIVE_LEVEL               (1)    // 按键激活电平为高电平
+#endif
+
+#if FRAMEFILM_STILL == 1
+// Still：FrameFilmCommon U7 单按键 KEY=GPIO4（低有效），单击 -> SHORT，长按 -> LONG
+// （与 Pro/Max 的确认键语义一致；没有 UP/DOWN）
+#define BUTTON_PIN_CONFIRM                (4)    // 单按键
+#define BUTTON_ACTIVE_LEVEL               (0)    // 按键激活电平为低电平
 #endif
 
 #define BUTTON_MAX_CALLBACKS              (5)
@@ -113,6 +120,7 @@ void hal_input_init(void)
 
     memset(&m_button_mgr, 0, sizeof(m_button_mgr));
 
+#if FRAMEFILM_STILL == 0
     // 初始化上/右按键
     button_config_t up_cfg =
     {
@@ -160,8 +168,9 @@ void hal_input_init(void)
     {
         sys_loge(BUTTON_TAG, "Failed to create DOWN button");
     }
+#endif
 
-    // 初始化确认按键
+    // 初始化确认按键（Still 只有这一颗按键）
     button_config_t confirm_cfg =
     {
         .type = BUTTON_TYPE_GPIO,
@@ -198,6 +207,9 @@ void hal_input_deinit(void)
 
     for (int i = 0; i < 3; i++)
     {
+#if FRAMEFILM_STILL == 1
+        if (i != 2) continue;   // Still 只创建了确认键
+#endif
         if (m_button_mgr.buttons[i].handle)
         {
             iot_button_delete(m_button_mgr.buttons[i].handle);
@@ -209,7 +221,11 @@ void hal_input_deinit(void)
     // 将按键引脚设为高阻态
     gpio_config_t io_conf =
     {
+#if FRAMEFILM_STILL == 1
+        .pin_bit_mask = (1ULL << BUTTON_PIN_CONFIRM),
+#else
         .pin_bit_mask = (1ULL << BUTTON_PIN_UP) | (1ULL << BUTTON_PIN_DOWN) | (1ULL << BUTTON_PIN_CONFIRM),
+#endif
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,

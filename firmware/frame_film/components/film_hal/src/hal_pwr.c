@@ -44,12 +44,21 @@
 #if FRAMEFILM_MAX == 1
 #define WAKEUP_GPIO_LEVEL       (1)
 #define WAKEUP_GPIO_NUM         (13)
+#elif FRAMEFILM_STILL == 1
+// Still：FrameFilmCommon 主板 U7 KEY = GPIO4，低有效，兼作 ext0 唤醒脚
+#define WAKEUP_GPIO_LEVEL       (0)
+#define WAKEUP_GPIO_NUM         (4)
 #else
 #define WAKEUP_GPIO_LEVEL       (0)
 #define WAKEUP_GPIO_NUM         (5)
 #endif
 
+#if FRAMEFILM_STILL == 1
+// 3V3CTRL(GPIO9)：高 = SGM2576 使能 3V3_C，给 EPD / TF 卡 / 音频模块供电
+#define PERI_PWR_PIN            GPIO_NUM_9
+#else
 #define PERI_PWR_PIN            GPIO_NUM_21     //外设供电管脚
+#endif
 #define PERI_PWR_ON             gpio_set_level(PERI_PWR_PIN, 1)
 #define PERI_PWR_OFF            gpio_set_level(PERI_PWR_PIN, 0)
 
