@@ -19,7 +19,7 @@
 
 FrameFilm（帧影）is a family of color e-paper products and the tools that go with them.
 
-The hardware includes fridge magnets (Standard / Pro), the Max desktop photo album, the Ark passport edition and the Dock e-paper base, plus derivative builds such as the Xiaoying FilmReader and the Passport NFC edition. Every product uses a color e-paper panel that keeps its image without power, and accepts images from a phone, the web or a cloud service over Bluetooth, WiFi or USB.
+The hardware includes fridge magnets (Standard / Pro), the Max desktop photo album (built on the Good Display ESP32-133C02 dev board), the large Still photo frame, the Ark passport edition and the Dock e-paper base, plus derivative builds such as the Xiaoying FilmReader and the Passport NFC edition. Every product uses a color e-paper panel that keeps its image without power, and accepts images from a phone, the web or a cloud service over Bluetooth, WiFi or USB.
 
 "帧影" means "one frame, one shadow — freezing time". The English name FrameFilm combines "frame" and "film".
 
@@ -31,13 +31,15 @@ Companion software includes the on-device apps (photos / templates / clock / ani
 |------|---------|------|------|
 | Fridge magnet Standard | `firmware/frame_film`（`FRAMEFILM_STD`） | 3.6" 600×400 | Rotary encoder with button, WS2812 LED |
 | Fridge magnet Pro | `firmware/frame_film`（`FRAMEFILM_PRO`） | 3.68" 792×528 | Three buttons, WiFi, wireless charging |
-| Photo album Max | `firmware/frame_film`（`FRAMEFILM_MAX`） | 7.09" 1200×1600 dual panel | Large photo album, three buttons, no LED |
+| E-paper fridge magnet Ink | `firmware/frame_film_ark`（`ink` config） | 3.70" 720×480 | 8bpp pseudo-color UI (color base + yellow card mono diff), BLE name `FRAMEFILMINK` |
+| Photo album Max | `firmware/frame_film`（`FRAMEFILM_MAX`） | 7.09" 1200×1600 dual panel | On the Good Display ESP32-133C02 dev board; three buttons, no LED |
+| Large frame Still | TBD (in-house mainboard) | 7.09" 1200×1600 dual panel | Large photo frame on a custom mainboard; planned |
 | Passport edition Ark | `firmware/frame_film_ark` | 3.70" 720×480 | Single model; app framework and LVGL UI layer |
 | Passport NFC edition | `firmware/frame_film_ark` (n16r8) | 3.70" 720×480 | Derivative build: ST25R3916 NFC, four buttons, wallet app, tag-tap wake |
 | E-paper Dock | `firmware/frame_film_dock` | 3.64" 760×568 | USB composite device: audio + HID keyboard + CDC serial |
 | Xiaoying FilmReader | Derivative build (FrameFilm mainboard + CrossMux firmware) | 3.97" 800×480 four-gray | Monochrome e-paper reader; four buttons, SD card, wireless charging |
 
-> Standard / Pro / Max share one firmware, separated at compile time by model macros and `sdkconfig`; the panel can be chosen per model in `hal_epd.h` (see "Selectable Screens" below).
+> Standard / Pro / Max share one firmware, separated at compile time by model macros and `sdkconfig`; the panel can be chosen per model in `hal_epd.h` (see "Selectable Screens" below). Max has no custom mainboard — it is built directly on the Good Display ESP32-133C02 dev board.
 
 ## Open-Source Hardware Projects
 
@@ -135,17 +137,33 @@ Panels are not tied to a model: inside the model branch of `hal_epd.h`, set the 
 | Dimensions | Approx. 90 × 59 × 5 mm |
 | Mounting | Rear MagSafe magnet ring |
 
+### FrameFilm Ink (E-paper Fridge Magnet)
+
+Shares the hardware and firmware project (`firmware/frame_film_ark`) with the Ark passport edition, switched at compile time to the Ink e-paper fridge magnet UI skin (`CONFIG_FILM_UI_INK`). The UI uses 8bpp ColorFast pseudo-color: the background is drawn from the 55-color palette and the yellow card is the mono-diff live area; BLE name `FRAMEFILMINK-`.
+
+| Parameter | Spec |
+|------|------|
+| MCU | ESP32-S3 N4R2 (4MB Flash / Quad PSRAM) or N16R8 (16MB Flash / Octal PSRAM) |
+| Display | Color e-paper 3.70" 720×480 (panel ID `0x02`) |
+| Storage | TF card with detect pin |
+| Connectivity | Bluetooth BLE 4.2 (advertising name `FRAMEFILMINK-`) |
+| Input | Three buttons (up / down / confirm, active low); the n16r8 NFC variant has four buttons (extra GPIO18 back key) |
+| LED | WS2812 (white = disconnected, green = connected, red = low battery) |
+| Battery | Li-ion with level detection |
+
 ### FrameFilm Max (Photo Album)
 
 | Parameter | Spec |
 |------|------|
-| MCU | ESP32-S3 N16R8 (16MB Flash / Octal PSRAM) |
+| MCU | Good Display ESP32-133C02 dev board (ESP32-S3 N16R8, 16MB Flash / Octal PSRAM) |
 | Display | Color e-paper 7.09" 1200×1600 dual panel |
 | Storage | TF card |
 | Connectivity | Bluetooth BLE 4.2 |
 | Input | Three buttons |
 | LED | No RGB LED |
 | Battery | No battery level detection |
+
+> Max has no in-house mainboard: the whole build sits on the Good Display ESP32-133C02 dev board. The self-designed-mainboard 7.09" large frame is a separate model named **FrameFilm Still** (planned).
 
 ### FrameFilm Ark (Passport Edition)
 
@@ -313,7 +331,7 @@ The following steps configure **`frame_film` (three models)**:
    |------|--------------------|--------------|---------|
    | Standard | `sdkconfig_std` | `FRAMEFILM_STD` | 3.6" 600×400 |
    | Pro | `sdkconfig_pro` | `FRAMEFILM_PRO` | 3.68" 792×528 |
-   | Max (photo album) | `sdkconfig_max` | `FRAMEFILM_MAX` | 7.09" 1200×1600 dual panel |
+   | Max (photo album, Good Display ESP32-133C02 dev board) | `sdkconfig_max` | `FRAMEFILM_MAX` | 7.09" 1200×1600 dual panel |
 
    See the "Selectable Screens" table above for optional panels and their macros.
 

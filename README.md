@@ -19,7 +19,7 @@
 
 帧影（FrameFilm）是一套彩色电子纸系列产品及其配套工具。
 
-硬件包括冰箱贴（基础版 / Pro）、桌面电子相册 Max、通行证版 Ark 和墨水屏底座 Dock，以及小萤 FilmReader、通行证 NFC 版等衍生整机。各产品均使用彩色电子纸屏幕，可断电保留画面，支持蓝牙、WiFi 或 USB 连接，接收来自手机、网页或云端服务的图片并显示。
+硬件包括冰箱贴（基础版 / Pro）、桌面电子相册 Max（基于佳显 ESP32-133C02 开发板）、Still、通行证版 Ark 和墨水屏底座 Dock，以及小萤 FilmReader、通行证 NFC 版等衍生整机。各产品均使用彩色电子纸屏幕，可断电保留画面，支持蓝牙、WiFi 或 USB 连接，接收来自手机、网页或云端服务的图片并显示。
 
 "帧影"取"一帧一影，定格时光"之意，英文名 FrameFilm 由"帧"（frame）与"胶片"（film）组成。
 
@@ -31,13 +31,15 @@
 |------|---------|------|------|
 | 冰箱贴 基础版 | `firmware/frame_film`（`FRAMEFILM_STD`） | 3.6" 600×400 | 旋转编码器（带按键）、WS2812 灯 |
 | 冰箱贴 Pro 版 | `firmware/frame_film`（`FRAMEFILM_PRO`） | 3.68" 792×528 | 三按键、WiFi、无线充电 |
-| 电子相册 Max 版 | `firmware/frame_film`（`FRAMEFILM_MAX`） | 7.09" 1200×1600 双面板 | 大屏电子相册、三按键、无 LED |
+| 冰箱贴 Ink | `firmware/frame_film_ark`（`ink` 配置） | 3.70" 720×480 | 8bpp 彩色界面（彩底 + 黄卡 mono 差分）、蓝牙名 `FRAMEFILMINK` |
+| 电子相册 Max 版 | `firmware/frame_film`（`FRAMEFILM_MAX`） | 7.09" 1200×1600 双面板 | 基于佳显 ESP32-133C02 开发板，三按键、无 LED |
+| Still | 待建（自研主板） | 7.09" 1200×1600 面板 | 规划中 |
 | 通行证版 Ark | `firmware/frame_film_ark` | 3.70" 720×480 | 单机型；含 app 框架与 LVGL UI 层 |
 | 通行证 NFC 版 | `firmware/frame_film_ark`（n16r8） | 3.70" 720×480 | 衍生整机：ST25R3916 NFC、四按键、卡包 App、贴卡唤醒 |
 | 墨水屏底座 Dock | `firmware/frame_film_dock` | 3.64" 760×568 | USB 复合设备：声卡 + HID 键盘 + CDC 串口 |
 | 小萤 FilmReader | 衍生整机（FrameFilm 主板 + CrossMux 固件） | 3.97" 800×480 四灰阶 | 黑白墨水屏阅读器；四键、SD 卡、无线充电 |
 
-> 基础版 / Pro / 电子相册 Max 三机型共用同一套固件，靠机型宏 + `sdkconfig` 编译隔离；屏幕可在 `hal_epd.h` 中按机型自由选择（见下方「可选屏幕」）。
+> 基础版 / Pro / 电子相册 Max 三机型共用同一套固件，靠机型宏 + `sdkconfig` 编译隔离；屏幕可在 `hal_epd.h` 中按机型自由选择（见下方「可选屏幕」）。其中 Max 直接使用佳显 ESP32-133C02 开发板，没有自研主板。
 
 ## 硬件开源工程
 
@@ -135,17 +137,33 @@
 | 尺寸 | 约 90 × 59 × 5 mm |
 | 安装方式 | 背部磁吸 magasafe磁环 |
 
+### FrameFilm Ink（墨水屏冰箱贴）
+
+与通行证版 Ark 同硬件、同固件工程（`firmware/frame_film_ark`），编译期切换为 Ink 墨水屏冰箱贴 UI 皮肤（`CONFIG_FILM_UI_INK`）；界面采用 8bpp ColorFast 假彩色：彩底走 55 色色板，黄卡为 mono 差分活区，蓝牙名 `FRAMEFILMINK-`。
+
+| 参数 | 规格 |
+|------|------|
+| 主控芯片 | ESP32-S3 N4R2（4MB Flash / Quad PSRAM）或 N16R8（16MB Flash / Octal PSRAM） |
+| 显示屏 | 彩色电子纸 3.70" 720×480（面板 ID `0x02`） |
+| 存储 | TF卡（带检测脚） |
+| 通信 | 蓝牙 BLE 4.2（广播名 `FRAMEFILMINK-`） |
+| 交互 | 三按键（上 / 下 / 确认，低有效）；n16r8 NFC 版为四按键（多一个 GPIO18 返回键） |
+| 灯效 | WS2812（白=未连接、绿=已连接、红=低电） |
+| 电池 | 锂电池，带电量检测 |
+
 ### FrameFilm Max（电子相册）
 
 | 参数 | 规格 |
 |------|------|
-| 主控芯片 | ESP32-S3 N16R8（16MB Flash / Octal PSRAM） |
+| 主控芯片 | 佳显 ESP32-133C02 开发板（ESP32-S3 N16R8，16MB Flash / Octal PSRAM） |
 | 显示屏 | 彩色电子纸 7.09" 1200×1600 双面板 |
 | 存储 | TF卡 |
 | 通信 | 蓝牙 BLE 4.2 |
 | 交互 | 三按键 |
 | 灯效 | 无 RGB LED |
 | 电池 | 无电池电量检测 |
+
+> Max 没有自研主板，整机基于佳显 ESP32-133C02 开发板搭建。
 
 ### FrameFilm 通行证（Ark）
 
@@ -313,7 +331,7 @@ FrameFilm/
    |------|--------------------|--------------|---------|
    | 基础版 | `sdkconfig_std` | `FRAMEFILM_STD` | 3.6" 600×400 |
    | Pro 版 | `sdkconfig_pro` | `FRAMEFILM_PRO` | 3.68" 792×528 |
-   | Max 版（电子相册） | `sdkconfig_max` | `FRAMEFILM_MAX` | 7.09" 1200×1600 双面板 |
+   | Max 版（电子相册，佳显 ESP32-133C02 开发板） | `sdkconfig_max` | `FRAMEFILM_MAX` | 7.09" 1200×1600 双面板 |
 
    可选屏幕与对应宏见上方「可选屏幕」表。
 

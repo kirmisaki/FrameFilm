@@ -25,12 +25,15 @@ FrameFilm 项目 AI 开发指南。
 |---|---|---|---|
 | 机型宏 | `FRAMEFILM_STD` | `FRAMEFILM_PRO` | `FRAMEFILM_MAX` |
 | sdkconfig | `sdkconfig_std` | `sdkconfig_pro`（另有 n16r8 的 `sdkconfig_pro_n16r8`，配 `partitions_16mb.csv`） | `sdkconfig_max` |
+| 主板 | 自研 | 自研 | 佳显 ESP32-133C02 开发板 |
 | 输入 | 旋转编码器 (GPIO6/4/5) | 三按键 (GPIO4/6/5) | 三按键 (GPIO12/14/13) |
 | Flash/PSRAM | 16MB / Octal SPI | 4MB / Quad SPI（n16r8 变体 16MB / Octal） | 16MB / Octal SPI |
 | RGB LED | WS2812 (GPIO17) | WS2812 (GPIO17) | 无 |
 | 默认屏幕 | E6 3.6" 600×400 | E6 3.68" 792×528 | E6 7.09" 1200×1600 双面板 |
 
 > 机型差异集中在输入设备、SD/电池/LED 引脚、Flash/PSRAM，代码用 `FRAMEFILM_STD/PRO/MAX` 宏编译隔离；改机型相关代码时确认三机型分支是否齐全。
+>
+> **Max 版没有自研主板**，整机直接使用**佳显 ESP32-133C02 开发板**。
 
 ### 屏幕（每机型可从列表选择）
 
@@ -47,6 +50,12 @@ FrameFilm 项目 AI 开发指南。
 | `EPD_SELECT_E4_3_98_768_552` | E4 3.98"（JD79665AA，四色） | 768×552 | 0x08 | `hal_epd_398e4.c` |
 
 > 切换硬件版本 = 改 `sys_cfg.h` 机型宏（+ 对应 `sdkconfig`）+ 改 `hal_epd.h` 屏幕宏。`EPD_PANEL_ID` 随屏幕返回给连接端（BLE `0x42`），用于客户端匹配屏幕。
+
+## FrameFilm Still（7.09" 大相框，规划中）
+
+- 命名：英文 **FrameFilm Still**，规划目录 `hardware/model/FrameFilmStill`、`firmware/frame_film_still/`、BLE 名 `FRAMEFILMSTILL-`；未落地前勿当作既有路径引用
+- 定位：7.09" 1200×1600 相框，**自研主板**
+- 固件归属、引脚与机型宏待硬件定型后补
 
 ## FrameFilm Ark（通行证版，单机型）
 
