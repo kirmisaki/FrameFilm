@@ -227,6 +227,7 @@ film_service → film_hal → film_sys → ESP-IDF
 - Web 传图在特征支持 `writeWithoutResponse` 时走无响应写，每 16 包发一次 0x42 当 ACK 屏障；小程序数据包**显式传 `writeType: 'writeNoResponse'`**（微信默认值是「iOS 用带响应写、Android 用无响应写」，不显式指定 iPhone 传图会掉回 40s 级），窗口化发送 + 每 16 包一次 0x42 屏障对齐“设备已处理”，最后屏障完成才置 100%；特征不支持（10007）自动退回带响应写
 - `BLE_CMD_HEAD = 0x55`（帧头）
 - v1 单帧 film 文件大小 = **32B 头 + (宽×高/2) 像素**（标准版 600×400 为 120032 字节）；v2 与多帧按 `Format` / `FrameCount` 计算，见 `docs/film/film.md`
+- SD 卡文件名编码：所有固件 `sdkconfig` 必须用 `CONFIG_FATFS_API_ENCODING_UTF_8=y`（配 `CONFIG_FATFS_MAX_LFN=64`），**不要改回 `ANSI_OEM` / `CODEPAGE_936`** —— API 传的是 UTF-8，按 CP936 双字节解析会在 GBK 码表空洞处返回 `FR_INVALID_NAME`，日文/韩文及部分中文文件名会传完但不落盘
 - 6 色编码：黑 0x00 | 白 0x11 | 绿 0x66 | 蓝 0x55 | 红 0x33 | 黄 0x22；JD79665AA（0x08）为四色（黑/白/黄/红，忽略蓝/绿）
 - 8bpp 索引色（ColorFast 55 色 / ColorQual 46 色）只在 3.70" 720×480 屏（面板 `0x02`）且仅 `frame_film_ark`（Ark / Ink）支持；其余固件按 v1 4bpp 解
 - 机型身份看 BLE 广播名前缀（`FRAMEFILM` / `FRAMEFILMPRO` / `FRAMEFILMMAX` / `FRAMEFILMARK` / `FRAMEFILMINK` / `FRAMEFILMBLUINK` / `FRAMEFILMC3` / `FRAMEFILMDOCK` / `FRAMEFILMINFO`）；能力看 `0x59` 能力位，固件家族看 `0x56` 回包的 `project`（`frame_film_ark` / `frame_film_ink` / `frame_film`）
