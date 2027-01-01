@@ -108,6 +108,15 @@ typedef struct
     uint32_t rainbow_color;                                 // 0xRRGGBB，渐变主色
 } ServiceLedCfg_Def_t;
 
+/* ---- 屏幕旋转（Still 相框正放/反放）：独立 NVS key ---- */
+#define SERVICE_ROTATE_VER                                         (1)
+
+typedef struct
+{
+    uint8_t ver;                                            // 版本不符则重建默认值
+    uint8_t rotate180;                                      // 0=正常 1=旋转 180°
+} ServiceRotateCfg_Def_t;
+
 #pragma pack(4)
 typedef struct
 {
@@ -136,6 +145,7 @@ extern ServiceParam_Def_t g_service_param;
 extern ServiceExtra_Def_t g_service_param_extra;
 extern ServiceSetting_Def_t g_service_param_setting;
 extern ServiceLedCfg_Def_t g_service_param_led_cfg;
+extern ServiceRotateCfg_Def_t g_service_param_rotate;
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -151,6 +161,7 @@ extern void service_param_reset(void);
 extern void service_param_ensure_device_id(void);
 extern void service_param_extra_save(void);
 extern void service_param_setting_save(void);
+extern void service_param_rotate_save(void);
 
 /* LED 灯效配置：读取/写入（RAM），落盘由 service_led_cfg_save() 完成。 */
 extern void service_led_cfg_save(void);

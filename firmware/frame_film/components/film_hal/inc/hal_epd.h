@@ -259,6 +259,13 @@ void hal_epd_display_pic(const unsigned char* picData);
 void hal_epd_display_film(const unsigned char* filmData);
 
 /**
+ * @brief 设置 .film 显示是否旋转 180°（Still 相框正放/反放）
+ *
+ * @param enable 1=旋转 180°，0=正常方向
+ */
+void hal_epd_set_rotate180(uint8_t enable);
+
+/**
  * @brief 局部窗口刷新（单面板）
  *
  * 仅对指定面板的局部窗口更新图像，可用于时钟等小区域动态刷新。

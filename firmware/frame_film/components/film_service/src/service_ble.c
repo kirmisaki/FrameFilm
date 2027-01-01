@@ -147,6 +147,13 @@ static uint8_t settings_snapshot_build(uint8_t *out, uint8_t max)
         n += settings_tlv_put_u16(&out[n], BLE_SETTINGS_TAG_WAKE_INTERVAL,
                                   g_service_param.sleep.sleep_time);
     }
+#if FRAMEFILM_STILL == 1
+    if((uint16_t)(n + 3u) <= max)
+    {
+        n += settings_tlv_put_u8(&out[n], BLE_SETTINGS_TAG_ROTATE_180,
+                                 g_service_param_rotate.rotate180 ? 1u : 0u);
+    }
+#endif
     return n;
 }
 
@@ -1258,6 +1265,9 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             uint8_t changed = 0;
             uint8_t led_changed = 0;
             uint8_t led_preview = 0;
+#if FRAMEFILM_STILL == 1
+            uint8_t rotate_changed = 0;
+#endif
 
             while((uint16_t)off + 2u <= cmd->len)
             {
@@ -1373,6 +1383,16 @@ static void ble_cmd_process(ble_cmd_t *cmd)
                         }
                     }
                     break;
+#if FRAMEFILM_STILL == 1
+                case BLE_SETTINGS_TAG_ROTATE_180:
+                    if(vlen == 1 && v[0] <= 1u)
+                    {
+                        g_service_param_rotate.rotate180 = v[0];
+                        service_param_rotate_save();
+                        rotate_changed = 1;
+                    }
+                    break;
+#endif
                 default:
                     break;
                 }
@@ -1395,6 +1415,12 @@ static void ble_cmd_process(ble_cmd_t *cmd)
             {
                 service_monitor_led_notify();
             }
+#if FRAMEFILM_STILL == 1
+            if(rotate_changed)
+            {
+                service_film_display(service_film_get_current_id());
+            }
+#endif
             {
                 uint8_t out[64];
                 uint8_t n = settings_snapshot_build(out, (uint8_t)sizeof(out));

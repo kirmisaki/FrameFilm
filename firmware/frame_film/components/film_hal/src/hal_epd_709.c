@@ -140,6 +140,7 @@ static const unsigned char color_lut[256] =
  * LOCAL VARIABLES
  */
 static spi_device_handle_t m_spi_device;
+static uint8_t m_rotate180 = 0;
 
 /*********************************************************************
  * GLOBAL VARIABLES
@@ -647,12 +648,19 @@ int32_t hal_epd_partial_update(uint8_t panel, uint16_t x_start, uint16_t y_start
     return 0;
 }
 
+void hal_epd_set_rotate180(uint8_t enable)
+{
+    m_rotate180 = enable ? 1u : 0u;
+}
+
 void hal_epd_display_film(const unsigned char *filmData)
 {
     FilmHeader header;
     const unsigned char *pixelData;
     unsigned char line[EPD_ROW_BYTES];
+    unsigned char tmp[EPD_ROW_BYTES];
     unsigned int row;
+    uint8_t rotate180 = m_rotate180;
 
     if (filmData == NULL)
     {
@@ -677,7 +685,20 @@ void hal_epd_display_film(const unsigned char *filmData)
     epd_cmd(DTM);
     for (row = 0; row < EPD_HEIGHT; row++)
     {
-        convert_film_row(pixelData, &header, row, line);
+        unsigned int src_row = rotate180 ? (EPD_HEIGHT - 1u - row) : row;
+        convert_film_row(pixelData, &header, src_row, tmp);
+        if (rotate180)
+        {
+            for (unsigned int j = 0; j < EPD_ROW_BYTES; j++)
+            {
+                unsigned char b = tmp[EPD_ROW_BYTES - 1u - j];
+                line[j] = (unsigned char)((b << 4) | (b >> 4));
+            }
+        }
+        else
+        {
+            memcpy(line, tmp, EPD_ROW_BYTES);
+        }
         epd_data(line, EPD_PANEL_ROW_BYTES);
     }
     cs_select_all(1);
@@ -687,7 +708,20 @@ void hal_epd_display_film(const unsigned char *filmData)
     epd_cmd(DTM);
     for (row = 0; row < EPD_HEIGHT; row++)
     {
-        convert_film_row(pixelData, &header, row, line);
+        unsigned int src_row = rotate180 ? (EPD_HEIGHT - 1u - row) : row;
+        convert_film_row(pixelData, &header, src_row, tmp);
+        if (rotate180)
+        {
+            for (unsigned int j = 0; j < EPD_ROW_BYTES; j++)
+            {
+                unsigned char b = tmp[EPD_ROW_BYTES - 1u - j];
+                line[j] = (unsigned char)((b << 4) | (b >> 4));
+            }
+        }
+        else
+        {
+            memcpy(line, tmp, EPD_ROW_BYTES);
+        }
         epd_data(line + EPD_PANEL_ROW_BYTES, EPD_PANEL_ROW_BYTES);
     }
     cs_select_all(1);

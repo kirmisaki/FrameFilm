@@ -294,6 +294,9 @@ static void film_display_event(uint32_t file_id)
 
     // 调用EPD显示接口
     hal_epd_display_init();
+#if FRAMEFILM_STILL == 1
+    hal_epd_set_rotate180(g_service_param_rotate.rotate180);
+#endif
     hal_epd_display_film(buffer);
     hal_epd_pwroff();
 

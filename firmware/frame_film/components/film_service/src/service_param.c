@@ -53,6 +53,8 @@
 #define SERVICE_SETTING_NVS_KEY                                 "FILMSET"
 /* LED 灯效/灯色独立键：不参与主参数与 EXTRA 布局 */
 #define SERVICE_LED_CFG_NVS_KEY                                 "FILMLED"
+/* 屏幕旋转独立键：不参与主参数与 EXTRA 布局 */
+#define SERVICE_ROTATE_NVS_KEY                                  "FILMROT"
 
 /*********************************************************************
 * TYPEDEFS
@@ -79,6 +81,9 @@ static void nvs_setting_save(void);
 static void service_led_cfg_set_default(void);
 static void nvs_led_cfg_load(void);
 static void nvs_led_cfg_save(void);
+static void service_rotate_cfg_set_default(void);
+static void nvs_rotate_cfg_load(void);
+static void nvs_rotate_cfg_save(void);
 
 /*********************************************************************
  * GLOBAL VARIABLES
@@ -87,6 +92,7 @@ ServiceParam_Def_t g_service_param = {0};
 ServiceExtra_Def_t g_service_param_extra = {0};
 ServiceSetting_Def_t g_service_param_setting = {0};
 ServiceLedCfg_Def_t g_service_param_led_cfg = {0};
+ServiceRotateCfg_Def_t g_service_param_rotate = {0};
 
 /*********************************************************************
  * LOCAL FUNCTIONS
@@ -107,6 +113,7 @@ void service_param_init(void)
     nvs_extra_load();
     nvs_setting_load();
     nvs_led_cfg_load();
+    nvs_rotate_cfg_load();
     service_param_ensure_device_id();
 }
 
@@ -155,6 +162,8 @@ void service_param_reset(void)
     nvs_setting_save();
     service_led_cfg_set_default();
     nvs_led_cfg_save();
+    service_rotate_cfg_set_default();
+    nvs_rotate_cfg_save();
 }
 
 /**
@@ -361,6 +370,88 @@ void service_led_cfg_set_breath_color(uint32_t rgb)
 void service_led_cfg_set_rainbow_color(uint32_t rgb)
 {
     g_service_param_led_cfg.rainbow_color = rgb & 0xFFFFFFu;
+}
+
+/**
+ * [service_rotate_cfg_set_default 屏幕旋转默认值]
+ */
+static void service_rotate_cfg_set_default(void)
+{
+    memset(&g_service_param_rotate, 0, sizeof(g_service_param_rotate));
+    g_service_param_rotate.ver = SERVICE_ROTATE_VER;
+    g_service_param_rotate.rotate180 = 0;
+}
+
+/**
+ * [nvs_rotate_cfg_load 读取屏幕旋转配置；缺失/版本不符/长度不符时重建默认值]
+ */
+static void nvs_rotate_cfg_load(void)
+{
+    esp_err_t err;
+    nvs_handle_t my_nvs_handle;
+
+    err = nvs_open(SYS_M_NVS_NAMESPACE, NVS_READWRITE, &my_nvs_handle);
+    if(err != ESP_OK)
+    {
+        sys_loge("param", "rotate cfg nvs open failed: %s", esp_err_to_name(err));
+        service_rotate_cfg_set_default();
+        return;
+    }
+
+    size_t required_size = sizeof(g_service_param_rotate);
+    err = nvs_get_blob(my_nvs_handle, SERVICE_ROTATE_NVS_KEY,
+                       &g_service_param_rotate, &required_size);
+
+    if(err != ESP_OK || required_size != sizeof(g_service_param_rotate) ||
+       g_service_param_rotate.ver != SERVICE_ROTATE_VER)
+    {
+        service_rotate_cfg_set_default();
+        err = nvs_set_blob(my_nvs_handle, SERVICE_ROTATE_NVS_KEY,
+                           &g_service_param_rotate, sizeof(g_service_param_rotate));
+        SYS_ERROR_CHECK(err);
+        if(err == ESP_OK)
+        {
+            err = nvs_commit(my_nvs_handle);
+            SYS_ERROR_CHECK(err);
+        }
+    }
+
+    if(g_service_param_rotate.rotate180 > 1u)
+    {
+        g_service_param_rotate.rotate180 = 0;
+    }
+
+    nvs_close(my_nvs_handle);
+}
+
+/**
+ * [nvs_rotate_cfg_save 保存屏幕旋转配置]
+ */
+static void nvs_rotate_cfg_save(void)
+{
+    esp_err_t err;
+    nvs_handle_t my_nvs_handle;
+
+    err = nvs_open(SYS_M_NVS_NAMESPACE, NVS_READWRITE, &my_nvs_handle);
+    SYS_ERROR_CHECK(err);
+    if(err == ESP_OK)
+    {
+        err = nvs_set_blob(my_nvs_handle, SERVICE_ROTATE_NVS_KEY,
+                           &g_service_param_rotate, sizeof(g_service_param_rotate));
+        SYS_ERROR_CHECK(err);
+        if(err == ESP_OK)
+        {
+            err = nvs_commit(my_nvs_handle);
+            SYS_ERROR_CHECK(err);
+        }
+    }
+
+    nvs_close(my_nvs_handle);
+}
+
+void service_param_rotate_save(void)
+{
+    nvs_rotate_cfg_save();
 }
 
 /**

@@ -84,6 +84,7 @@ extern "C"{
 #define BLE_SETTINGS_TAG_LED_EFFECT                    (0x0E) // u8 0=呼吸 1=渐变
 #define BLE_SETTINGS_TAG_LED_BREATH_COLOR              (0x0F) // u8[3] RGB
 #define BLE_SETTINGS_TAG_LED_RAINBOW_COLOR             (0x10) // u8[3] RGB（渐变主色）
+#define BLE_SETTINGS_TAG_ROTATE_180                    (0x11) // u8 0/1（Still 屏幕旋转180°）
 // 网络控制
 #define BLE_FILM_TRANS_CH_CTRL_WIFI_ENABLE             (0x30) // WiFi开关设置
 #define BLE_FILM_TRANS_CH_CTRL_WIFI_ENABLE_GET         (0x31) // WiFi开关查询
