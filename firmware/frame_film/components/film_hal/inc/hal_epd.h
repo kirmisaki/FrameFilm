@@ -102,18 +102,18 @@ extern "C" {
 //SDIN---GPIO11(MOSI)
 #if EPD_SELECT_E6_7_09_1600_1200 == 1
 #if FRAMEFILM_STILL == 1
-// Still：FrameFilmCommon 主板 U8（10pin FPC）接 7.09" 双面板：
-//   RST_N=12 / BUSY_N=11（低=忙）/ CSB_M=14 / CSB_S=21 / SCL=48 / MOSI=47
-//   MISO=10（主板网络 EPD_BAK）；DC/X=13 屏端未使用，不驱动
+// Still：FrameFilmCommon 主板 U8（10pin FPC）经双头同向排线接 7.09" 双面板（屏端 pin1↔主板 pin10 反向对插）：
+//   RST_N=48 / BUSY_N=47（低=忙）/ CSB_M=14（主面板）/ CSB_S=10（从面板）
+//   SCL=13 / MOSI=12 / MISO=11；屏端 DC/X 接主板 EPD_CS2(21) 未使用，不驱动
 // 4线SPI 8-bit command 相位（与 Max 相同，不用 D/C），双CS（CS0=CSB_M，CS1=CSB_S）；
 // 面板电源走 3V3_C 受控电源（GPIO9，hal_pwr 上电），无独立 LOAD_SW
-#define EPD_SCK_PIN     GPIO_NUM_48  //SCL
-#define EPD_SDIN_PIN    GPIO_NUM_47  //MOSI
-#define EPD_SDIO_PIN    GPIO_NUM_10  //MISO（主板网络 EPD_BAK）
-#define EPD_BUSY_PIN    GPIO_NUM_11  //BUSY_N（低=忙）
-#define EPD_RST_PIN     GPIO_NUM_12  //RST_N
-#define EPD_CS0_PIN     GPIO_NUM_14  //CSB_M=EPD_CS（主面板）
-#define EPD_CS1_PIN     GPIO_NUM_21  //CSB_S=EPD_CS2（从面板）
+#define EPD_SCK_PIN     GPIO_NUM_13  //SCL
+#define EPD_SDIN_PIN    GPIO_NUM_12  //MOSI
+#define EPD_SDIO_PIN    GPIO_NUM_11  //MISO
+#define EPD_BUSY_PIN    GPIO_NUM_47  //BUSY_N（低=忙）
+#define EPD_RST_PIN     GPIO_NUM_48  //RST_N
+#define EPD_CS0_PIN     GPIO_NUM_14  //CSB_M（主面板）
+#define EPD_CS1_PIN     GPIO_NUM_10  //CSB_S（从面板）
 #else
 // 709 (GDEB0709E01) 双面板屏：4线SPI(command_bits)，双CS，无DC
 #define EPD_SCK_PIN     GPIO_NUM_9   //SCK
