@@ -77,7 +77,7 @@ FrameFilm 项目 AI 开发指南。
 
 - 网表：`hardware/model/FrameFilmCommon/` 的 `pinmap.csv` 与 `Netlist_Common_2026-12-29`（ESP32 引脚逐脚一致）
 - 固件侧已落地：`sys_cfg.h`（机型宏/设备名）、`hal_epd.h`（屏幕与引脚）、`hal_epd_709.c`（仅 MISO/LOAD_SW 存在性条件编译；Max/Still 都走 8-bit command 相位，DC 不用）、`hal_pwr.c`（GPIO9 外设供电 / GPIO4 唤醒）、`hal_bat.c`（ADC1_CH5 / GPIO7）、`hal_led.c`（GPIO5 单颗）、`hal_button.c`（单键）、`hal_sd.c`、`sys_hw.c`（`still-n16r8`）、`service_monitor.c`（自动唤醒休眠 80s）、`CMakePresets.json` / `build.ps1` / `CMakeLists.txt`
-- 未做：客户端（ForFilm / 小程序 / App）的 BLE 广播名识别与面板匹配仍按经典三机型处理，接 Still 前需补 `FRAMEFILMSTILL` 识别
+- 客户端：ForFilm 已支持 Still（名称/面板识别、串口烧录、BLE OTA 与屏幕旋转 180° 设置）；小程序 / App 的 BLE 广播名识别与面板匹配仍按经典三机型处理，接入 Still 前需补 `FRAMEFILMSTILL` 识别
 
 ## FrameFilm Ark / Ink（通行证版 / 墨水屏冰箱贴，单机型）
 

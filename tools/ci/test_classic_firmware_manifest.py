@@ -59,6 +59,38 @@ class ManifestTest(unittest.TestCase):
                 self.assertEqual(flash.read_bytes()[m.APP_OFFSET:], ota.read_bytes())
             self.assertEqual(json.loads((out / 'framefilm-classic-firmware.json').read_text()), first)
 
+    def test_still_matrix_uses_its_own_manifest_and_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / 'input'
+            for model, variants, screens in [
+                ('pro', m.VARIANTS, m.SCREENS),
+                ('still', m.STILL_VARIANTS, m.STILL_SCREENS),
+            ]:
+                for variant in variants:
+                    for screen in screens:
+                        folder_name = f'frame-film-{model}-{variant}-{screen}'
+                        target = root / folder_name
+                        target.mkdir(parents=True)
+                        app = app_image()
+                        (target / 'frame_film.bin').write_bytes(app)
+                        prefix = f'frame_film_{model}_{variant}_{screen}'
+                        (target / f'{prefix}-flash.bin').write_bytes(flash_image(app))
+            out = Path(folder) / 'release'
+            still = m.generate(root, out, '2026.11.07.1', model='still')
+            self.assertEqual(still['model'], 'still')
+            self.assertEqual(len(still['firmwares']), len(m.STILL_VARIANTS) * len(m.STILL_SCREENS))
+            self.assertTrue((out / 'framefilm-classic-firmware-still.json').is_file())
+            self.assertFalse((out / 'framefilm-classic-firmware.json').exists())
+            item = still['firmwares'][0]
+            self.assertEqual(item['screen'], 'e6-7.09-1200x1600')
+            self.assertEqual(item['panelId'], 5)
+            self.assertEqual(item['flashBytes'], 16 * m.MIB)
+            self.assertEqual(item['ota']['asset'], 'frame_film_still_n16r8_e6-7.09-1200x1600-ota.bin')
+            self.assertEqual(item['flash']['asset'], 'frame_film_still_n16r8_e6-7.09-1200x1600-flash.bin')
+            pro = m.generate(root, out, '2026.11.07.1', model='pro')
+            self.assertEqual(pro['model'], 'pro')
+            self.assertTrue((out / 'framefilm-classic-firmware.json').is_file())
+
     def test_invalid_inputs_fail_before_publishing(self):
         with tempfile.TemporaryDirectory() as folder:
             root = build_tree(Path(folder) / 'input')

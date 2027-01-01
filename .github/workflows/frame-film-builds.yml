@@ -139,27 +139,69 @@ jobs:
             firmware/frame_film/ci-logs/
             firmware/frame_film/build/log/
 
+  still:
+    name: Still n16r8 E6 7.09 1200x1600
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    container: espressif/idf:v5.5.2
+    defaults:
+      run:
+        shell: bash
+        working-directory: firmware/frame_film
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build Still firmware
+        run: |
+          set -euo pipefail
+          . "$IDF_PATH/export.sh"
+          mkdir -p ci-logs
+          idf.py --version 2>&1 | tee ci-logs/idf-version.log
+          idf.py -B build -D "SDKCONFIG=$PWD/sdkconfig_still" -D FRAMEFILM_MODEL=still build 2>&1 | tee ci-logs/build.log
+          idf.py -B build size 2>&1 | tee ci-logs/size.log
+          idf.py -B build merge-bin -o "frame_film_still_n16r8_e6-7.09-1200x1600-flash.bin" 2>&1 | tee ci-logs/merge.log
+      - name: Upload firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: frame-film-still-n16r8-e6-7.09-1200x1600
+          if-no-files-found: error
+          path: |
+            firmware/frame_film/build/frame_film.bin
+            firmware/frame_film/build/frame_film_still_n16r8_e6-7.09-1200x1600-flash.bin
+            firmware/frame_film/build/frame_film.elf
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: frame-film-still-n16r8-e6-7.09-1200x1600-logs
+          if-no-files-found: ignore
+          path: |
+            firmware/frame_film/ci-logs/
+            firmware/frame_film/build/log/
+
   ci_release:
-    name: Publish FrameFilm Pro CI prerelease
+    name: Publish FrameFilm classic CI prerelease
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: pro
+    needs: [pro, still]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - name: Download Pro build artifacts
+      - name: Download classic build artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: frame-film-pro-*
+          pattern: frame-film-*
           path: ci-input
-      - name: Generate CI manifest
+      - name: Generate CI manifests
         run: |
           set -euo pipefail
           python3 tools/ci/classic_firmware_manifest.py \
             --input ci-input --output ci-firmware \
             --version "0.0.0.${GITHUB_RUN_NUMBER}" --model pro
+          python3 tools/ci/classic_firmware_manifest.py \
+            --input ci-input --output ci-firmware \
+            --version "0.0.0.${GITHUB_RUN_NUMBER}" --model still
       - name: Publish rolling CI prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,13 +212,17 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo 'FrameFilm Pro CI build (development only; rebuilt on every main push).'
+            echo 'FrameFilm classic (Pro / Still) CI build (development only; rebuilt on every main push).'
             echo
             echo "Source commit: $SHA"
             echo "Built at: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
             echo
             echo '<!-- framefilm-classic-firmware:v1'
             cat ci-firmware/framefilm-classic-firmware.json
+            echo '-->'
+            echo
+            echo '<!-- framefilm-classic-firmware-still:v1'
+            cat ci-firmware/framefilm-classic-firmware-still.json
             echo '-->'
           } > ci-notes.md
           assets=(ci-firmware/*.bin ci-firmware/*.json)
@@ -191,18 +237,18 @@ jobs:
             200)
               gh release upload "$TAG" "${assets[@]}" --repo "$GH_REPO" --clobber
               gh release edit "$TAG" --repo "$GH_REPO" \
-                --title 'FrameFilm Pro CI latest' --notes-file ci-notes.md
+                --title 'FrameFilm classic CI latest' --notes-file ci-notes.md
               ;;
             404)
               existing="$(git ls-remote --tags --refs origin "refs/tags/$TAG" | cut -f1)"
               if [ -n "$existing" ]; then
                 gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
                   --prerelease --latest=false \
-                  --title 'FrameFilm Pro CI latest' --notes-file ci-notes.md
+                  --title 'FrameFilm classic CI latest' --notes-file ci-notes.md
               else
                 gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
                   --target "$SHA" --prerelease --latest=false \
-                  --title 'FrameFilm Pro CI latest' --notes-file ci-notes.md
+                  --title 'FrameFilm classic CI latest' --notes-file ci-notes.md
               fi
               ;;
             *)
@@ -212,21 +258,21 @@ jobs:
           esac
 
   release:
-    name: Publish FrameFilm Pro release
+    name: Publish FrameFilm classic release
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/frame-film-v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
-    needs: pro
+    needs: [pro, still]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - name: Download Pro build artifacts
+      - name: Download classic build artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: frame-film-pro-*
+          pattern: frame-film-*
           path: release-input
       - name: Resolve release version
         id: version
@@ -250,7 +296,7 @@ jobs:
           echo "tag=frame-film-v$version" >> "$GITHUB_OUTPUT"
       - name: Check classic firmware manifest contracts
         run: python3 -m unittest discover -s tools/ci -p test_classic_firmware_manifest.py -v
-      - name: Generate release assets and manifest
+      - name: Generate release assets and manifests
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -258,6 +304,9 @@ jobs:
           python3 tools/ci/classic_firmware_manifest.py \
             --input release-input --output release-firmware \
             --version "$VERSION" --model pro
+          python3 tools/ci/classic_firmware_manifest.py \
+            --input release-input --output release-firmware \
+            --version "$VERSION" --model still
       - name: Write release notes
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -265,7 +314,7 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "FrameFilm Pro 经典固件 · $VERSION"
+            echo "FrameFilm 经典固件（Pro / Still） · $VERSION"
             echo
             echo "Source commit: $(git rev-parse HEAD)"
             echo
@@ -275,8 +324,12 @@ jobs:
             echo "<!-- framefilm-classic-firmware:v1"
             cat release-firmware/framefilm-classic-firmware.json
             echo "-->"
+            echo
+            echo "<!-- framefilm-classic-firmware-still:v1"
+            cat release-firmware/framefilm-classic-firmware-still.json
+            echo "-->"
           } > release-notes.md
-      - name: Publish FrameFilm Pro release
+      - name: Publish FrameFilm classic release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -298,16 +351,16 @@ jobs:
             200)
               gh release upload "$TAG" "${assets[@]}" --repo "$GH_REPO" --clobber
               gh release edit "$TAG" --repo "$GH_REPO" \
-                --title "FrameFilm Pro $VERSION" --notes-file release-notes.md
+                --title "FrameFilm 经典固件 $VERSION" --notes-file release-notes.md
               ;;
             404)
               if [ "$EVENT" = 'push' ]; then
                 gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
-                  --title "FrameFilm Pro $VERSION" --notes-file release-notes.md --latest=false
+                  --title "FrameFilm 经典固件 $VERSION" --notes-file release-notes.md --latest=false
               else
                 gh release create "$TAG" "${assets[@]}" --repo "$GH_REPO" \
                   --target "$GITHUB_SHA" \
-                  --title "FrameFilm Pro $VERSION" --notes-file release-notes.md --latest=false
+                  --title "FrameFilm 经典固件 $VERSION" --notes-file release-notes.md --latest=false
               fi
               ;;
             *)

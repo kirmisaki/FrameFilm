@@ -27,12 +27,16 @@ class FirmwareMirrorTest(unittest.TestCase):
                      mirror.ARK_FILES | mirror.INK_FILES, prerelease=True)
         flash = 'frame_film_pro_n4r2_e6-3.70-720x480-flash.bin'
         ota = flash.replace('-flash.bin', '-ota.bin')
+        still_manifest = 'framefilm-classic-firmware-still.json'
+        still_flash = 'frame_film_still_n16r8_e6-7.09-1200x1600-flash.bin'
+        still_ota = still_flash.replace('-flash.bin', '-ota.bin')
         classic = release('frame-film-v2026.11.07.1', '2026-11-07T00:00:00Z',
-                          {mirror.CLASSIC_MANIFEST, flash, ota})
+                          {mirror.CLASSIC_MANIFEST, still_manifest, flash, ota, still_flash, still_ota})
         bluink = release('blu-ink-v0.1.0', '2026-11-30T00:00:00Z',
                          {mirror.BLUINK_MANIFEST, mirror.BLUINK_FLASH, mirror.BLUINK_OTA})
         classic_ci = release(mirror.CLASSIC_CI_TAG, '2026-12-01T00:00:00Z',
-                             {mirror.CLASSIC_MANIFEST, flash, ota}, prerelease=True)
+                             {mirror.CLASSIC_MANIFEST, still_manifest, flash, ota, still_flash, still_ota},
+                             prerelease=True)
         bluink_ci = release(mirror.BLUINK_CI_TAG, '2026-12-01T00:00:00Z',
                             {mirror.BLUINK_MANIFEST, mirror.BLUINK_FLASH, mirror.BLUINK_OTA},
                             prerelease=True)
@@ -55,6 +59,9 @@ class FirmwareMirrorTest(unittest.TestCase):
                         self.assertFalse(file.exists())
                     else:
                         self.assertEqual(file.read_bytes(), asset['name'].encode())
+            self.assertTrue((output / classic['tag_name'] / still_manifest).exists())
+            self.assertTrue((output / classic['tag_name'] / still_flash).exists())
+            self.assertFalse((output / classic['tag_name'] / still_ota).exists())
             self.assertFalse((output / ark['tag_name'] / 'app.apk').exists())
             for name in mirror.INK_FILES:
                 self.assertEqual((output / ark['tag_name'] / name).read_bytes(), name.encode())

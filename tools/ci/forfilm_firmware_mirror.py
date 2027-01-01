@@ -31,7 +31,11 @@ INK_FILES = {
     'frame_film_ink-n16r8-flash.bin',
 }
 CLASSIC_MANIFEST = 'framefilm-classic-firmware.json'
-CLASSIC_IMAGE = re.compile(r'frame_film_pro_[a-z0-9_.-]+-(?:ota|flash)\.bin')
+CLASSIC_MANIFESTS = {
+    CLASSIC_MANIFEST,
+    'framefilm-classic-firmware-still.json',
+}
+CLASSIC_IMAGE = re.compile(r'frame_film_(?:pro|still)_[a-z0-9_.-]+-(?:ota|flash)\.bin')
 BLUINK_MANIFEST = 'framefilm-bluink-firmware.json'
 BLUINK_OTA = 'blu_ink-ota.bin'
 BLUINK_FLASH = 'blu_ink-flash.bin'
@@ -101,7 +105,7 @@ def mirror_release(output, release, kind='ark', optional=False):
     for entry in release['assets']:
         name = entry['name']
         if kind == 'classic':
-            relevant = name == CLASSIC_MANIFEST or CLASSIC_IMAGE.fullmatch(name)
+            relevant = name in CLASSIC_MANIFESTS or CLASSIC_IMAGE.fullmatch(name)
         elif kind == 'bluink':
             relevant = name in (BLUINK_MANIFEST, BLUINK_OTA, BLUINK_FLASH)
         elif kind == 'ink':

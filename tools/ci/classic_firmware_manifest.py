@@ -1,4 +1,4 @@
-"""Publish FrameFilm classic Pro serial/OTA assets from a CI build matrix."""
+"""Publish FrameFilm classic (Pro / Still) serial/OTA assets from a CI build matrix."""
 import argparse
 import hashlib
 import json
@@ -22,7 +22,28 @@ SCREENS = {
     'e6-3.98-768x552': (7, 768, 552),
     'e4-3.98-768x552': (8, 768, 552),
 }
-ARTIFACT = re.compile(r'^frame-film-pro-(n4r2|n16r8)-(.+)$')
+STILL_VARIANTS = {
+    'n16r8': VARIANTS['n16r8'],
+}
+STILL_SCREENS = {
+    'e6-7.09-1200x1600': (5, 1200, 1600),
+}
+MODELS = {
+    'pro': {
+        'variants': VARIANTS,
+        'screens': SCREENS,
+        'artifact': re.compile(r'^frame-film-pro-(n4r2|n16r8)-(.+)$'),
+        'prefix': 'frame_film_pro',
+        'manifest': 'framefilm-classic-firmware.json',
+    },
+    'still': {
+        'variants': STILL_VARIANTS,
+        'screens': STILL_SCREENS,
+        'artifact': re.compile(r'^frame-film-still-(n16r8)-(.+)$'),
+        'prefix': 'frame_film_still',
+        'manifest': 'framefilm-classic-firmware-still.json',
+    },
+}
 APP_OFFSET = 0x30000
 
 
@@ -33,8 +54,8 @@ def text(raw):
     return raw[:end].decode('ascii')
 
 
-def asset_names(variant, screen):
-    prefix = f'frame_film_pro_{variant}_{screen}'
+def asset_names(variant, screen, model=MODEL):
+    prefix = f'{MODELS[model]["prefix"]}_{variant}_{screen}'
     return f'{prefix}-ota.bin', f'{prefix}-flash.bin'
 
 
@@ -67,15 +88,18 @@ def inspect_flash(image, app, variant):
 
 
 def generate(input_dir, output, version, model=MODEL):
+    if model not in MODELS:
+        raise ValueError(f'Unknown classic firmware model: {model}')
+    config = MODELS[model]
     input_dir, output = Path(input_dir), Path(output)
     if not re.fullmatch(r'\d+\.\d+\.\d+(?:\.\d+)?', version):
         raise ValueError('Release version must look like 2026.11.07.1')
     found = {}
     for folder in sorted(input_dir.iterdir()):
-        match = ARTIFACT.fullmatch(folder.name)
-        if match and folder.is_dir() and match.group(2) in SCREENS:
+        match = config['artifact'].fullmatch(folder.name)
+        if match and folder.is_dir() and match.group(2) in config['screens']:
             found[(match.group(1), match.group(2))] = folder
-    expected = {(variant, screen) for variant in VARIANTS for screen in SCREENS}
+    expected = {(variant, screen) for variant in config['variants'] for screen in config['screens']}
     if set(found) != expected:
         missing = sorted(expected - set(found))
         extra = sorted(set(found) - expected)
@@ -86,17 +110,17 @@ def generate(input_dir, output, version, model=MODEL):
     for variant, screen in sorted(expected):
         folder = found[(variant, screen)]
         app_path = folder / 'frame_film.bin'
-        ota_name, flash_name = asset_names(variant, screen)
+        ota_name, flash_name = asset_names(variant, screen, model)
         flash_path = folder / flash_name
         if not app_path.is_file() or not flash_path.is_file():
             raise ValueError(f'{folder.name} is missing frame_film.bin or {flash_name}')
         app = app_path.read_bytes()
         app_item = inspect_app(app)
-        flash, psram, bus, ota_max = VARIANTS[variant]
+        flash, psram, bus, ota_max = config['variants'][variant]
         if app_item['size'] > ota_max:
             raise ValueError(f'{folder.name} app image exceeds the OTA slot')
         flash_item = inspect_flash(flash_path.read_bytes(), app, variant)
-        panel, width, height = SCREENS[screen]
+        panel, width, height = config['screens'][screen]
         items.append({
             'variant': variant, 'flashBytes': flash, 'psramBytes': psram, 'psramBus': bus,
             'screen': screen, 'panelId': panel, 'width': width, 'height': height,
@@ -113,7 +137,7 @@ def generate(input_dir, output, version, model=MODEL):
                 shutil.copyfile(source, destination)
     manifest = {'schemaVersion': 1, 'project': PROJECT, 'model': model,
                 'release': version, 'firmwares': items}
-    path = output / 'framefilm-classic-firmware.json'
+    path = output / config['manifest']
     temporary = path.with_suffix('.json.tmp')
     temporary.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     temporary.replace(path)
@@ -125,7 +149,7 @@ def main():
     parser.add_argument('--input', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--version', required=True)
-    parser.add_argument('--model', default=MODEL)
+    parser.add_argument('--model', default=MODEL, choices=sorted(MODELS))
     args = parser.parse_args()
     result = generate(args.input, args.output, args.version, args.model)
     print(json.dumps(result, ensure_ascii=False, indent=2))

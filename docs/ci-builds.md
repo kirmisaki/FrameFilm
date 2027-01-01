@@ -3,7 +3,7 @@
 工作流：
 
 - `.github/workflows/ark-builds.yml`：Flutter Android app 与 `firmware/frame_film_ark`。
-- `.github/workflows/frame-film-builds.yml`：经典固件 `firmware/frame_film` 的 Pro 机型，按屏幕逐项构建。
+- `.github/workflows/frame-film-builds.yml`：经典固件 `firmware/frame_film` 的 Pro 机型（按屏幕逐项构建）与 Still 机型。
 
 Dock 与 `frame_film_c3` 暂不构建。
 
@@ -57,14 +57,15 @@ Ark 与 Ink 共用滚动 CI 预发布 `ark-ci-latest`，各自生成清单：`fr
 
 四套固件的 Flash / PSRAM 规格不能互刷：4MB 设备不要使用 n16r8 产物，反之亦然；Ink 与 Ark 的 UI 不同，Android 应用按固件工程名选择对应 OTA 清单，ForFilm 网页按设备 `0x56` 回包的工程名自动选择 Ink 或 Ark 清单与镜像。
 
-## 经典固件 Pro 全屏幕 × 双硬件规格
+## 经典固件 Pro 全屏幕 × 双硬件规格 + Still
 
-`frame-film-builds.yml` 只改触发路径内的 `firmware/frame_film/**`。矩阵为 **硬件规格 × 屏幕**：每个组合都通过 `-D FRAMEFILM_MODEL=pro` 指定机型、`-D SDKCONFIG=<绝对路径>` 指定该规格的配置，再在 `hal_epd.h` 的 `FRAMEFILM_PRO` 分支内仅把目标 `EPD_SELECT_*` 置 1，随后执行 `idf.py build`、`idf.py size` 与 `idf.py merge-bin`。不再需要把 `sdkconfig_pro` 复制成 `sdkconfig`。
+`frame-film-builds.yml` 只改触发路径内的 `firmware/frame_film/**`。Pro 矩阵为 **硬件规格 × 屏幕**：每个组合都通过 `-D FRAMEFILM_MODEL=pro` 指定机型、`-D SDKCONFIG=<绝对路径>` 指定该规格的配置，再在 `hal_epd.h` 的 `FRAMEFILM_PRO` 分支内仅把目标 `EPD_SELECT_*` 置 1，随后执行 `idf.py build`、`idf.py size` 与 `idf.py merge-bin`。不再需要把 `sdkconfig_pro` 复制成 `sdkconfig`。
 
 - 硬件规格：`n4r2`（4MB Flash / Quad PSRAM，`sdkconfig_pro` + `partitions.csv`，双 OTA 各 1536K）与 `n16r8`（16MB Flash / Octal PSRAM，`sdkconfig_pro_n16r8` + `partitions_16mb.csv`，双 OTA 各 4096K）。
 - 构建屏幕：E6 3.68" 792×528（默认）、E6 3.70" 720×480、E6 3.60" 600×400、E6 3.64" 760×568、E6 3.98" 768×552、E4 3.98" 768×552（四色）。
-- 不构建 1.54"（无驱动）与 7.09"（双 CS/无 DC，仅 Max 接线支持）。
+- Pro 不构建 1.54"（无驱动）与 7.09"（双 CS/无 DC，仅 Max / Still 接线支持）。
 - 每个组合的产物 `frame-film-pro-<规格>-<屏幕标识>` 含 `frame_film.bin`（OTA 应用镜像）、`frame_film_pro_<规格>_<屏幕标识>-flash.bin`（串口合并镜像，从 `0x0` 写入）与 ELF；日志在同一产物名后加 `-logs`。
+- Still 单独一个 job：`-D FRAMEFILM_MODEL=still` + `sdkconfig_still`，固定 E6 7.09" 1200×1600（面板 0x05），产物 `frame-film-still-n16r8-e6-7.09-1200x1600`，镜像为 `frame_film_still_n16r8_e6-7.09-1200x1600-flash.bin`。
 - 两个规格的固件不能互刷；编译成功不代表对应屏幕已实机验证。
 - STD / Max 机型当前只做本机构建预设（见 `firmware/frame_film/CMakePresets.json` 与 `build.ps1`），不进入 CI 矩阵。
 
@@ -75,7 +76,7 @@ Ark 与 Ink 共用滚动 CI 预发布 `ark-ci-latest`，各自生成清单：`fr
 - 推送 tag `frame-film-v<版本>`（例如 `frame-film-v2026.11.07.1`），从 tag 源码构建。
 - Actions → FrameFilm builds → Run workflow，选择 `main` 并填写 `release_version`（同样的版本格式）。
 
-矩阵全部成功后，`release` job 会先校验 12 个组合齐全、应用镜像头（ESP32-S3 / `frame_film` 工程 / ELF 指纹 / OTA 槽容量）以及完整镜像在 `0x30000` 与 OTA 应用逐字节一致，再生成 `framefilm-classic-firmware.json`（记录硬件规格、屏幕面板 ID、尺寸、大小与 SHA-256）。Release 附件为每个组合的 `*-ota.bin`、`*-flash.bin` 和清单；Notes 内嵌同一份清单，ForFilm 可直接从 Release body 读取，无需额外请求。Release 使用 `--latest=false`，不占用仓库 Latest 标记，也不会被 Ark 客户端按发布时间误选。
+Pro 矩阵与 Still job 全部成功后，`release` job 会先校验各机型组合齐全、应用镜像头（ESP32-S3 / `frame_film` 工程 / ELF 指纹 / OTA 槽容量）以及完整镜像在 `0x30000` 与 OTA 应用逐字节一致，再生成 `framefilm-classic-firmware.json`（Pro）与 `framefilm-classic-firmware-still.json`（Still），记录硬件规格、屏幕面板 ID、尺寸、大小与 SHA-256。Release 附件为每个组合的 `*-ota.bin`、`*-flash.bin` 和两份清单；Notes 分别内嵌两份清单，ForFilm 可直接从 Release body 读取，无需额外请求。Release 使用 `--latest=false`，不占用仓库 Latest 标记，也不会被 Ark 客户端按发布时间误选。
 
 ## 验证范围
 
