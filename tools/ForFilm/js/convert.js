@@ -97,7 +97,7 @@ async function importArk512Film(input) {
 // 全局变量
 var currentImageData = null;
 var isDitheringEnabled = false;
-var canvasRotation = 0; // 0: 原始, 1: 旋转90度
+var canvasRotation = 0; // 0/1/2/3：0°、逆时针 90°、180°、逆时针 270°
 var scale = 1.0;
 var offsetX = 0;
 var offsetY = 0;
@@ -111,26 +111,31 @@ var uploadedFileName = 'output';
 window.processedDataForDownload = null;
 
 // 拖动偏移换算：横屏设备画布被 CSS rotate(90deg) 显示，竖屏设备（Max）不旋转。
-// 两种显示方式下 canvasRotation 对应的坐标映射不同，需分别换算，使拖动方向与视觉一致。
+// 两种显示方式下 canvasRotation（0~3 档）对应的坐标映射不同，需分别换算，使拖动方向与视觉一致。
 function applyDragOffset(deltaX, deltaY) {
     var cssRotated = !isPortraitDevice(); // 画布是否被 CSS 旋转 90° 显示
-    if (canvasRotation === 1) {
-        if (cssRotated) {
-            offsetX = startOffsetX + deltaX;
-            offsetY = startOffsetY + deltaY;
-        } else {
-            offsetX = startOffsetX - deltaY;
-            offsetY = startOffsetY + deltaX;
+    var rot = ((canvasRotation % 4) + 4) % 4;
+    var dx, dy;
+    if (cssRotated) {
+        // 屏幕坐标 → 画布内部坐标
+        var ix = deltaY;
+        var iy = -deltaX;
+        switch (rot) {
+            case 1: dx = -iy; dy = ix; break;
+            case 2: dx = -ix; dy = -iy; break;
+            case 3: dx = iy; dy = -ix; break;
+            default: dx = ix; dy = iy; break;
         }
     } else {
-        if (cssRotated) {
-            offsetX = startOffsetX + deltaY;
-            offsetY = startOffsetY - deltaX;
-        } else {
-            offsetX = startOffsetX + deltaX;
-            offsetY = startOffsetY + deltaY;
+        switch (rot) {
+            case 1: dx = -deltaY; dy = deltaX; break;
+            case 2: dx = -deltaX; dy = -deltaY; break;
+            case 3: dx = deltaY; dy = -deltaX; break;
+            default: dx = deltaX; dy = deltaY; break;
         }
     }
+    offsetX = startOffsetX + dx;
+    offsetY = startOffsetY + dy;
 }
 
 // Film 文件头大小（固定 32 字节）
@@ -492,7 +497,7 @@ function handleFileUpload(event) {
 
             let effectiveWidth = canvasWidth;
             let effectiveHeight = canvasHeight;
-            if (canvasRotation === 1) {
+            if (canvasRotation % 2 === 1) {
                 effectiveWidth = canvasHeight;
                 effectiveHeight = canvasWidth;
             }
@@ -547,13 +552,13 @@ function resetImage() {
 
 function rotateCanvas() {
     if(!originalImage) return;
-    canvasRotation = (canvasRotation + 1) % 2;
+    canvasRotation = (canvasRotation + 1) % 4;
 
     var canvas = document.getElementById('canvas');
     var canvasWidth = getFilmCanvasWidth();
     var canvasHeight = getFilmCanvasHeight();
     var effectiveWidth, effectiveHeight;
-    if (canvasRotation === 0) {
+    if (canvasRotation % 2 === 0) {
         effectiveWidth = canvasWidth;
         effectiveHeight = canvasHeight;
     } else {
@@ -595,8 +600,8 @@ function resetZoom() {
     var canvas = document.getElementById('canvas');
     var canvasWidth = getFilmCanvasWidth();
     var canvasHeight = getFilmCanvasHeight();
-    var effectiveWidth = canvasRotation === 1 ? canvasHeight : canvasWidth;
-    var effectiveHeight = canvasRotation === 1 ? canvasWidth : canvasHeight;
+    var effectiveWidth = canvasRotation % 2 === 1 ? canvasHeight : canvasWidth;
+    var effectiveHeight = canvasRotation % 2 === 1 ? canvasWidth : canvasHeight;
     const scaleX = effectiveWidth / originalImage.width;
     const scaleY = effectiveHeight / originalImage.height;
     scale = Math.min(scaleX, scaleY);
@@ -627,12 +632,18 @@ function updateImage() {
     let effectiveWidth = canvasWidth;
     let effectiveHeight = canvasHeight;
 
-    // 处理旋转
+    // 处理旋转：每档逆时针 90°
     if (canvasRotation === 1) {
-        // 旋转-90度（向左旋转）
         ctx.translate(0, canvasHeight);
         ctx.rotate(-Math.PI / 2);
-        // 交换宽高
+        effectiveWidth = canvasHeight;
+        effectiveHeight = canvasWidth;
+    } else if (canvasRotation === 2) {
+        ctx.translate(canvasWidth, canvasHeight);
+        ctx.rotate(Math.PI);
+    } else if (canvasRotation === 3) {
+        ctx.translate(canvasWidth, 0);
+        ctx.rotate(Math.PI / 2);
         effectiveWidth = canvasHeight;
         effectiveHeight = canvasWidth;
     }
