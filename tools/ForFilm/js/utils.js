@@ -24,6 +24,13 @@ var DEVICE_CONFIGS = {
         displayName: 'FrameFilm Max',
         pixelLayout: 'row-major' // 行优先: (y * width) + x
     },
+    // Still 相框：与 Max 同屏（7.09" 1200×1600，面板 0x05），额外支持屏幕旋转 180°
+    FRAMEFILMSTILL: {
+        screenWidth: 1200,
+        screenHeight: 1600,
+        displayName: 'FrameFilm Still',
+        pixelLayout: 'row-major' // 行优先: (y * width) + x
+    },
     // 通行证版（Ark）：单机型固件，屏固定 E6 3.70" 720×480（与 PRO 同屏同驱动，但功能集不同）
     FRAMEFILMARK: {
         screenWidth: 720,
@@ -64,7 +71,7 @@ function getDeviceConfig() {
 }
 
 // 支持扩展 BLE 命令（设备名 0x54/0x55、构建信息 0x56、能力 0x59、硬件识别 0x5D、实时日志 0x5E/0x5F）的机型
-var EXTENDED_BLE_TYPES = { FRAMEFILM: 1, FRAMEFILMPRO: 1, FRAMEFILMMAX: 1, FRAMEFILMBLUINK: 1, FRAMEFILMARK: 1, FRAMEFILMINK: 1 };
+var EXTENDED_BLE_TYPES = { FRAMEFILM: 1, FRAMEFILMPRO: 1, FRAMEFILMMAX: 1, FRAMEFILMSTILL: 1, FRAMEFILMBLUINK: 1, FRAMEFILMARK: 1, FRAMEFILMINK: 1 };
 function supportsExtendedBle() {
     return !!EXTENDED_BLE_TYPES[currentDeviceType];
 }
@@ -90,11 +97,12 @@ function deviceFamilyLabel(type) {
 function isClassicFilmDevice() {
     return currentDeviceType === 'FRAMEFILM' ||
            currentDeviceType === 'FRAMEFILMPRO' ||
-           currentDeviceType === 'FRAMEFILMMAX';
+           currentDeviceType === 'FRAMEFILMMAX' ||
+           currentDeviceType === 'FRAMEFILMSTILL';
 }
 
-// 能展示“设备信息”（0x59 / 0x5D）的机型：经典三机型 + blu-ink（Ark 有自己的界面，不重复）
-var CLASSIC_INFO_TYPES = { FRAMEFILM: 1, FRAMEFILMPRO: 1, FRAMEFILMMAX: 1, FRAMEFILMBLUINK: 1 };
+// 能展示“设备信息”（0x59 / 0x5D）的机型：经典三机型 + Still + blu-ink（Ark 有自己的界面，不重复）
+var CLASSIC_INFO_TYPES = { FRAMEFILM: 1, FRAMEFILMPRO: 1, FRAMEFILMMAX: 1, FRAMEFILMSTILL: 1, FRAMEFILMBLUINK: 1 };
 function supportsClassicInfo() {
     return !!CLASSIC_INFO_TYPES[currentDeviceType];
 }
@@ -252,7 +260,8 @@ function applyScreenParams(panelId, width, height) {
     // 名字已判定为这些机型时以名字为准，只更新尺寸/排布，不覆盖机型。
     if (!isAppDeviceType(currentDeviceType) &&
         currentDeviceType !== 'FRAMEFILMC3' &&
-        currentDeviceType !== 'FRAMEFILMBLUINK') {
+        currentDeviceType !== 'FRAMEFILMBLUINK' &&
+        currentDeviceType !== 'FRAMEFILMSTILL') {
         setDeviceType(panel.deviceType);
     }
     var cfg = getDeviceConfig();

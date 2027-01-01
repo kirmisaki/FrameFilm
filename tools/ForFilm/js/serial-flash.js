@@ -324,7 +324,7 @@ function fwSyncOnlineDevice() {
         family.value = 'ink';
     } else if (type === 'FRAMEFILMARK') {
         family.value = 'ark';
-    } else if (/^FRAMEFILM(?:STD|PRO|MAX)?$/.test(type)) {
+    } else if (/^FRAMEFILM(?:STD|PRO|MAX|STILL)?$/.test(type)) {
         family.value = 'classic';
     } else {
         return;

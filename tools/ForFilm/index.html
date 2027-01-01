@@ -1295,6 +1295,24 @@
                 </div>
             </div>
 
+            <!-- 屏幕方向（仅 Still）：相框正放/反放都正向显示 -->
+            <div class="card card--fold" id="still-rotate-card" style="display:none;">
+                <div class="card__title">
+                    <span class="ic-wrap ic-wrap--sky"><svg class="ic" viewBox="0 0 24 24"><use href="#i-rotate"/></svg></span>
+                    屏幕方向
+                </div>
+                <div class="switch-row">
+                    <span>
+                        <span class="switch-row__label">旋转 180°</span>
+                        <span class="switch-row__hint">相框倒置摆放时开启，当前画面会旋转 180° 后重新刷新</span>
+                    </span>
+                    <label class="switch">
+                        <input type="checkbox" id="still-rotate-switch" onchange="applyStillRotate()">
+                        <span class="slider-toggle"></span>
+                    </label>
+                </div>
+            </div>
+
             <!-- 按键设置（仅 Dock） -->
             <div id="keyboard-settings-section" class="card" style="display:none;">
                 <div class="card__title">

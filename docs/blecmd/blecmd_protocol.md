@@ -302,7 +302,7 @@
 | 0x54 | DEVICE_NAME_GET | 空 | status(1) + 已配置完整名称 UTF-8 + NUL |
 | 0x55 | DEVICE_NAME_SET | 名称后缀 UTF-8 + NUL | status(1) + 已配置完整名称 UTF-8 + NUL |
 
-Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前缀为 `FRAMEFILM` / `FRAMEFILMPRO` / `FRAMEFILMMAX`，Ark 为 `FRAMEFILMARK`，Ink 为 `FRAMEFILMINK`，后缀同样为 1..16 字节 UTF-8。
+Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前缀为 `FRAMEFILM` / `FRAMEFILMPRO` / `FRAMEFILMMAX` / `FRAMEFILMSTILL`，Ark 为 `FRAMEFILMARK`，Ink 为 `FRAMEFILMINK`，后缀同样为 1..16 字节 UTF-8。
 
 ### 3.14 Ark WiFi OTA 通道（0x56~0x58）
 
@@ -418,6 +418,7 @@ Ark 与经典固件 `frame_film` 均实现；详情见 §4.13。经典固件前�
 | 0x0E | LED_EFFECT | 1B | 0=呼吸 1=渐变 | 全部 |
 | 0x0F | LED_BREATH_COLOR | 3B | 呼吸颜色 R,G,B | 全部 |
 | 0x10 | LED_RAINBOW_COLOR | 3B | 渐变主色 R,G,B（色相起点） | 全部 |
+| 0x11 | ROTATE_180 | 1B | 屏幕旋转 180° 开关 0=正常 1=旋转；写入后立即重刷当前画面 | Still |
 
 快照只包含该固件实际支持的 TAG；客户端必须跳过不认识的 TAG。
 写入时未知 TAG 忽略，值域非法只忽略该项，不影响同一包内其它项。

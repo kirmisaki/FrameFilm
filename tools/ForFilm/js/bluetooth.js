@@ -368,6 +368,7 @@ const BLE_SETTINGS_TAG_WAKE_INTERVAL = 0x0D;   // u16 分钟
 const BLE_SETTINGS_TAG_LED_EFFECT = 0x0E;      // u8 0=呼吸 1=渐变
 const BLE_SETTINGS_TAG_LED_BREATH_COLOR = 0x0F; // u8[3] RGB
 const BLE_SETTINGS_TAG_LED_RAINBOW_COLOR = 0x10; // u8[3] RGB
+const BLE_SETTINGS_TAG_ROTATE_180 = 0x11; // u8 0/1（Still 屏幕旋转180°）
 
 // LED 色盘候选色：与固件 LED_COLOR_* 对齐，按色相顺序排列
 
@@ -498,6 +499,9 @@ async function onDeviceConnected(deviceName) {
     } else if (upperName.indexOf('FRAMEFILMARK') === 0) {
         // 通行证版（FRAMEFILMARK）：单机型，屏固定 720×480；与 PRO 同屏但功能集不同
         setDeviceType('FRAMEFILMARK');
+    } else if (upperName.indexOf('FRAMEFILMSTILL') === 0) {
+        // Still 相框：与 Max 同屏 1200×1600，额外支持屏幕旋转 180°
+        setDeviceType('FRAMEFILMSTILL');
     } else if (upperName.indexOf('MAX') !== -1) {
         setDeviceType('FRAMEFILMMAX');
     } else if (upperName.indexOf('PRO') !== -1) {
@@ -2151,6 +2155,10 @@ function applyDeviceSettings(settings) {
     if (settings[BLE_SETTINGS_TAG_WAKE_INTERVAL] !== undefined) {
         updateWakeDurationDisplay(settings[BLE_SETTINGS_TAG_WAKE_INTERVAL]);
     }
+    if (settings[BLE_SETTINGS_TAG_ROTATE_180] !== undefined) {
+        var rotate = document.getElementById('still-rotate-switch');
+        if (rotate) rotate.checked = settings[BLE_SETTINGS_TAG_ROTATE_180] === 1;
+    }
 }
 
 async function loadDeviceSettings() {
@@ -2313,6 +2321,12 @@ async function applyLedBrightness() {
     if (reply) showMessage('LED 亮度已设为 ' + percent + '%', 'success');
 }
 
+function applyStillRotate() {
+    var el = document.getElementById('still-rotate-switch');
+    if (!el) return;
+    sendDeviceSetting(BLE_SETTINGS_TAG_ROTATE_180, el.checked ? 1 : 0, false);
+}
+
 function applyArkLanguage() {
     var el = document.getElementById('ark-language-select');
     if (el) sendDeviceSetting(BLE_SETTINGS_TAG_LANGUAGE, parseInt(el.value, 10), false);
@@ -2354,6 +2368,8 @@ function syncSettingsAvailability() {
     if (sleep) sleep.disabled = !(connected && supportsDeviceSettings());
     var led = document.getElementById('classic-led-section');
     if (led) led.style.display = (connected && supportsLedControls()) ? '' : 'none';
+    var rotateCard = document.getElementById('still-rotate-card');
+    if (rotateCard) rotateCard.style.display = (connected && currentDeviceType === 'FRAMEFILMSTILL') ? '' : 'none';
     if (connected && supportsLedControls()) {
         /* 未读到设备设置前先给默认色盘，避免面板展开是空的 */
         ledWheelInit('led-breath-wheel', 0xFFFFFF);
