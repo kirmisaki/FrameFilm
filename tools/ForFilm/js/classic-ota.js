@@ -46,12 +46,13 @@
     }
 
     function expectedTarget(targetId) {
-        var match = /^pro-(n4r2|n16r8)$/.exec(targetId || '');
+        var match = /^(pro|still)-(n4r2|n16r8)$/.exec(targetId || '');
         if (!match) return null;
+        var model = match[1];
         var panel = typeof currentPanelId === 'number' ? currentPanelId : 0;
-        var screen = root.ClassicFirmware.screenOf(panel);
+        var screen = root.ClassicFirmware.screenOf(panel, model);
         if (!screen) return null;
-        return root.ClassicFirmware.target(match[1], screen.screen);
+        return root.ClassicFirmware.target(match[2], screen.screen, model);
     }
 
     async function check() {
@@ -86,14 +87,14 @@
             var expected = expectedTarget(targetId);
             if (!expected) {
                 note('当前构建 ' + build.version + '（' + build.elfSha256.slice(0, 12) +
-                    '…）；自动检查更新暂只支持 Pro 机型。');
+                    '…）；自动检查更新暂只支持 Pro / Still 机型。');
                 return;
             }
 
             note(expected.label + ' · 正在检查' +
                 (channel() === 'ci' ? ' CI 最新构建' : ' GitHub 正式发布') + '…');
             var release = await root.ClassicFirmware.latest(channel());
-            var manifest = await root.ClassicFirmware.readManifest(release);
+            var manifest = await root.ClassicFirmware.readManifest(release, expected.model);
             var item = root.ClassicFirmware.selectOta(release, manifest, expected);
 
             if (item.elfSha256 === build.elfSha256) {

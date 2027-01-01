@@ -1,4 +1,4 @@
-/* FrameFilm classic (Pro) firmware release rules shared by the serial flash page. */
+/* FrameFilm classic (Pro / Still) firmware release rules shared by the serial flash page. */
 (function (root) {
     'use strict';
 
@@ -18,6 +18,11 @@
             label: 'N16R8 · 16 MB Flash / 8 MB PSRAM', flashBytes: 16 * mib,
             psramBytes: 8 * mib, psramBus: 'octal', otaMax: 4096 * 1024 })
     });
+    const stillVariants = Object.freeze({
+        n16r8: Object.freeze({ variant: 'n16r8', targetId: 'frame-film-still-n16r8',
+            label: 'N16R8 · 16 MB Flash / 8 MB PSRAM', flashBytes: 16 * mib,
+            psramBytes: 8 * mib, psramBus: 'octal', otaMax: 4096 * 1024 })
+    });
     const screens = Object.freeze([
         Object.freeze({ screen: 'e6-3.68-792x528', panelId: 1, width: 792, height: 528, label: 'E6 3.68" 792×528' }),
         Object.freeze({ screen: 'e6-3.70-720x480', panelId: 2, width: 720, height: 480, label: 'E6 3.70" 720×480' }),
@@ -26,6 +31,19 @@
         Object.freeze({ screen: 'e6-3.98-768x552', panelId: 7, width: 768, height: 552, label: 'E6 3.98" 768×552' }),
         Object.freeze({ screen: 'e4-3.98-768x552', panelId: 8, width: 768, height: 552, label: 'E4 3.98" 768×552（四色）' })
     ]);
+    const stillScreens = Object.freeze([
+        Object.freeze({ screen: 'e6-7.09-1200x1600', panelId: 5, width: 1200, height: 1600, label: 'E6 7.09" 1200×1600' })
+    ]);
+    const models = Object.freeze({
+        pro: Object.freeze({ model: 'pro', label: 'FrameFilm Pro',
+            manifest: 'framefilm-classic-firmware.json',
+            marker: 'framefilm-classic-firmware:v1',
+            variants, screens }),
+        still: Object.freeze({ model: 'still', label: 'FrameFilm Still',
+            manifest: 'framefilm-classic-firmware-still.json',
+            marker: 'framefilm-classic-firmware-still:v1',
+            variants: stillVariants, screens: stillScreens })
+    });
 
     const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -40,19 +58,34 @@
         return String.fromCharCode(...data.subarray(0, nul));
     }
 
-    function screenOf(panelId) {
-        return screens.find(item => item.panelId === panelId) || null;
+    function modelConfig(modelKey) {
+        const config = models[modelKey || model];
+        if (!config) throw new Error('未知的经典固件机型: ' + modelKey);
+        return config;
     }
 
-    function target(variantKey, screenKey) {
-        const hardware = variants[variantKey];
-        const panel = screens.find(item => item.screen === screenKey);
+    function variantsFor(modelKey) {
+        return Object.values(modelConfig(modelKey).variants);
+    }
+
+    function screensFor(modelKey) {
+        return modelConfig(modelKey).screens;
+    }
+
+    function screenOf(panelId, modelKey) {
+        return modelConfig(modelKey).screens.find(item => item.panelId === panelId) || null;
+    }
+
+    function target(variantKey, screenKey, modelKey = model) {
+        const config = modelConfig(modelKey);
+        const hardware = config.variants[variantKey];
+        const panel = config.screens.find(item => item.screen === screenKey);
         if (!hardware || !panel) return null;
-        const prefix = 'frame_film_pro_' + variantKey + '_' + screenKey;
-        return Object.freeze({ ...hardware, ...panel,
-            targetId: 'frame-film-pro-' + variantKey + '-' + screenKey,
+        const prefix = 'frame_film_' + config.model + '_' + variantKey + '_' + screenKey;
+        return Object.freeze({ ...hardware, ...panel, model: config.model,
+            targetId: 'frame-film-' + config.model + '-' + variantKey + '-' + screenKey,
             otaName: prefix + '-ota.bin', flashName: prefix + '-flash.bin',
-            label: 'FrameFilm Pro · ' + hardware.label + ' · ' + panel.label });
+            label: config.label + ' · ' + hardware.label + ' · ' + panel.label });
     }
 
     function matches(entry, expected) {
@@ -135,9 +168,12 @@
         }
     }
 
-    async function readManifest(release) {
-        const item = asset(release, 'framefilm-classic-firmware.json');
-        const block = /<!-- framefilm-classic-firmware:v1\r?\n([\s\S]*?)\r?\n-->/.exec(release.body || '');
+    async function readManifest(release, modelKey) {
+        const config = modelConfig(modelKey);
+        const item = asset(release, config.manifest);
+        const marker = config.marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const block = new RegExp('<!-- ' + marker + '\\r?\\n([\\s\\S]*?)\\r?\\n-->')
+            .exec(release.body || '');
         if (block) return JSON.parse(block[1]);
         let bytes;
         try {
@@ -153,13 +189,14 @@
     }
 
     function selectFlash(release, manifest, expected) {
+        const modelKey = expected?.model || model;
         if (manifest?.schemaVersion !== 1 || manifest.project !== project ||
-            manifest.model !== model || !Array.isArray(manifest.firmwares)) {
+            manifest.model !== modelKey || !Array.isArray(manifest.firmwares)) {
             throw new Error('固件发布清单格式无效');
         }
         const byTarget = new Map();
         for (const entry of manifest.firmwares) {
-            const hardware = target(entry?.variant, entry?.screen);
+            const hardware = target(entry?.variant, entry?.screen, modelKey);
             if (!hardware || !matches(entry, hardware) || byTarget.has(hardware.targetId) ||
                 entry.ota?.asset !== hardware.otaName || entry.flash?.asset !== hardware.flashName ||
                 !Number.isSafeInteger(entry.flash.size) || entry.flash.size <= 0 ||
@@ -193,13 +230,14 @@
 
     /* 选出与设备匹配的 OTA（app-only）附件；校验规则与 selectFlash 一致。 */
     function selectOta(release, manifest, expected) {
+        const modelKey = expected?.model || model;
         if (manifest?.schemaVersion !== 1 || manifest.project !== project ||
-            manifest.model !== model || !Array.isArray(manifest.firmwares)) {
+            manifest.model !== modelKey || !Array.isArray(manifest.firmwares)) {
             throw new Error('固件发布清单格式无效');
         }
         const byTarget = new Map();
         for (const entry of manifest.firmwares) {
-            const hardware = target(entry?.variant, entry?.screen);
+            const hardware = target(entry?.variant, entry?.screen, modelKey);
             if (!hardware || !matches(entry, hardware) || byTarget.has(hardware.targetId) ||
                 entry.ota?.asset !== hardware.otaName ||
                 !Number.isSafeInteger(entry.ota.size) || entry.ota.size <= 0 ||
@@ -241,7 +279,8 @@
         }
     }
 
-    root.ClassicFirmware = { repo, project, model, variants: Object.freeze(Object.values(variants)),
-        screens, screenOf, target, inspectApp, latestFormal, latest, readManifest,
+    root.ClassicFirmware = { repo, project, model, models,
+        variants: Object.freeze(Object.values(variants)), screens,
+        variantsFor, screensFor, screenOf, target, inspectApp, latestFormal, latest, readManifest,
         selectFlash, selectOta, download: readAsset, verifyBytes, verifyFlash, DownloadUnavailable };
 })(window);

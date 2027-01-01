@@ -265,14 +265,14 @@ function resetOnlineFlash() {
     fwOnlineStatus('');
 }
 
-/** 当前选择的设备家族：Ark 通行证版 / Ink 墨水屏冰箱贴 / FrameFilm 经典 Pro / blu-ink */
+/** 当前选择的设备家族：Ark 通行证版 / Ink 墨水屏冰箱贴 / FrameFilm 经典 Pro / Still / blu-ink */
 function fwOnlineFamily() {
     const el = document.getElementById('fw-online-family');
     const value = el ? el.value : 'ark';
-    return value === 'classic' || value === 'bluink' || value === 'ink' ? value : 'ark';
+    return value === 'classic' || value === 'still' || value === 'bluink' || value === 'ink' ? value : 'ark';
 }
 
-/** 按设备家族重建硬件规格下拉；经典固件再显示屏幕面板 */
+/** 按设备家族重建硬件规格下拉；经典固件（Pro / Still）再显示屏幕面板 */
 function fwSyncOnlineOptions() {
     const family = fwOnlineFamily();
     const target = document.getElementById('fw-online-target');
@@ -281,12 +281,15 @@ function fwSyncOnlineOptions() {
     let options;
     if (family === 'classic') {
         options = ClassicFirmware.variants.map(item => ({ value: item.variant, label: item.label }));
+    } else if (family === 'still') {
+        options = ClassicFirmware.variantsFor('still').map(item => ({ value: item.variant, label: item.label }));
     } else if (family === 'bluink') {
         options = BluInkFirmware.targets.map(item => ({ value: item.targetId, label: item.label }));
     } else {
         options = ArkFirmware.targetsFor(family).map(item => ({ value: item.targetId, label: item.label }));
     }
     target.innerHTML = '';
+    target.options.length = 0;
     options.forEach(function (item) {
         const option = document.createElement('option');
         option.value = item.value;
@@ -296,17 +299,24 @@ function fwSyncOnlineOptions() {
     if (options.some(item => item.value === previous)) target.value = previous;
 
     const screen = document.getElementById('fw-online-screen');
-    if (screen && !screen.options.length) {
-        ClassicFirmware.screens.forEach(function (item) {
+    if (screen) {
+        const previousScreen = screen.value;
+        const model = family === 'still' ? 'still' : 'pro';
+        const screens = (family === 'classic' || family === 'still')
+            ? ClassicFirmware.screensFor(model) : [];
+        screen.innerHTML = '';
+        screen.options.length = 0;
+        screens.forEach(function (item) {
             const option = document.createElement('option');
             option.value = item.screen;
             option.textContent = item.label;
             screen.appendChild(option);
         });
-        screen.value = 'e6-3.68-792x528';
+        if (screens.some(item => item.screen === previousScreen)) screen.value = previousScreen;
+        else if (screens.length) screen.value = screens[0].screen;
     }
     const wrap = document.getElementById('fw-online-screen-wrap');
-    if (wrap) wrap.hidden = family !== 'classic';
+    if (wrap) wrap.hidden = family !== 'classic' && family !== 'still';
     const channelWrap = document.getElementById('fw-online-channel-wrap');
     if (channelWrap) channelWrap.hidden = false;
     resetOnlineFlash();
@@ -324,15 +334,19 @@ function fwSyncOnlineDevice() {
         family.value = 'ink';
     } else if (type === 'FRAMEFILMARK') {
         family.value = 'ark';
-    } else if (/^FRAMEFILM(?:STD|PRO|MAX|STILL)?$/.test(type)) {
+    } else if (type === 'FRAMEFILMSTILL') {
+        family.value = 'still';
+    } else if (/^FRAMEFILM(?:STD|PRO|MAX)?$/.test(type)) {
         family.value = 'classic';
     } else {
         return;
     }
     fwSyncOnlineOptions();
     const screen = document.getElementById('fw-online-screen');
-    const panel = typeof window.currentPanelId === 'number' ? ClassicFirmware.screenOf(window.currentPanelId) : null;
-    if (family.value === 'classic' && screen && panel) screen.value = panel.screen;
+    const model = family.value === 'still' ? 'still' : 'pro';
+    const panel = typeof window.currentPanelId === 'number'
+        ? ClassicFirmware.screenOf(window.currentPanelId, model) : null;
+    if ((family.value === 'classic' || family.value === 'still') && screen && panel) screen.value = panel.screen;
 }
 
 async function fwVerifyOnline(bytes, item) {
@@ -354,7 +368,7 @@ async function fwStageOnline(bytes, item) {
 }
 
 async function fwFetchOnline(hardware, family, channel) {
-    const firmware = family === 'classic' ? ClassicFirmware
+    const firmware = family === 'classic' || family === 'still' ? ClassicFirmware
         : family === 'bluink' ? BluInkFirmware : ArkFirmware;
     fwSetStatus('正在查找 ' + hardware.label + ' 的完整镜像…');
     const appFamily = family === 'ark' || family === 'ink';
@@ -363,7 +377,7 @@ async function fwFetchOnline(hardware, family, channel) {
         : await firmware.latest(channel);
     const item = appFamily
         ? firmware.selectFlash(release, hardware)
-        : firmware.selectFlash(release, await firmware.readManifest(release), hardware);
+        : firmware.selectFlash(release, await firmware.readManifest(release, family === 'still' ? 'still' : 'pro'), hardware);
     fwOnlineCandidate = item;
     fwSetStatus('正在下载 ' + item.tag + ' · ' + item.name + '…');
     let bytes;
@@ -739,16 +753,18 @@ async function startSerialFlash() {
 
     const eraseAll = document.getElementById('fw-erase-all').checked;
     const family = fwOnlineFamily();
-    const classic = family === 'classic';
+    const classic = family === 'classic' || family === 'still';
     const channel = document.getElementById('fw-online-channel').value;
     const targetId = document.getElementById('fw-online-target').value;
     let hardware;
     if (online) {
         hardware = family === 'classic'
             ? ClassicFirmware.target(targetId, document.getElementById('fw-online-screen').value)
-            : family === 'bluink'
-                ? BluInkFirmware.target(targetId)
-                : ArkFirmware.target(targetId, family);
+            : family === 'still'
+                ? ClassicFirmware.target(targetId, document.getElementById('fw-online-screen').value, 'still')
+                : family === 'bluink'
+                    ? BluInkFirmware.target(targetId)
+                    : ArkFirmware.target(targetId, family);
         if (!hardware) {
             showMessage('请按设备实物选择硬件规格' + (classic ? '与屏幕面板' : ''), 'warning');
             return;

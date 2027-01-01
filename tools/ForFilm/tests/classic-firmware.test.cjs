@@ -137,6 +137,41 @@ test('verifyFlash checks merged layout, app header and build fingerprint', async
     await assert.rejects(fw.verifyFlash(flash.subarray(0, 0x8000), item), /大小|截断/);
 });
 
+test('Still targets use its own manifest, asset names and screen metadata', () => {
+    const { ClassicFirmware: fw } = load(source);
+    assert.equal(fw.screenOf(5, 'still').screen, 'e6-7.09-1200x1600');
+    assert.equal(fw.screenOf(5, 'pro'), null);
+    const target = fw.target('n16r8', 'e6-7.09-1200x1600', 'still');
+    assert.equal(target.model, 'still');
+    assert.equal(target.targetId, 'frame-film-still-n16r8-e6-7.09-1200x1600');
+    assert.equal(target.flashName, 'frame_film_still_n16r8_e6-7.09-1200x1600-flash.bin');
+    assert.equal(target.otaName, 'frame_film_still_n16r8_e6-7.09-1200x1600-ota.bin');
+    assert.equal(target.flashBytes, 16 * MIB);
+    assert.equal(fw.variantsFor('still').length, 1);
+    assert.equal(fw.screensFor('still').length, 1);
+
+    const prefix2 = 'frame_film_still_n16r8_e6-7.09-1200x1600';
+    const stillEntry = {
+        variant: 'n16r8', flashBytes: 16 * MIB, psramBytes: 8 * MIB, psramBus: 'octal',
+        screen: 'e6-7.09-1200x1600', panelId: 5, width: 1200, height: 1600,
+        ota: { asset: prefix2 + '-ota.bin', size: app.length, sha256: sha(app),
+            elfSha256: elfSha.toString('hex'), version: '1.0.0' },
+        flash: { asset: prefix2 + '-flash.bin', size: flash.length, sha256: sha(flash) }
+    };
+    const stillManifest = { schemaVersion: 1, project: 'frame_film', model: 'still',
+        release: '2026.11.07.1', firmwares: [stillEntry] };
+    const stillRelease = { ...release(), assets: [
+        { id: 3, name: prefix2 + '-ota.bin', size: app.length, digest: 'sha256:' + sha(app) },
+        { id: 4, name: prefix2 + '-flash.bin', size: flash.length, digest: 'sha256:' + sha(flash) }
+    ] };
+    const item = fw.selectFlash(stillRelease, stillManifest, target);
+    assert.equal(item.label, target.label);
+    assert.equal(item.targetId, target.targetId);
+    assert.equal(fw.selectOta(stillRelease, stillManifest, target).name, prefix2 + '-ota.bin');
+    assert.throws(() => fw.selectFlash(stillRelease, manifest(), target), /格式无效/);
+    assert.throws(() => fw.selectFlash(stillRelease, stillManifest, fw.target('n4r2', screen)), /格式无效/);
+});
+
 test('Ark release selection ignores classic frame-film releases', () => {
     const { ArkFirmware: fw } = load(arkSource);
     const newest = fw.latestFormal([

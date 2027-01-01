@@ -233,6 +233,66 @@ test('Ink online fetch uses the inkCi mirror channel and verifies the image', as
     assert.equal(file.onlineFlash.project, 'frame_film_ink');
 });
 
+test('Still connection preselects Still family, target and screen', () => {
+    const run = runtime('16MB');
+    run.context.currentDeviceType = 'FRAMEFILMSTILL';
+    run.context.currentPanelId = 5;
+    run.context.fwSyncOnlineDevice();
+    assert.equal(run.document.getElementById('fw-online-family').value, 'still');
+    assert.deepEqual(run.document.getElementById('fw-online-target').options.map(o => o.textContent),
+        ['N16R8 · 16 MB Flash / 8 MB PSRAM']);
+    assert.equal(run.document.getElementById('fw-online-screen').value, 'e6-7.09-1200x1600');
+    assert.equal(run.document.getElementById('fw-online-screen-wrap').hidden, false);
+});
+
+test('Still online fetch uses the Still manifest and verifies the merged image', async () => {
+    const run = runtime('16MB');
+    const fw = run.context.ClassicFirmware;
+    const hardware = fw.target('n16r8', 'e6-7.09-1200x1600', 'still');
+    const app = new Uint8Array(512), view = new DataView(app.buffer);
+    app[0] = 0xe9; app[1] = 1;
+    view.setUint16(12, 9, true);
+    view.setUint32(32, 0xabcd5432, true);
+    app.set(new TextEncoder().encode('1.0.0'), 48);
+    app.set(new TextEncoder().encode('frame_film'), 80);
+    app.set(new Uint8Array(32).fill(9), 176);
+    const flashBytes = new Uint8Array(0x30000 + app.length);
+    flashBytes[0] = 0xe9; flashBytes[12] = 9;
+    flashBytes[0x8000] = 0xaa; flashBytes[0x8001] = 0x50;
+    flashBytes.set(app, 0x30000);
+    const digest = bytes => 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex');
+    const entry = {
+        variant: 'n16r8', flashBytes: 16 * 1024 * 1024, psramBytes: 8 * 1024 * 1024, psramBus: 'octal',
+        screen: 'e6-7.09-1200x1600', panelId: 5, width: 1200, height: 1600,
+        ota: { asset: hardware.otaName, size: app.length, sha256: digest(app).slice(7),
+            elfSha256: '09'.repeat(32), version: '1.0.0' },
+        flash: { asset: hardware.flashName, size: flashBytes.length, sha256: digest(flashBytes).slice(7) }
+    };
+    const manifest = { schemaVersion: 1, project: 'frame_film', model: 'still',
+        release: '0.0.0.1', firmwares: [entry] };
+    const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
+    const release = {
+        tag_name: 'frame-film-ci-latest', draft: false, prerelease: true,
+        body: '<!-- framefilm-classic-firmware-still:v1\n' + JSON.stringify(manifest) + '\n-->',
+        assets: [
+            { id: 1, name: hardware.flashName, size: flashBytes.length, digest: digest(flashBytes) },
+            { id: 2, name: hardware.otaName, size: app.length, digest: digest(app) },
+            { id: 3, name: 'framefilm-classic-firmware-still.json', size: manifestBytes.length,
+                digest: digest(manifestBytes) }
+        ],
+        mirrored: true
+    };
+    const channels = [];
+    run.context.FirmwareMirror = {
+        release: async channel => { channels.push(channel); return release; },
+        download: async item => { assert.equal(item.name, hardware.flashName); return flashBytes; }
+    };
+    const file = await run.context.fwFetchOnline(hardware, 'still', 'ci');
+    assert.deepEqual(channels, ['classicCi']);
+    assert.equal(file.name, hardware.flashName);
+    assert.equal(file.onlineFlash.label, hardware.label);
+});
+
 test('incomplete online hardware reports a configuration error without opening serial', async () => {
     const run = runtime('4MB');
     const { item, bytes } = await stage(run, 'n4r2');
