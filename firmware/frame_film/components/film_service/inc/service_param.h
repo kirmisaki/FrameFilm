@@ -109,7 +109,7 @@ typedef struct
 } ServiceLedCfg_Def_t;
 
 /* ---- 屏幕旋转（Still 相框正放/反放）：独立 NVS key ---- */
-#define SERVICE_ROTATE_VER                                         (1)
+#define SERVICE_ROTATE_VER                                         (2)
 
 typedef struct
 {

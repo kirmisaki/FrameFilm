@@ -379,7 +379,7 @@ static void service_rotate_cfg_set_default(void)
 {
     memset(&g_service_param_rotate, 0, sizeof(g_service_param_rotate));
     g_service_param_rotate.ver = SERVICE_ROTATE_VER;
-    g_service_param_rotate.rotate180 = 0;
+    g_service_param_rotate.rotate180 = 1;   // Still 相框默认开启 180°
 }
 
 /**
